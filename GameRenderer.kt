@@ -713,15 +713,15 @@ void main() {
         // Синхронизируем звук с реальной 4-колёсной физикой и КПП
         sound.speed = car.speed
         sound.slip = car.slip
-        sound.gas = Input.gas
+        sound.gas = Input.gas || car.reverseThrottle > 0.05f
         sound.engineRpm = car.rpm
         sound.gear = car.gear
 
         // Синхронизируем граф сцены Silvia S15 с физикой
-        carAssembly?.syncFromPhysics(car.physics, Input.brake, headlightsOn = true)
+        carAssembly?.syncFromPhysics(car.physics, car.isBraking, headlightsOn = true)
 
-        // Камера с мягким сопровождением вектора скорости в заносе
-        val targetH = if (car.speed > 5f) {
+        // Камера с мягким сопровождением вектора скорости в заносе (только при движении вперёд, не в реверсе)
+        val targetH = if (car.forwardSpeed > 4.5f) {
             val velH = atan2(car.vx, car.vz)
             val diff = atan2(sin(velH - car.h), cos(velH - car.h))
             car.h + diff * 0.42f
@@ -781,7 +781,7 @@ void main() {
         GLES30.glUniform3fv(uLamps, 4, lampBuf, 0)
         GLES30.glUniform3f(uCarPos, car.x + fx * 2.15f, 0.58f + car.y, car.z + fz * 2.15f)
         GLES30.glUniform3f(uTailPos, car.x - fx * 2.25f, 0.72f + car.y, car.z - fz * 2.25f)
-        GLES30.glUniform1f(uBrake, if (Input.brake) 1f else 0f)
+        GLES30.glUniform1f(uBrake, if (car.isBraking) 1f else 0f)
         val dl = sqrt(fx * fx + 0.07f * 0.07f + fz * fz)
         GLES30.glUniform3f(uCarDir, fx / dl, -0.07f / dl, fz / dl)
 
@@ -810,9 +810,10 @@ void main() {
         } else {
             val driftDeg = abs(car.driftAngleDeg).toInt()
             val driftTag = if (driftDeg >= 10) "  УГОЛ ${driftDeg}°" else ""
+            val gearStr = if (car.isReversing || car.gear == 0) "R" else "G${car.gear}"
             String.format(
-                Locale.US, "%3d km/h  G%d%s   КРУГ %d   %s   ЛУЧШИЙ %s",
-                (car.speed * 3.6f).toInt(), car.gear, driftTag, car.lap,
+                Locale.US, "%3d km/h  %s%s   КРУГ %d   %s   ЛУЧШИЙ %s",
+                (car.speed * 3.6f).toInt(), gearStr, driftTag, car.lap,
                 fmt(car.lapTime), if (car.best > 0f) fmt(car.best) else "--"
             )
         }

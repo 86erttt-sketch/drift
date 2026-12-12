@@ -9,6 +9,14 @@ object Input {
     @Volatile var brake = false
     @Volatile var drift = false
     @Volatile var reset = false
+
+    fun clearAll() {
+        left = false
+        right = false
+        gas = false
+        brake = false
+        drift = false
+    }
 }
 
 /** Широкая 4-полосная замкнутая трасса (23 метра шириной). */
@@ -81,6 +89,9 @@ class Car(private val track: Track) {
     val rpm: Float get() = physics.engineRpm
     val gear: Int get() = physics.gear
     val driftAngleDeg: Float get() = physics.driftAngleDeg
+    val isBraking: Boolean get() = physics.isBraking
+    val isReversing: Boolean get() = physics.isReversing
+    val reverseThrottle: Float get() = physics.reverseThrottle
 
     init { reset() }
 

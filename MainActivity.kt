@@ -83,9 +83,15 @@ class MainActivity : Activity() {
                             onChange(true)
                             alpha = 1f
                         }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                             onChange(false)
                             alpha = 0.72f
+                        }
+                        MotionEvent.ACTION_POINTER_UP -> {
+                            if (ev.pointerCount <= 1) {
+                                onChange(false)
+                                alpha = 0.72f
+                            }
                         }
                     }
                     true
@@ -149,6 +155,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        Input.clearAll()
         handler.removeCallbacks(hudUpdater)
         renderer.pauseSound()
         glView.onPause()
