@@ -11,9 +11,10 @@ object Input {
     @Volatile var reset = false
 }
 
+/** Широкая 4-полосная замкнутая трасса (23 метра шириной). */
 class Track {
     val n = 480
-    val half = 6.5f
+    val half = 11.5f
     val cx = FloatArray(n)
     val cz = FloatArray(n)
     val tx = FloatArray(n)
@@ -22,7 +23,7 @@ class Track {
     init {
         for (i in 0 until n) {
             val a = 2.0 * PI * i / n
-            val r = 340.0 + 70.0 * sin(2 * a) + 30.0 * sin(3 * a + 1.0) + 12.0 * sin(5 * a + 2.0)
+            val r = 360.0 + 75.0 * sin(2 * a) + 34.0 * sin(3 * a + 1.0) + 14.0 * sin(5 * a + 2.0)
             cx[i] = (r * cos(a)).toFloat()
             cz[i] = (r * sin(a)).toFloat()
         }
@@ -82,15 +83,15 @@ class Car(private val track: Track) {
 
     fun update(dt: Float) {
         val target = (if (Input.left) 1f else 0f) - (if (Input.right) 1f else 0f)
-        steer += (target - steer) * min(1f, dt * 7f)
+        steer += (target - steer) * min(1f, dt * 7.5f)
 
         var fx = sin(h)
         var fz = cos(h)
         var vf = vx * fx + vz * fz
         val sp = abs(vf)
         val dir = if (vf >= 0f) 1f else -1f
-        var yaw = steer * 1.9f * min(sp / 6f, 1f) / (1f + sp / 35f) * dir
-        if (Input.drift) yaw *= 1.35f
+        var yaw = steer * 1.95f * min(sp / 6f, 1f) / (1f + sp / 38f) * dir
+        if (Input.drift) yaw *= 1.38f
         h += yaw * dt
 
         fx = sin(h)
@@ -100,12 +101,12 @@ class Car(private val track: Track) {
         vf = vx * fx + vz * fz
         var vl = vx * lx + vz * lz
 
-        if (Input.gas) vf += 20f * (1f - max(vf, 0f) / 72f) * dt
+        if (Input.gas) vf += 21f * (1f - max(vf, 0f) / 76f) * dt
         if (Input.brake) vf = if (vf > 0.5f) vf - 38f * dt else max(vf - 9f * dt, -14f)
-        if (!Input.gas && !Input.brake) vf -= vf * 0.12f * dt
-        if (Input.drift) vf -= vf * 0.3f * dt
+        if (!Input.gas && !Input.brake) vf -= vf * 0.11f * dt
+        if (Input.drift) vf -= vf * 0.26f * dt
 
-        val grip = if (Input.drift) 1.6f else 9f / (1f + 0.012f * sp * abs(steer))
+        val grip = if (Input.drift) 1.55f else 9.0f / (1f + 0.012f * sp * abs(steer))
         vl *= exp(-grip * dt)
 
         slip = vl
@@ -116,12 +117,13 @@ class Car(private val track: Track) {
         x += vx * dt
         z += vz * dt
 
+        // ограждения с учетом широкой дороги
         val i = track.nearest(x, z)
         nearestIdx = i
         val tlx = track.lx(i)
         val tlz = track.lz(i)
         val d = (x - track.cx[i]) * tlx + (z - track.cz[i]) * tlz
-        val lim = track.half - 0.9f
+        val lim = track.half - 1.0f
         if (abs(d) > lim) {
             val s = if (d > 0f) 1f else -1f
             val over = abs(d) - lim
@@ -129,9 +131,9 @@ class Car(private val track: Track) {
             z -= tlz * s * over
             val vn = (vx * tlx + vz * tlz) * s
             if (vn > 0f) {
-                vx -= tlx * s * vn * 1.3f
-                vz -= tlz * s * vn * 1.3f
-                val k = 1f - min(vn * 0.01f, 0.35f)
+                vx -= tlx * s * vn * 1.25f
+                vz -= tlz * s * vn * 1.25f
+                val k = 1f - min(vn * 0.008f, 0.3f)
                 vx *= k
                 vz *= k
             }

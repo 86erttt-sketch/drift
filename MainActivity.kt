@@ -45,8 +45,8 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
-        val dp = resources.displayMetrics.density
-        fun dp(v: Int) = (v * dp).toInt()
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
 
         hudView = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -94,7 +94,6 @@ class MainActivity : Activity() {
             }
         }
 
-        // Кнопка сброса сверху справа
         val resetBtn = makeBtn("R", 52, 44, Color.argb(130, 80, 30, 30)) { down ->
             if (down) Input.reset = true
         }
@@ -102,7 +101,6 @@ class MainActivity : Activity() {
             dp(52), dp(44), Gravity.TOP or Gravity.END
         ).apply { setMargins(0, dp(10), dp(14), 0) })
 
-        // Левый блок: влево / вправо
         val leftBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(makeBtn("<", 82, 74, Color.argb(120, 20, 24, 38)) { Input.left = it })
@@ -114,7 +112,6 @@ class MainActivity : Activity() {
             Gravity.BOTTOM or Gravity.START
         ).apply { setMargins(dp(14), 0, 0, dp(14)) })
 
-        // Правый блок: дрифт / тормоз / газ
         val rightBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(makeBtn("DRIFT", 78, 74, Color.argb(130, 120, 40, 140)) { Input.drift = it })
