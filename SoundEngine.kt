@@ -14,14 +14,16 @@ import kotlin.math.tanh
 
 /**
  * Синтез звука SR20DET (Nissan Silvia S15):
- * - 4-цилиндровый рядный мотор с мягкой сатурацией выхлопа и 6 передачами
- * - Свист турбины под газом и блоу-офф (stututu) при сбросе газа
+ * - 4-цилиндровый рядный мотор с мягкой сатурацией выхлопа и синхронизацией с КПП/оборотами физики
+ * - Свист турбины под газом и блоу-офф (stututu) при сбросе газа или переключении вверх
  * - Реалистичный отфильтрованный визг резины в заносе
  */
 class SoundEngine {
     @Volatile var speed = 0f
     @Volatile var slip = 0f
     @Volatile var gas = false
+    @Volatile var engineRpm = 0f
+    @Volatile var gear = 1
     @Volatile private var running = false
     private var thread: Thread? = null
 
@@ -64,6 +66,7 @@ class SoundEngine {
             var smoothThrottle = 0.0
             var boost = 0.0
             var prevGas = false
+            var prevGear = 1
             var bovEnv = 0.0
             var bovTime = 0.0
 
@@ -80,34 +83,45 @@ class SoundEngine {
             var skidLp = 0.0
 
             val gearRatios = doubleArrayOf(3.6, 2.35, 1.65, 1.24, 0.96, 0.78)
-            var currentGear = 0
+            var fallbackGear = 0
 
             try {
                 track.play()
                 while (running) {
                     val sp = speed.toDouble()
                     val gOn = gas
+                    val extRpm = engineRpm.toDouble()
+                    val extGear = gear
 
-                    // автоматическое переключение 6 передач
-                    val wheelRpm = sp * 115.0
-                    var calcRpm = 900.0 + wheelRpm * gearRatios[currentGear]
-                    if (calcRpm > 7300.0 && currentGear < 5) {
-                        currentGear++
-                        calcRpm = 900.0 + wheelRpm * gearRatios[currentGear]
-                        if (boost > 0.35) {
+                    val targetRpm: Double
+                    if (extRpm > 500.0) {
+                        // Используем реальные обороты и переключения передач из 4-колёсной физики
+                        if (extGear > prevGear && boost > 0.30) {
                             bovEnv = min(1.0, boost * 0.9)
                             bovTime = 0.0
                         }
-                    } else if (calcRpm < 2700.0 && currentGear > 0) {
-                        currentGear--
-                        calcRpm = 900.0 + wheelRpm * gearRatios[currentGear]
+                        prevGear = extGear
+                        targetRpm = min(7800.0, max(900.0, extRpm))
+                    } else {
+                        val wheelRpm = sp * 115.0
+                        var calcRpm = 900.0 + wheelRpm * gearRatios[fallbackGear]
+                        if (calcRpm > 7300.0 && fallbackGear < 5) {
+                            fallbackGear++
+                            calcRpm = 900.0 + wheelRpm * gearRatios[fallbackGear]
+                            if (boost > 0.35) {
+                                bovEnv = min(1.0, boost * 0.9)
+                                bovTime = 0.0
+                            }
+                        } else if (calcRpm < 2700.0 && fallbackGear > 0) {
+                            fallbackGear--
+                            calcRpm = 900.0 + wheelRpm * gearRatios[fallbackGear]
+                        }
+                        val slipBonus = min(1400.0, abs(slip.toDouble()) * 90.0)
+                        targetRpm = min(7800.0, max(900.0, calcRpm + (if (gOn) 350.0 + slipBonus else 0.0)))
                     }
 
-                    // при пробуксовке/дрифте обороты чуть выше
-                    val slipBonus = min(1400.0, abs(slip.toDouble()) * 90.0)
-                    val targetRpm = min(7800.0, max(900.0, calcRpm + (if (gOn) 350.0 + slipBonus else 0.0)))
                     val targetThrottle = if (gOn) 1.0 else 0.0
-                    val targetSlip = min(1.0, max(0.0, (abs(slip.toDouble()) - 2.0) / 13.0))
+                    val targetSlip = min(1.0, max(0.0, (abs(slip.toDouble()) - 2.2) / 13.0))
 
                     // триггер блоу-оффа при сбросе газа
                     if (prevGas && !gOn && boost > 0.32) {
@@ -168,7 +182,7 @@ class SoundEngine {
                             bovEnv *= exp(-5.8 / sr)
                         }
 
-                        // визг резины в заносе (мягкий резонансный шум, без писка)
+                        // визг резины в заносе
                         var skidOut = 0.0
                         if (smoothSlip > 0.01) {
                             val wNoise = rnd.nextDouble() * 2.0 - 1.0

@@ -41,6 +41,9 @@ class Track {
     fun lx(i: Int) = tz[i]
     fun lz(i: Int) = -tx[i]
 
+    /** Высота дорожного полотна в точке (x, z) — точка расширения под рельеф/эстакады. */
+    fun surfaceHeight(x: Float, z: Float): Float = 0f
+
     fun nearest(x: Float, z: Float): Int {
         var best = 0
         var bd = Float.MAX_VALUE
@@ -54,91 +57,71 @@ class Track {
     }
 }
 
+/**
+ * Контроллер автомобиля на трассе: связывает Track, круги и 4-колёсную физику VehiclePhysics.
+ */
 class Car(private val track: Track) {
-    var x = 0f
-    var z = 0f
-    var h = 0f
-    var vx = 0f
-    var vz = 0f
-    var steer = 0f
-    var slip = 0f
-    var forwardSpeed = 0f
+    val physics = VehiclePhysics()
+
     var lap = 1
     var lapTime = 0f
     var best = 0f
     var nearestIdx = 0
     private var lastIdx = 0
 
-    val speed: Float get() = sqrt(vx * vx + vz * vz)
+    val x: Float get() = physics.x
+    val y: Float get() = physics.y
+    val z: Float get() = physics.z
+    val h: Float get() = physics.yaw
+    val vx: Float get() = physics.vx
+    val vz: Float get() = physics.vz
+    val speed: Float get() = physics.speed
+    val slip: Float get() = physics.tireSlipAudio
+    val forwardSpeed: Float get() = physics.forwardSpeed
+    val rpm: Float get() = physics.engineRpm
+    val gear: Int get() = physics.gear
+    val driftAngleDeg: Float get() = physics.driftAngleDeg
 
     init { reset() }
 
+    fun applyWheelMounts(mounts: List<WheelMountSpec>) {
+        physics.applyWheelMounts(mounts)
+    }
+
     fun reset() {
-        x = track.cx[0]
-        z = track.cz[0]
-        h = atan2(track.tx[0], track.tz[0])
-        vx = 0f; vz = 0f; steer = 0f; slip = 0f; forwardSpeed = 0f
-        lap = 1; lapTime = 0f; lastIdx = 0; nearestIdx = 0
+        val startHeading = atan2(track.tx[0], track.tz[0])
+        physics.resetAt(track.cx[0], track.cz[0], startHeading)
+        lap = 1
+        lapTime = 0f
+        lastIdx = 0
+        nearestIdx = 0
     }
 
     fun update(dt: Float) {
-        val target = (if (Input.left) 1f else 0f) - (if (Input.right) 1f else 0f)
-        steer += (target - steer) * min(1f, dt * 7.5f)
+        physics.step(
+            dt = dt,
+            gas = Input.gas,
+            brake = Input.brake,
+            drift = Input.drift,
+            left = Input.left,
+            right = Input.right,
+            surfaceHeightAt = track::surfaceHeight
+        )
 
-        var fx = sin(h)
-        var fz = cos(h)
-        var vf = vx * fx + vz * fz
-        val sp = abs(vf)
-        val dir = if (vf >= 0f) 1f else -1f
-        var yaw = steer * 1.95f * min(sp / 6f, 1f) / (1f + sp / 38f) * dir
-        if (Input.drift) yaw *= 1.38f
-        h += yaw * dt
-
-        fx = sin(h)
-        fz = cos(h)
-        val lx = fz
-        val lz = -fx
-        vf = vx * fx + vz * fz
-        var vl = vx * lx + vz * lz
-
-        if (Input.gas) vf += 21f * (1f - max(vf, 0f) / 76f) * dt
-        if (Input.brake) vf = if (vf > 0.5f) vf - 38f * dt else max(vf - 9f * dt, -14f)
-        if (!Input.gas && !Input.brake) vf -= vf * 0.11f * dt
-        if (Input.drift) vf -= vf * 0.26f * dt
-
-        val grip = if (Input.drift) 1.55f else 9.0f / (1f + 0.012f * sp * abs(steer))
-        vl *= exp(-grip * dt)
-
-        slip = vl
-        forwardSpeed = vf
-
-        vx = fx * vf + lx * vl
-        vz = fz * vf + lz * vl
-        x += vx * dt
-        z += vz * dt
-
-        // ограждения с учетом широкой дороги
-        val i = track.nearest(x, z)
+        // Ограждения трассы
+        val i = track.nearest(physics.x, physics.z)
         nearestIdx = i
         val tlx = track.lx(i)
         val tlz = track.lz(i)
-        val d = (x - track.cx[i]) * tlx + (z - track.cz[i]) * tlz
-        val lim = track.half - 1.0f
+        val d = (physics.x - track.cx[i]) * tlx + (physics.z - track.cz[i]) * tlz
+        val lim = track.half - 1.05f
         if (abs(d) > lim) {
             val s = if (d > 0f) 1f else -1f
             val over = abs(d) - lim
-            x -= tlx * s * over
-            z -= tlz * s * over
-            val vn = (vx * tlx + vz * tlz) * s
-            if (vn > 0f) {
-                vx -= tlx * s * vn * 1.25f
-                vz -= tlz * s * vn * 1.25f
-                val k = 1f - min(vn * 0.008f, 0.3f)
-                vx *= k
-                vz *= k
-            }
+            physics.resolveBarrierCollision(tlx * s, tlz * s, over)
         }
 
+        // Подсчёт кругов
         lapTime += dt
         if (lastIdx > track.n * 85 / 100 && i < track.n * 15 / 100) {
             if (best == 0f || lapTime < best) best = lapTime

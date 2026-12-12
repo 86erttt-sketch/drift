@@ -37,7 +37,7 @@ class MainActivity : Activity() {
 
         glView = GLSurfaceView(this)
         glView.setEGLContextClientVersion(3)
-        renderer = GameRenderer()
+        renderer = GameRenderer(this)
         glView.setRenderer(renderer)
         glView.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         root.addView(glView, FrameLayout.LayoutParams(
