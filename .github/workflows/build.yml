@@ -20,14 +20,15 @@ jobs:
         with:
           gradle-version: 8.9
 
-      # Файлы лежат в корне репозитория (удобно загружать с телефона),
-      # здесь собираем из них стандартную структуру Android-проекта.
       - name: Assemble project layout
         run: |
           mkdir -p app/src/main/java/com/example/shutoku
+          mkdir -p app/src/main/assets
           cp *.kt app/src/main/java/com/example/shutoku/
           cp AndroidManifest.xml app/src/main/AndroidManifest.xml
           cp app.gradle.kts app/build.gradle.kts
+          if ls *.glb 1> /dev/null 2>&1; then cp *.glb app/src/main/assets/; fi
+          if [ -d assets ]; then cp -r assets/. app/src/main/assets/; fi
 
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
