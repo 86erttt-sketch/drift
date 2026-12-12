@@ -1,8 +1,7 @@
-# Shutoku Drift (v0.1)
-Ночная 3D-гонка: OpenGL ES 3.0, Kotlin, без зависимостей.
+# Shutoku Drift (v0.2)
+Ночная 3D-гонка: OpenGL ES 3.0, Kotlin, процедурные текстуры, ночной свет и синтезированный звук мотора/дрифта.
 
 Файлы лежат в корне репозитория. Единственное исключение — build.yml:
-его нужно создать по пути `.github/workflows/build.yml`
-(GitHub → Add file → Create new file → в имени набрать путь с слэшами).
+его нужно положить по пути `.github/workflows/build.yml`.
 
-После пуша: вкладка Actions → Build APK → Artifacts → ShutokuDrift-debug-apk.
+После пуша: вкладка Actions -> Build APK -> Artifacts -> ShutokuDrift-debug-apk.

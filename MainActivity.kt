@@ -1,6 +1,5 @@
 package com.example.shutoku
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
@@ -14,104 +13,147 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 
 class MainActivity : Activity() {
-    private lateinit var gl: GLSurfaceView
-    private lateinit var hud: TextView
-    private val renderer = GameRenderer()
+    private lateinit var glView: GLSurfaceView
+    private lateinit var renderer: GameRenderer
+    private lateinit var hudView: TextView
     private val handler = Handler(Looper.getMainLooper())
-
-    private val tick = object : Runnable {
+    private val hudUpdater = object : Runnable {
         override fun run() {
-            hud.text = renderer.hud
-            handler.postDelayed(this, 60)
+            hudView.text = renderer.hud
+            handler.postDelayed(this, 80)
         }
     }
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        hideSystemUI()
 
         val root = FrameLayout(this)
-        root.isMotionEventSplittingEnabled = true
 
-        gl = GLSurfaceView(this)
-        gl.setEGLContextClientVersion(3)
-        gl.preserveEGLContextOnPause = true
-        gl.setRenderer(renderer)
-        root.addView(gl)
+        glView = GLSurfaceView(this)
+        glView.setEGLContextClientVersion(3)
+        renderer = GameRenderer()
+        glView.setRenderer(renderer)
+        glView.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        root.addView(glView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
 
-        hud = TextView(this)
-        hud.setTextColor(Color.WHITE)
-        hud.textSize = 18f
-        hud.typeface = Typeface.MONOSPACE
-        hud.setShadowLayer(6f, 0f, 0f, Color.BLACK)
-        hud.setPadding(dp(16), dp(10), 0, 0)
-        root.addView(hud, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.START))
+        val dp = resources.displayMetrics.density
+        fun dp(v: Int) = (v * dp).toInt()
 
-        val bl = Gravity.BOTTOM or Gravity.START
-        val br = Gravity.BOTTOM or Gravity.END
-        button(root, "◀", 90, 90, bl, intArrayOf(24, 0, 0, 24)) { Input.left = it }
-        button(root, "▶", 90, 90, bl, intArrayOf(130, 0, 0, 24)) { Input.right = it }
-        button(root, "ГАЗ", 110, 110, br, intArrayOf(0, 0, 24, 24)) { Input.gas = it }
-        button(root, "ТОРМОЗ", 100, 90, br, intArrayOf(0, 0, 150, 24)) { Input.brake = it }
-        button(root, "ДРИФТ", 100, 70, br, intArrayOf(0, 0, 150, 130)) { Input.drift = it }
-        button(root, "↺", 60, 60, Gravity.TOP or Gravity.END, intArrayOf(0, 16, 16, 0)) { if (it) Input.reset = true }
+        hudView = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            typeface = Typeface.MONOSPACE
+            setShadowLayer(4f, 1f, 1f, Color.BLACK)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+        }
+        root.addView(hudView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.START
+        ))
+
+        fun makeBtn(label: String, w: Int, h: Int, color: Int, onChange: (Boolean) -> Unit): TextView {
+            val bg = GradientDrawable().apply {
+                setColor(color)
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.argb(120, 255, 255, 255))
+            }
+            return TextView(this).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                textSize = 16f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                background = bg
+                layoutParams = LinearLayout.LayoutParams(dp(w), dp(h)).apply {
+                    setMargins(dp(6), dp(6), dp(6), dp(6))
+                }
+                setOnTouchListener { _, ev ->
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                            onChange(true)
+                            alpha = 1f
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                            onChange(false)
+                            alpha = 0.72f
+                        }
+                    }
+                    true
+                }
+                alpha = 0.72f
+            }
+        }
+
+        // Кнопка сброса сверху справа
+        val resetBtn = makeBtn("R", 52, 44, Color.argb(130, 80, 30, 30)) { down ->
+            if (down) Input.reset = true
+        }
+        root.addView(resetBtn, FrameLayout.LayoutParams(
+            dp(52), dp(44), Gravity.TOP or Gravity.END
+        ).apply { setMargins(0, dp(10), dp(14), 0) })
+
+        // Левый блок: влево / вправо
+        val leftBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(makeBtn("<", 82, 74, Color.argb(120, 20, 24, 38)) { Input.left = it })
+            addView(makeBtn(">", 82, 74, Color.argb(120, 20, 24, 38)) { Input.right = it })
+        }
+        root.addView(leftBox, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.START
+        ).apply { setMargins(dp(14), 0, 0, dp(14)) })
+
+        // Правый блок: дрифт / тормоз / газ
+        val rightBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(makeBtn("DRIFT", 78, 74, Color.argb(130, 120, 40, 140)) { Input.drift = it })
+            addView(makeBtn("BRK", 74, 74, Color.argb(130, 140, 30, 30)) { Input.brake = it })
+            addView(makeBtn("GAS", 86, 86, Color.argb(130, 30, 120, 60)) { Input.gas = it })
+        }
+        root.addView(rightBox, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.END
+        ).apply { setMargins(0, 0, dp(14), dp(14)) })
 
         setContentView(root)
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun button(root: FrameLayout, label: String, w: Int, h: Int, gravity: Int,
-                       m: IntArray, set: (Boolean) -> Unit) {
-        val tv = TextView(this)
-        tv.text = label
-        tv.gravity = Gravity.CENTER
-        tv.setTextColor(Color.WHITE)
-        tv.textSize = 16f
-        tv.typeface = Typeface.DEFAULT_BOLD
-        val bg = GradientDrawable()
-        bg.setColor(0x44FFFFFF)
-        bg.cornerRadius = dp(18).toFloat()
-        bg.setStroke(dp(2), 0x88FFFFFF.toInt())
-        tv.background = bg
-        tv.setOnTouchListener { _, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> set(true)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> set(false)
-            }
-            true
-        }
-        val lp = FrameLayout.LayoutParams(dp(w), dp(h), gravity)
-        lp.leftMargin = dp(m[0]); lp.topMargin = dp(m[1]); lp.rightMargin = dp(m[2]); lp.bottomMargin = dp(m[3])
-        root.addView(tv, lp)
-    }
-
-    @Suppress("DEPRECATION")
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) {
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
-                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-        }
+    private fun hideSystemUI() {
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                or View.SYSTEM_UI_FLAG_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        )
     }
 
     override fun onResume() {
         super.onResume()
-        gl.onResume()
-        handler.post(tick)
+        hideSystemUI()
+        glView.onResume()
+        renderer.resumeSound()
+        handler.post(hudUpdater)
     }
 
     override fun onPause() {
         super.onPause()
-        handler.removeCallbacks(tick)
-        gl.onPause()
-        Input.left = false; Input.right = false; Input.gas = false; Input.brake = false; Input.drift = false
+        handler.removeCallbacks(hudUpdater)
+        renderer.pauseSound()
+        glView.onPause()
     }
 }

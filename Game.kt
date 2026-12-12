@@ -11,10 +11,9 @@ object Input {
     @Volatile var reset = false
 }
 
-/** Замкнутая трасса: центральная линия + касательные. Левый вектор = (tz, -tx). */
 class Track {
     val n = 480
-    val half = 6f
+    val half = 6.5f
     val cx = FloatArray(n)
     val cz = FloatArray(n)
     val tx = FloatArray(n)
@@ -54,7 +53,6 @@ class Track {
     }
 }
 
-/** Аркадная физика: направление (sin h, cos h), левая сторона (cos h, -sin h). */
 class Car(private val track: Track) {
     var x = 0f
     var z = 0f
@@ -62,9 +60,12 @@ class Car(private val track: Track) {
     var vx = 0f
     var vz = 0f
     var steer = 0f
+    var slip = 0f
+    var forwardSpeed = 0f
     var lap = 1
     var lapTime = 0f
     var best = 0f
+    var nearestIdx = 0
     private var lastIdx = 0
 
     val speed: Float get() = sqrt(vx * vx + vz * vz)
@@ -75,8 +76,8 @@ class Car(private val track: Track) {
         x = track.cx[0]
         z = track.cz[0]
         h = atan2(track.tx[0], track.tz[0])
-        vx = 0f; vz = 0f; steer = 0f
-        lap = 1; lapTime = 0f; lastIdx = 0
+        vx = 0f; vz = 0f; steer = 0f; slip = 0f; forwardSpeed = 0f
+        lap = 1; lapTime = 0f; lastIdx = 0; nearestIdx = 0
     }
 
     fun update(dt: Float) {
@@ -107,13 +108,16 @@ class Car(private val track: Track) {
         val grip = if (Input.drift) 1.6f else 9f / (1f + 0.012f * sp * abs(steer))
         vl *= exp(-grip * dt)
 
+        slip = vl
+        forwardSpeed = vf
+
         vx = fx * vf + lx * vl
         vz = fz * vf + lz * vl
         x += vx * dt
         z += vz * dt
 
-        // ограждения
         val i = track.nearest(x, z)
+        nearestIdx = i
         val tlx = track.lx(i)
         val tlz = track.lz(i)
         val d = (x - track.cx[i]) * tlx + (z - track.cz[i]) * tlz
@@ -125,15 +129,14 @@ class Car(private val track: Track) {
             z -= tlz * s * over
             val vn = (vx * tlx + vz * tlz) * s
             if (vn > 0f) {
-                vx -= tlx * s * vn * 1.4f
-                vz -= tlz * s * vn * 1.4f
-                val k = 1f - min(vn * 0.01f, 0.4f)
+                vx -= tlx * s * vn * 1.3f
+                vz -= tlz * s * vn * 1.3f
+                val k = 1f - min(vn * 0.01f, 0.35f)
                 vx *= k
                 vz *= k
             }
         }
 
-        // круги
         lapTime += dt
         if (lastIdx > track.n * 85 / 100 && i < track.n * 15 / 100) {
             if (best == 0f || lapTime < best) best = lapTime
