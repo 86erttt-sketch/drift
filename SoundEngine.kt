@@ -42,7 +42,6 @@ class SoundEngine {
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_GAME)
-                        .setContentType(AudioFormat.CONTENT_TYPE_MUSIC)
                         .build()
                 )
                 .setAudioFormat(
