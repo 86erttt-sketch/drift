@@ -5,15 +5,18 @@ import kotlin.math.sqrt
 enum class QualityLevel(
     val label: String,
     val tierIndex: Int,
-    val texResolutionTier: Int,
+    val texResolutionTier: Int,    // 0 = 512px, 1 = 1024px, 2 = 2048px asphalt + 1024px normal/wet/facades
+    val shadowTexSize: Int,        // 128 / 256 / 256 / 512
+    val maxLodTier: Int,           // 0 = core, 1 = standard detail, 2 = ULTRA 3D facade/roof/roadside details
     val bloomEnabled: Boolean,
-    val bloomHalfRes: Boolean,
+    val bloomHalfRes: Boolean,     // false = 1/4 res (HIGH), true = 1/2 res (ULTRA)
     val bloomPasses: Int,
     val bloomStrength: Float,
+    val anamorphicStreak: Float,   // мягкий кинематографичный ночной блик на ULTRA
     val wetReflections: Boolean,
-    val activeLamps: Int,
-    val activeNeons: Int,
-    val drawDetailProps: Boolean,
+    val microAsphaltDetail: Boolean,
+    val activeLamps: Int,          // 4 / 4 / 6 / 8
+    val activeNeons: Int,          // 0 / 2 / 2 / 4
     val driftParticles: Boolean,
     val skidMarks: Boolean,
     val speedFx: Boolean,
@@ -24,14 +27,17 @@ enum class QualityLevel(
         label = "LOW",
         tierIndex = 0,
         texResolutionTier = 0,
+        shadowTexSize = 128,
+        maxLodTier = 0,
         bloomEnabled = false,
         bloomHalfRes = false,
         bloomPasses = 0,
         bloomStrength = 0f,
+        anamorphicStreak = 0f,
         wetReflections = false,
+        microAsphaltDetail = false,
         activeLamps = 4,
         activeNeons = 0,
-        drawDetailProps = false,
         driftParticles = true,
         skidMarks = false,
         speedFx = false,
@@ -42,55 +48,64 @@ enum class QualityLevel(
         label = "MED",
         tierIndex = 1,
         texResolutionTier = 0,
+        shadowTexSize = 256,
+        maxLodTier = 1,
         bloomEnabled = false,
         bloomHalfRes = false,
         bloomPasses = 0,
         bloomStrength = 0f,
+        anamorphicStreak = 0f,
         wetReflections = true,
+        microAsphaltDetail = false,
         activeLamps = 4,
         activeNeons = 2,
-        drawDetailProps = true,
         driftParticles = true,
         skidMarks = true,
         speedFx = false,
-        maxParticles = 140,
+        maxParticles = 150,
         maxSkids = 500
     ),
     HIGH(
         label = "HIGH",
         tierIndex = 2,
         texResolutionTier = 1,
+        shadowTexSize = 256,
+        maxLodTier = 1,
         bloomEnabled = true,
         bloomHalfRes = false,
         bloomPasses = 2,
-        bloomStrength = 0.36f,
+        bloomStrength = 0.34f,
+        anamorphicStreak = 0f,
         wetReflections = true,
+        microAsphaltDetail = true,
         activeLamps = 6,
         activeNeons = 2,
-        drawDetailProps = true,
         driftParticles = true,
         skidMarks = true,
         speedFx = true,
-        maxParticles = 220,
-        maxSkids = 750
+        maxParticles = 240,
+        maxSkids = 800
     ),
     ULTRA(
         label = "ULTRA",
         tierIndex = 3,
         texResolutionTier = 2,
+        shadowTexSize = 512,
+        maxLodTier = 2,
         bloomEnabled = true,
         bloomHalfRes = true,
         bloomPasses = 3,
-        bloomStrength = 0.44f,
+        bloomStrength = 0.42f,
+        anamorphicStreak = 0.22f,
         wetReflections = true,
+        microAsphaltDetail = true,
         activeLamps = 8,
         activeNeons = 4,
-        drawDetailProps = true,
         driftParticles = true,
         skidMarks = true,
         speedFx = true,
-        maxParticles = 320,
-        maxSkids = 1000
+        maxParticles = 360,
+        maxSkids = 1200
     )
 }
 
@@ -110,6 +125,9 @@ object GraphicsSettings {
     }
 }
 
+/**
+ * 6-плоскостной Frustum Culler (метод Грибба-Хартманна) без аллокаций на кадре.
+ */
 class FrustumCuller {
     private val planes = FloatArray(24)
 

@@ -2,6 +2,8 @@ package com.example.shutoku
 
 import android.content.res.AssetManager
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 class WheelRig(
     val id: WheelId,
@@ -9,18 +11,17 @@ class WheelRig(
     val mountNode: SceneNode,
     val knuckleNode: SceneNode,
     val caliperNode: SceneNode,
-    val spinNode: SceneNode
+    val spinNode: SceneNode,
+    val rotorNode: SceneNode
 )
 
 /**
- * Сборка иерархической 3D-сцены Nissan Silvia Spec-R (S15) из GLB.
- * Сохраняет отдельные узлы GLB и разделяет динамические элементы:
- * - carRoot (позиция и крен/тангаж/рысканье из VehiclePhysics)
- *   - chassisGroup (все статические узлы кузова, салона, стёкол, шильдиков)
- *   - headlightsGroup (передние отражатели + линзы фар)
- *   - taillightsGroup (задние габариты + линзы)
- *   - brakeLightsGroup (стоп-сигналы левый, правый, багажник)
- *   - 4 независимых WheelRig (mount -> knuckle[подвеска+руль] -> caliper + spin[вращение колеса])
+ * Сборка иерархической 3D-сцены Nissan Silvia Spec-R (S15) из GLB без изменения геометрии.
+ * Улучшения материалов этапа 2.1 Polish:
+ * - Выделенный материал спортивных тормозных суппортов (красный металлик под лаком)
+ * - Прозрачные оптические линзы передних фар отдельно от тонированных стёкол салона
+ * - Отдельный узел тормозного диска (rotorNode) с лёгким физическим нагревом при жёстком торможении
+ * - Улучшенный двухслойный металлик кузова, хром-диски и матовая резина
  */
 class CarAssembly private constructor(
     val rootNode: SceneNode,
@@ -33,8 +34,15 @@ class CarAssembly private constructor(
     val transparentDrawList: List<DrawItem>
 ) {
     val wheelMounts: List<WheelMountSpec> = wheelRigs.map { it.mountSpec }
+    private var brakeHeat: Float = 0f
 
-    fun syncFromPhysics(vehicle: VehiclePhysics, braking: Boolean, reversing: Boolean = false, headlightsOn: Boolean = true) {
+    fun syncFromPhysics(
+        vehicle: VehiclePhysics,
+        braking: Boolean,
+        reversing: Boolean = false,
+        headlightsOn: Boolean = true,
+        dt: Float = 0.016f
+    ) {
         // 1. Кузов напрямую из 6-DOF физического солвера
         rootNode.setPosition(vehicle.x, vehicle.y, vehicle.z)
         rootNode.setRotationDeg(
@@ -43,13 +51,20 @@ class CarAssembly private constructor(
             Math.toDegrees(vehicle.roll.toDouble()).toFloat()
         )
 
+        // Плавный тепловой нагрев тормозных дисков при торможении на высокой скорости
+        val heatInput = if (braking && vehicle.speed > 14f) min(1f, (vehicle.speed - 10f) / 36f) else 0f
+        if (heatInput > 0f) {
+            brakeHeat = min(1f, brakeHeat + dt * heatInput * 0.55f)
+        } else {
+            brakeHeat = max(0f, brakeHeat - dt * 0.22f)
+        }
+
         // 2. Все 4 колеса: подвеска + поворот руля + вращение (суппорт не крутится!)
         for (i in 0 until 4) {
             val rig = wheelRigs[i]
             val ws = vehicle.wheels[i]
             val steerDeg = Math.toDegrees(ws.steerAngle.toDouble()).toFloat()
             val spinDeg = Math.toDegrees(ws.spinAngle.toDouble()).toFloat()
-            // Лёгкий спортивный развал спереди для S15 (-1.5 град)
             val camberDeg = if (ws.config.isSteerable) {
                 if (ws.config.mountX > 0f) -1.5f else 1.5f
             } else 0f
@@ -57,22 +72,28 @@ class CarAssembly private constructor(
             rig.knuckleNode.setPosition(0f, ws.suspensionOffsetY, 0f)
             rig.knuckleNode.setRotationDeg(0f, steerDeg, camberDeg)
             rig.spinNode.setRotationDeg(spinDeg, 0f, 0f)
+
+            // Передние тормозные диски греются сильнее задних (как в реальном балансе 66/34)
+            val rotorGlow = brakeHeat * (if (ws.config.isSteerable) 0.95f else 0.45f)
+            rig.rotorNode.emissiveBoost = rotorGlow
+            rig.rotorNode.emissiveBoostColor[0] = 1.0f
+            rig.rotorNode.emissiveBoostColor[1] = 0.24f
+            rig.rotorNode.emissiveBoostColor[2] = 0.04f
         }
 
-        // 3. Динамическая оптика (откалибрована под контролируемый HDR Bloom и ночную сцену)
-        val headLevel = if (headlightsOn) 2.60f else 0.0f
+        // 3. Динамическая оптика (чёткая яркость под контролируемый bloom без пересвета)
+        val headLevel = if (headlightsOn) 2.55f else 0.0f
         setGroupEmissive(headlightsGroup, headLevel, 0.92f, 0.96f, 1.0f)
 
         if (reversing) {
-            // Белый свет заднего хода в сочетании с габаритами
-            setGroupEmissive(taillightsGroup, 1.65f, 0.96f, 0.88f, 0.82f)
+            setGroupEmissive(taillightsGroup, 1.70f, 0.96f, 0.90f, 0.84f)
         } else {
-            val tailLevel = if (headlightsOn) 1.15f else 0.0f
-            setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.05f, 0.025f)
+            val tailLevel = if (headlightsOn) 1.18f else 0.0f
+            setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.045f, 0.02f)
         }
 
-        val brakeLevel = if (braking) 3.35f else 0.42f
-        setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.03f, 0.015f)
+        val brakeLevel = if (braking) 3.45f else 0.44f
+        setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.028f, 0.012f)
 
         // 4. Обновляем мировые матрицы иерархии (без аллокаций)
         rootNode.updateWorldMatrices(null, false)
@@ -85,7 +106,9 @@ class CarAssembly private constructor(
         group.emissiveBoostColor[2] = b
         for (i in 0 until group.children.size) {
             val ch = group.children[i]
-            ch.emissiveBoost = boost
+            // Оптические стёкла линз фар не забиваем глухим белым — даём им лишь лёгкое рассеивание
+            val lensScale = if (ch.name.uppercase().contains("HEADLIGHT_LENS")) 0.16f else 1.0f
+            ch.emissiveBoost = boost * lensScale
             ch.emissiveBoostColor[0] = r
             ch.emissiveBoostColor[1] = g
             ch.emissiveBoostColor[2] = b
@@ -117,16 +140,57 @@ class CarAssembly private constructor(
         }
 
         private fun buildFromAsset(model: ModelAsset, texManager: TextureManager): CarAssembly {
-            // Загружаем все встроенные текстуры из GLB в GPU с мипмапами
             val glTexIds = IntArray(model.images.size) { idx ->
                 texManager.uploadEncodedImage(model.images[idx].bytes)
             }
 
-            // Создаём runtime-материалы с корректной обработкой прозрачности и оптики S15
             val runtimeMats = Array(model.materials.size) { idx ->
                 buildMaterialRuntime(model.materials[idx], glTexIds, texManager.whiteTexId)
             }
             val fallbackMat = MaterialRuntime("fallback", texManager.whiteTexId, false)
+
+            // Выделенный материал спортивного тормозного суппорта (красный металлик Brembo/Spec-R)
+            val caliperMat = MaterialRuntime(
+                name = "s15_performance_caliper",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.76f, 0.075f, 0.055f),
+                opacity = 1f,
+                metallic = 0.52f,
+                roughness = 0.24f,
+                clearcoat = 0.78f,
+                alphaMode = AlphaMode.OPAQUE,
+                ignoreTextureAlpha = true
+            )
+
+            // Прозрачная оптическая линза передних фар (вместо тёмной тонировки кабины!)
+            val headlightLensMat = MaterialRuntime(
+                name = "s15_headlight_lens_clear",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.78f, 0.86f, 0.96f),
+                opacity = 0.24f,
+                metallic = 0.08f,
+                roughness = 0.035f,
+                clearcoat = 1.0f,
+                alphaMode = AlphaMode.BLEND,
+                doubleSided = true,
+                ignoreTextureAlpha = true
+            )
+
+            // Хромированный выхлоп и полированные зеркала
+            val exhaustChromeMat = MaterialRuntime(
+                name = "s15_exhaust_chrome",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.76f, 0.79f, 0.86f),
+                opacity = 1f,
+                metallic = 0.94f,
+                roughness = 0.14f,
+                clearcoat = 0.65f,
+                alphaMode = AlphaMode.OPAQUE,
+                ignoreTextureAlpha = true
+            )
 
             val rootNode = SceneNode("carRoot")
             val chassisGroup = rootNode.addChild(SceneNode("chassisGroup"))
@@ -140,16 +204,14 @@ class CarAssembly private constructor(
                 if (nodeData.primitives.isEmpty()) continue
                 val upper = nodeData.name.uppercase()
 
-                // Определяем колёсные узлы (LOD_A_ROTOR_mm_rotor*)
                 if (upper.contains("ROTOR")) {
                     val wheelId = classifyWheelByPosition(nodeData.translation)
-                    val rig = buildWheelRig(wheelId, nodeData, runtimeMats, fallbackMat)
+                    val rig = buildWheelRig(wheelId, nodeData, runtimeMats, fallbackMat, caliperMat)
                     rootNode.addChild(rig.mountNode)
                     wheelRigsMap[wheelId.index] = rig
                     continue
                 }
 
-                // Узел LOD_A_BODY_mm_lights содержит и передние фары (Z > 0), и задние фонари (Z <= 0) -> разделяем
                 if (upper.contains("BODY_MM_LIGHTS")) {
                     for (prim in nodeData.primitives) {
                         val baked = MeshGeometryUtils.bakeRotationScaleAndShift(
@@ -170,7 +232,6 @@ class CarAssembly private constructor(
                     continue
                 }
 
-                // Определяем родительскую группу для остальных деталей, сохраняя каждый узел отдельно
                 val targetGroup = when {
                     upper.contains("BRAKES_") -> brakeLightsGroup
                     upper.contains("HEADLIGHT") -> headlightsGroup
@@ -184,7 +245,11 @@ class CarAssembly private constructor(
                         prim, nodeData.rotation, nodeData.scale,
                         nodeData.translation[0], nodeData.translation[1], nodeData.translation[2]
                     )
-                    val mat = runtimeMats.getOrNull(baked.materialIndex) ?: fallbackMat
+                    val mat = when {
+                        upper.contains("HEADLIGHT_LENS") -> headlightLensMat
+                        upper.contains("EXHAUST") || upper.contains("MIRROR_GLASS") -> exhaustChromeMat
+                        else -> runtimeMats.getOrNull(baked.materialIndex) ?: fallbackMat
+                    }
                     sceneNode.addPart(IndexedMesh(baked.vertices, baked.indices), mat)
                 }
             }
@@ -197,8 +262,6 @@ class CarAssembly private constructor(
             val opaqueList = ArrayList<DrawItem>(64)
             val transparentList = ArrayList<DrawItem>(16)
             rootNode.buildDrawLists(opaqueList, transparentList)
-
-            // Сортируем непрозрачные детали по textureId для снижения переключений состояния GPU
             opaqueList.sortBy { it.part.material.textureId }
 
             return CarAssembly(
@@ -224,24 +287,17 @@ class CarAssembly private constructor(
             }
         }
 
-        /**
-         * Собирает независимый колёсный узел:
-         * - Вычисляет точный центр шины по AABB после применения R * S
-         * - Переносит пивот рулевого кулака с внешнего края покрышки точно в центр пятна контакта
-         * - Отделяет тормозной суппорт (mm_misc) от вращающихся частей (ротор, шина, диск)
-         */
         private fun buildWheelRig(
             wheelId: WheelId,
             nodeData: ModelNodeData,
             runtimeMats: Array<MaterialRuntime>,
-            fallbackMat: MaterialRuntime
+            fallbackMat: MaterialRuntime,
+            caliperMat: MaterialRuntime
         ): WheelRig {
-            // Сначала запекаем R * S (с исправлением отрицательного масштаба и обхода граней)
             val bakedLocal = nodeData.primitives.map { prim ->
                 MeshGeometryUtils.bakeRotationScaleAndShift(prim, nodeData.rotation, nodeData.scale)
             }
 
-            // Находим шину (mm_tyre) для точного расчёта геометрического центра колеса и радиуса
             val tyrePrim = bakedLocal.firstOrNull { p ->
                 val mName = runtimeMats.getOrNull(p.materialIndex)?.name?.lowercase() ?: ""
                 mName.contains("tyre") || mName.contains("tire")
@@ -263,8 +319,8 @@ class CarAssembly private constructor(
             val knuckleNode = mountNode.addChild(SceneNode("knuckle_${wheelId.name}"))
             val caliperNode = knuckleNode.addChild(SceneNode("caliper_${wheelId.name}"))
             val spinNode = knuckleNode.addChild(SceneNode("wheelSpin_${wheelId.name}"))
+            val rotorNode = spinNode.addChild(SceneNode("rotor_${wheelId.name}"))
 
-            // Повторно смещаем каждый примитив на (-pivotShift) так, чтобы (0,0,0) стал точным центром колеса
             for (rawPrim in nodeData.primitives) {
                 val centered = MeshGeometryUtils.bakeRotationScaleAndShift(
                     rawPrim,
@@ -277,15 +333,20 @@ class CarAssembly private constructor(
                 val mat = runtimeMats.getOrNull(centered.materialIndex) ?: fallbackMat
                 val matLower = mat.name.lowercase()
                 val mesh = IndexedMesh(centered.vertices, centered.indices)
-                // Суппорт в S15 GLB лежит на материале mm_misc -> не вращается вместе с колесом!
-                if (matLower.contains("misc") || matLower.contains("caliper")) {
-                    caliperNode.addPart(mesh, mat)
-                } else {
-                    spinNode.addPart(mesh, mat)
+                when {
+                    matLower.contains("misc") || matLower.contains("caliper") -> {
+                        caliperNode.addPart(mesh, caliperMat)
+                    }
+                    matLower.contains("rotor") -> {
+                        rotorNode.addPart(mesh, mat)
+                    }
+                    else -> {
+                        spinNode.addPart(mesh, mat)
+                    }
                 }
             }
 
-            return WheelRig(wheelId, mountSpec, mountNode, knuckleNode, caliperNode, spinNode)
+            return WheelRig(wheelId, mountSpec, mountNode, knuckleNode, caliperNode, spinNode, rotorNode)
         }
 
         private fun buildMaterialRuntime(
@@ -313,66 +374,68 @@ class CarAssembly private constructor(
                 ignoreTextureAlpha = (def.alphaMode == AlphaMode.OPAQUE)
             )
 
-            // Точная настройка материалов S15 под ночное освещение
             when {
                 lower.contains("mm_ext") -> {
-                    // Кузов Active Red: глубокий японский металлик + зеркальный clearcoat лак
-                    mat.metallic = 0.44f
-                    mat.roughness = 0.15f
+                    // Двухслойный металлик Active Red + зеркальный clearcoat лак
+                    mat.metallic = 0.48f
+                    mat.roughness = 0.19f
                     mat.clearcoat = 1.0f
                     mat.ignoreTextureAlpha = true
                 }
                 lower.contains("mm_windows") -> {
-                    // Реалистичные тонированные стёкла и прозрачные линзы фар с резким отражением неба
+                    // Глубокие тонированные стёкла кабины с зеркальным отражением города
                     mat.hasTexture = false
                     mat.textureId = whiteTexId
-                    mat.baseColor[0] = 0.03f
-                    mat.baseColor[1] = 0.05f
-                    mat.baseColor[2] = 0.09f
-                    mat.opacity = 0.56f
-                    mat.metallic = 0.12f
-                    mat.roughness = 0.05f
+                    mat.baseColor[0] = 0.022f
+                    mat.baseColor[1] = 0.036f
+                    mat.baseColor[2] = 0.062f
+                    mat.opacity = 0.62f
+                    mat.metallic = 0.14f
+                    mat.roughness = 0.035f
                     mat.clearcoat = 1.0f
                     mat.alphaMode = AlphaMode.BLEND
                     mat.doubleSided = true
                 }
                 lower.contains("mm_badges") -> {
-                    // Шильдики с альфа-вырезом (RGBA PNG)
                     mat.alphaMode = AlphaMode.MASK
                     mat.alphaCutoff = 0.40f
                     mat.ignoreTextureAlpha = false
-                    mat.metallic = 0.72f
-                    mat.roughness = 0.25f
+                    mat.metallic = 0.85f
+                    mat.roughness = 0.18f
+                    mat.clearcoat = 0.5f
                     mat.doubleSided = true
                 }
                 lower.contains("mm_tyre") -> {
-                    // В car_tyre_tread.etc альфа-канал — карта блеска, не прозрачность!
+                    // Реалистичная матовая резина
                     mat.alphaMode = AlphaMode.OPAQUE
                     mat.ignoreTextureAlpha = true
                     mat.metallic = 0.0f
-                    mat.roughness = 0.82f
+                    mat.roughness = 0.84f
+                    mat.clearcoat = 0.0f
                 }
                 lower.contains("mm_wheel") -> {
-                    mat.metallic = 0.86f
-                    mat.roughness = 0.18f
-                    mat.clearcoat = 0.55f
+                    // Литые металлические диски Spec-R
+                    mat.metallic = 0.90f
+                    mat.roughness = 0.16f
+                    mat.clearcoat = 0.68f
                     mat.ignoreTextureAlpha = true
                 }
                 lower.contains("mm_rotor") -> {
+                    // Шлифованные стальные тормозные диски
                     mat.metallic = 0.94f
-                    mat.roughness = 0.26f
-                    mat.clearcoat = 0.2f
+                    mat.roughness = 0.24f
+                    mat.clearcoat = 0.22f
                     mat.ignoreTextureAlpha = true
                 }
                 lower.contains("mm_lights") -> {
-                    mat.metallic = 0.2f
-                    mat.roughness = 0.14f
-                    mat.clearcoat = 0.9f
+                    mat.metallic = 0.24f
+                    mat.roughness = 0.12f
+                    mat.clearcoat = 0.95f
                     mat.ignoreTextureAlpha = true
                 }
                 lower.contains("mm_cab") || lower.contains("mm_chassis") || lower.contains("mm_misc") -> {
-                    mat.metallic = 0.15f
-                    mat.roughness = 0.62f
+                    mat.metallic = 0.18f
+                    mat.roughness = 0.58f
                     mat.ignoreTextureAlpha = true
                 }
             }

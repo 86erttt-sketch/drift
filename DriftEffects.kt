@@ -4,6 +4,7 @@ import android.opengl.GLES30
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -12,31 +13,36 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Визуальные эффекты дрифта без вмешательства в физику:
- * - Объёмный дым из-под колёс (строго по реальному slipAngle / slipRatio в VehiclePhysics)
- * - Устойчивые следы шин на асфальте (до 1000 сегментов на ULTRA)
- * - Высокоскоростная дорожная взвесь и контактная тень под Silvia S15
+ * Улучшенные визуальные эффекты дрифта без вмешательства в физику:
+ * - Объёмный вращающийся дым из-под колёс с реакцией на скорость/пробуксовку,
+ *   красным отблеском от стопов и тёплой подсветкой от ближайшего фонаря
+ * - Мягкие следы шин с поперечным сглаживанием краёв (без резких прямоугольников)
+ *   и постепенным естественным исчезновением по времени
+ * - Высокоскоростная взвесь и двухслойная контактная тень под Silvia S15
  */
 class DriftEffects {
     companion object {
-        private const val MAX_PARTICLES = 320
+        private const val MAX_PARTICLES = 360
         private const val PARTICLE_VERTS = MAX_PARTICLES * 6
         private const val PARTICLE_FLOATS_PER_VERT = 9
 
-        private const val MAX_SKID_QUADS = 1000
+        private const val MAX_SKID_QUADS = 1200
         private const val SKID_VERTS = MAX_SKID_QUADS * 6
-        private const val SKID_FLOATS_PER_VERT = 7
+        // pos(3) + acrossU(1) + spawnTime(1) + baseAlpha(1) = 6 float (24 байта)
+        private const val SKID_FLOATS_PER_VERT = 6
     }
 
     private var smokeProg = 0
     private var uSmokeVP = 0
     private var uSmokeTex = 0
     private var uSmokeTailPos = 0
+    private var uSmokeLampPos = 0
     private var uSmokeBrake = 0
     private var uSmokeHdr = 0
 
     private var skidProg = 0
     private var uSkidVP = 0
+    private var uSkidTime = 0
     private var uSkidHdr = 0
 
     private var shadowProg = 0
@@ -53,6 +59,7 @@ class DriftEffects {
         .order(ByteOrder.nativeOrder())
         .asFloatBuffer()
 
+    // SoA пул частиц (0 аллокаций в игровом цикле)
     private val pActive = BooleanArray(MAX_PARTICLES)
     private val pX = FloatArray(MAX_PARTICLES)
     private val pY = FloatArray(MAX_PARTICLES)
@@ -65,6 +72,8 @@ class DriftEffects {
     private val pSize0 = FloatArray(MAX_PARTICLES)
     private val pSize1 = FloatArray(MAX_PARTICLES)
     private val pAlpha = FloatArray(MAX_PARTICLES)
+    private val pRot = FloatArray(MAX_PARTICLES)
+    private val pRotVel = FloatArray(MAX_PARTICLES)
     private val pTint = FloatArray(MAX_PARTICLES)
     private var pCursor = 0
     private val spawnAccum = FloatArray(4)
@@ -79,6 +88,7 @@ class DriftEffects {
         .asFloatBuffer()
     private var skidHead = 0
     private var skidCount = 0
+    private var simClock = 0f
     private val prevWheelValid = BooleanArray(4)
     private val prevWheelX = FloatArray(4)
     private val prevWheelZ = FloatArray(4)
@@ -109,6 +119,7 @@ in vec4 vCol;
 in vec3 vWorld;
 uniform sampler2D uTex;
 uniform vec3 uTailPos;
+uniform vec3 uLampPos;
 uniform float uBrake;
 uniform float uHdr;
 out vec4 outColor;
@@ -116,11 +127,19 @@ void main() {
     vec4 spr = texture(uTex, vUv);
     float a = spr.a * vCol.a;
     if (a < 0.004) discard;
+
+    // Объёмный ночной дым: подсвечивается фонарём сверху и красными фонарями/стопами Silvia
     vec3 toT = uTailPos - vWorld;
-    float d2 = dot(toT, toT);
-    float tailGlow = 1.0 / (1.0 + d2 * 0.24);
+    float d2T = dot(toT, toT);
+    float tailGlow = 1.0 / (1.0 + d2T * 0.22);
+
+    vec3 toL = uLampPos - vWorld;
+    float d2L = dot(toL, toL);
+    float lampGlow = 1.0 / (1.0 + d2L * 0.0085);
+
     vec3 col = vCol.rgb * spr.rgb;
-    col += vec3(0.95, 0.06, 0.03) * tailGlow * mix(0.42, 1.10, uBrake);
+    col += vec3(0.45, 0.36, 0.22) * lampGlow * spr.rgb;
+    col += vec3(0.95, 0.06, 0.03) * tailGlow * mix(0.42, 1.15, uBrake);
     if (uHdr < 0.5) {
         col = col / (col + vec3(0.8));
         col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
@@ -132,25 +151,46 @@ void main() {
     private val skidVS = """#version 300 es
 uniform mat4 uVP;
 layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec4 aCol;
-out vec4 vCol;
+layout(location = 1) in float aAcrossU;
+layout(location = 2) in float aSpawnTime;
+layout(location = 3) in float aBaseAlpha;
+out float vAcrossU;
+out float vSpawnTime;
+out float vBaseAlpha;
 void main() {
-    vCol = aCol;
+    vAcrossU = aAcrossU;
+    vSpawnTime = aSpawnTime;
+    vBaseAlpha = aBaseAlpha;
     gl_Position = uVP * vec4(aPos, 1.0);
 }
 """
 
     private val skidFS = """#version 300 es
 precision mediump float;
-in vec4 vCol;
+in float vAcrossU;
+in float vSpawnTime;
+in float vBaseAlpha;
+uniform float uTime;
 uniform float uHdr;
 out vec4 outColor;
 void main() {
-    vec3 c = vCol.rgb;
+    // Постепенное исчезновение следов резины (10с полная яркость, затем плавное затухание за 18с)
+    float age = max(0.0, uTime - vSpawnTime);
+    float lifeFade = 1.0 - smoothstep(10.0, 28.0, age);
+    if (lifeFade < 0.01) discard;
+
+    // Мягкие перьевые края следа + лёгкий рисунок протектора (никаких резких чёрных прямоугольников!)
+    float edgeSoft = sin(clamp(vAcrossU, 0.0, 1.0) * 3.14159);
+    edgeSoft = pow(edgeSoft, 0.65);
+    float treadRib = 0.84 + 0.16 * cos((vAcrossU - 0.5) * 18.85);
+    float alpha = vBaseAlpha * lifeFade * edgeSoft * treadRib;
+    if (alpha < 0.006) discard;
+
+    vec3 c = vec3(0.016, 0.016, 0.018);
     if (uHdr < 0.5) {
-        c = pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
+        c = pow(c, vec3(1.0 / 2.2));
     }
-    outColor = vec4(c, vCol.a);
+    outColor = vec4(c, alpha);
 }
 """
 
@@ -182,7 +222,7 @@ out vec4 outColor;
 void main() {
     float a = texture(uTex, vUv).a;
     if (a < 0.01) discard;
-    outColor = vec4(0.0, 0.0, 0.0, a * 0.80);
+    outColor = vec4(0.0, 0.0, 0.0, a * 0.84);
 }
 """
 
@@ -200,11 +240,13 @@ void main() {
         uSmokeVP = GLES30.glGetUniformLocation(smokeProg, "uVP")
         uSmokeTex = GLES30.glGetUniformLocation(smokeProg, "uTex")
         uSmokeTailPos = GLES30.glGetUniformLocation(smokeProg, "uTailPos")
+        uSmokeLampPos = GLES30.glGetUniformLocation(smokeProg, "uLampPos")
         uSmokeBrake = GLES30.glGetUniformLocation(smokeProg, "uBrake")
         uSmokeHdr = GLES30.glGetUniformLocation(smokeProg, "uHdr")
 
         skidProg = linkProgram(skidVS, skidFS)
         uSkidVP = GLES30.glGetUniformLocation(skidProg, "uVP")
+        uSkidTime = GLES30.glGetUniformLocation(skidProg, "uTime")
         uSkidHdr = GLES30.glGetUniformLocation(skidProg, "uHdr")
 
         shadowProg = linkProgram(shadowVS, shadowFS)
@@ -235,12 +277,16 @@ void main() {
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, skidVbo)
         GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, skidData.size * 4, null, GLES30.GL_DYNAMIC_DRAW)
         GLES30.glEnableVertexAttribArray(0)
-        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 28, 0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 24, 0)
         GLES30.glEnableVertexAttribArray(1)
-        GLES30.glVertexAttribPointer(1, 4, GLES30.GL_FLOAT, false, 28, 12)
+        GLES30.glVertexAttribPointer(1, 1, GLES30.GL_FLOAT, false, 24, 12)
+        GLES30.glEnableVertexAttribArray(2)
+        GLES30.glVertexAttribPointer(2, 1, GLES30.GL_FLOAT, false, 24, 16)
+        GLES30.glEnableVertexAttribArray(3)
+        GLES30.glVertexAttribPointer(3, 1, GLES30.GL_FLOAT, false, 24, 20)
 
-        val hw = 1.16f
-        val hl = 2.42f
+        val hw = 1.18f
+        val hl = 2.44f
         val shVerts = floatArrayOf(
             -hw, -hl, 0f, 0f,
              hw, -hl, 1f, 0f,
@@ -269,15 +315,18 @@ void main() {
         }
         skidHead = 0
         skidCount = 0
+        simClock = 0f
     }
 
     fun update(dt: Float, physics: VehiclePhysics, quality: QualityLevel) {
+        simClock += dt
         val fx = sin(physics.yaw)
         val fz = cos(physics.yaw)
         val lx = fz
         val lz = -fx
         val speed = physics.speed
 
+        // Обновляем частицы: затухание скорости в воздушном следе + плавное закручивание
         for (i in 0 until MAX_PARTICLES) {
             if (!pActive[i]) continue
             pAge[i] += dt
@@ -285,20 +334,21 @@ void main() {
                 pActive[i] = false
                 continue
             }
-            val drag = max(0f, 1f - dt * 1.85f)
+            val drag = max(0f, 1f - dt * 2.1f)
             pVx[i] *= drag
             pVz[i] *= drag
-            pVy[i] += dt * (if (pTint[i] > 0.5f) 0.14f else 0.52f)
+            pVy[i] += dt * (if (pTint[i] > 0.5f) 0.12f else 0.48f)
             pX[i] += pVx[i] * dt
             pY[i] += pVy[i] * dt
             pZ[i] += pVz[i] * dt
+            pRot[i] += pRotVel[i] * dt
         }
 
         val allowParticles = quality.driftParticles
         val allowSkids = quality.skidMarks && quality.maxSkids > 0
         val capParticles = min(MAX_PARTICLES, quality.maxParticles)
         val capSkids = min(MAX_SKID_QUADS, quality.maxSkids)
-        val ultraBoost = if (quality == QualityLevel.ULTRA) 1.35f else 1.0f
+        val ultraBoost = if (quality == QualityLevel.ULTRA) 1.38f else 1.0f
 
         for (i in 0 until 4) {
             val w = physics.wheels[i]
@@ -319,8 +369,8 @@ void main() {
                     val dz = wz - prevWheelZ[i]
                     val dist = sqrt(dx * dx + dz * dz)
                     if (dist in 0.12f..3.5f) {
-                        val alpha = (0.16f + slipIntensity * 0.46f).coerceIn(0.10f, 0.62f)
-                        pushSkidQuad(prevWheelX[i], prevWheelZ[i], wx, wz, dx / dist, dz / dist, 0.12f, alpha, capSkids)
+                        val alpha = (0.18f + slipIntensity * 0.48f).coerceIn(0.12f, 0.66f)
+                        pushSkidQuad(prevWheelX[i], prevWheelZ[i], wx, wz, dx / dist, dz / dist, 0.13f, alpha, capSkids)
                         prevWheelX[i] = wx
                         prevWheelZ[i] = wz
                     } else if (dist > 3.5f) {
@@ -338,44 +388,50 @@ void main() {
             if (!allowParticles) continue
 
             val isRear = !cfg.isSteerable
-            val smokeTrigger = if (isRear) 0.12f else 0.48f
+            val smokeTrigger = if (isRear) 0.11f else 0.48f
             if (slipIntensity > smokeTrigger) {
-                val rate = (if (isRear) 26f else 10f) * slipIntensity * ultraBoost
+                val rate = (if (isRear) 28f else 10f) * slipIntensity * ultraBoost
                 spawnAccum[i] += dt * rate
+                // Импульс выброса дыма от вращающейся шины назад относительно движения и вбок от заноса
+                val wheelBackKick = (w.angularVelocity * cfg.radius - physics.forwardSpeed).coerceIn(-6f, 10f) * 0.22f
                 while (spawnAccum[i] >= 1f) {
                     spawnAccum[i] -= 1f
                     spawnParticle(
                         capParticles = capParticles,
-                        x = wx + (nextRand() - 0.5f) * 0.18f,
-                        y = 0.14f + nextRand() * 0.06f,
-                        z = wz + (nextRand() - 0.5f) * 0.18f,
-                        vx = physics.vx * 0.16f + (nextRand() - 0.5f) * 1.1f,
-                        vy = 0.44f + nextRand() * 0.55f,
-                        vz = physics.vz * 0.16f + (nextRand() - 0.5f) * 1.1f,
-                        life = 0.80f + nextRand() * 0.70f,
-                        size0 = 0.34f + slipIntensity * 0.22f,
-                        size1 = 1.50f + slipIntensity * 1.45f,
-                        alpha = (0.18f + slipIntensity * 0.36f).coerceIn(0.12f, 0.54f),
+                        x = wx + (nextRand() - 0.5f) * 0.20f,
+                        y = 0.14f + nextRand() * 0.08f,
+                        z = wz + (nextRand() - 0.5f) * 0.20f,
+                        vx = physics.vx * 0.24f - fx * wheelBackKick + (nextRand() - 0.5f) * 1.25f,
+                        vy = 0.36f + nextRand() * 0.52f,
+                        vz = physics.vz * 0.24f - fz * wheelBackKick + (nextRand() - 0.5f) * 1.25f,
+                        life = 0.90f + nextRand() * 0.85f,
+                        size0 = 0.38f + slipIntensity * 0.26f,
+                        size1 = 1.65f + slipIntensity * 1.70f,
+                        alpha = (0.20f + slipIntensity * 0.36f).coerceIn(0.14f, 0.56f),
+                        rot = nextRand() * (2f * PI.toFloat()),
+                        rotVel = (nextRand() - 0.5f) * 1.8f,
                         tint = 0f
                     )
                 }
             } else if (isRear && w.grounded && speed > 28f && quality.tierIndex >= 2) {
                 val sprayFactor = ((speed - 28f) / 28f).coerceIn(0f, 1f)
-                spawnAccum[i] += dt * (8f * sprayFactor * ultraBoost)
+                spawnAccum[i] += dt * (8.5f * sprayFactor * ultraBoost)
                 while (spawnAccum[i] >= 1f) {
                     spawnAccum[i] -= 1f
                     spawnParticle(
                         capParticles = capParticles,
-                        x = wx + (nextRand() - 0.5f) * 0.22f,
+                        x = wx + (nextRand() - 0.5f) * 0.24f,
                         y = 0.10f,
-                        z = wz + (nextRand() - 0.5f) * 0.22f,
-                        vx = physics.vx * 0.28f + (nextRand() - 0.5f) * 0.7f,
-                        vy = 0.22f + nextRand() * 0.32f,
-                        vz = physics.vz * 0.28f + (nextRand() - 0.5f) * 0.7f,
-                        life = 0.30f + nextRand() * 0.22f,
-                        size0 = 0.22f,
-                        size1 = 0.82f,
-                        alpha = 0.07f + sprayFactor * 0.08f,
+                        z = wz + (nextRand() - 0.5f) * 0.24f,
+                        vx = physics.vx * 0.30f + (nextRand() - 0.5f) * 0.7f,
+                        vy = 0.20f + nextRand() * 0.30f,
+                        vz = physics.vz * 0.30f + (nextRand() - 0.5f) * 0.7f,
+                        life = 0.32f + nextRand() * 0.24f,
+                        size0 = 0.24f,
+                        size1 = 0.88f,
+                        alpha = 0.065f + sprayFactor * 0.085f,
+                        rot = nextRand() * (2f * PI.toFloat()),
+                        rotVel = (nextRand() - 0.5f) * 2.4f,
                         tint = 1f
                     )
                 }
@@ -387,7 +443,8 @@ void main() {
         capParticles: Int,
         x: Float, y: Float, z: Float,
         vx: Float, vy: Float, vz: Float,
-        life: Float, size0: Float, size1: Float, alpha: Float, tint: Float
+        life: Float, size0: Float, size1: Float, alpha: Float,
+        rot: Float, rotVel: Float, tint: Float
     ) {
         if (capParticles <= 0) return
         val idx = pCursor % capParticles
@@ -400,6 +457,8 @@ void main() {
         pSize0[idx] = size0
         pSize1[idx] = size1
         pAlpha[idx] = alpha
+        pRot[idx] = rot
+        pRotVel[idx] = rotVel
         pTint[idx] = tint
     }
 
@@ -413,19 +472,21 @@ void main() {
         val y = 0.020f
         val slot = skidHead % capSkids
         val base = slot * 6 * SKID_FLOATS_PER_VERT
-        val r = 0.018f; val g = 0.018f; val b = 0.020f
+        val tNow = simClock
 
         var o = base
-        fun v(vx: Float, vz: Float, a: Float) {
+        fun v(vx: Float, vz: Float, acrossU: Float) {
             skidData[o++] = vx; skidData[o++] = y; skidData[o++] = vz
-            skidData[o++] = r; skidData[o++] = g; skidData[o++] = b; skidData[o++] = a
+            skidData[o++] = acrossU
+            skidData[o++] = tNow
+            skidData[o++] = alpha
         }
-        v(x0 - px, z0 - pz, alpha)
-        v(x0 + px, z0 + pz, alpha)
-        v(x1 + px, z1 + pz, alpha)
-        v(x0 - px, z0 - pz, alpha)
-        v(x1 + px, z1 + pz, alpha)
-        v(x1 - px, z1 - pz, alpha)
+        v(x0 - px, z0 - pz, 0f)
+        v(x0 + px, z0 + pz, 1f)
+        v(x1 + px, z1 + pz, 1f)
+        v(x0 - px, z0 - pz, 0f)
+        v(x1 + px, z1 + pz, 1f)
+        v(x1 - px, z1 - pz, 0f)
 
         skidHead = (slot + 1) % capSkids
         if (skidCount < capSkids) skidCount++ else skidCount = capSkids
@@ -451,6 +512,7 @@ void main() {
 
             GLES30.glUseProgram(skidProg)
             GLES30.glUniformMatrix4fv(uSkidVP, 1, false, vp, 0)
+            GLES30.glUniform1f(uSkidTime, simClock)
             GLES30.glUniform1f(uSkidHdr, if (hdrOutput) 1f else 0f)
             GLES30.glBindVertexArray(skidVao)
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, skidVbo)
@@ -478,6 +540,7 @@ void main() {
         camRightX: Float, camRightY: Float, camRightZ: Float,
         camUpX: Float, camUpY: Float, camUpZ: Float,
         tailX: Float, tailY: Float, tailZ: Float,
+        lampX: Float, lampY: Float, lampZ: Float,
         braking: Boolean,
         smokeTexId: Int,
         hdrOutput: Boolean
@@ -487,20 +550,30 @@ void main() {
         for (i in 0 until MAX_PARTICLES) {
             if (!pActive[i]) continue
             val t = (pAge[i] / pLife[i]).coerceIn(0f, 1f)
-            val fadeIn = min(1f, t * 5f)
+            val fadeIn = min(1f, t * 4.5f)
             val fadeOut = (1f - t) * (1f - t)
             val alpha = pAlpha[i] * fadeIn * fadeOut
-            if (alpha < 0.006f) continue
+            if (alpha < 0.005f) continue
 
             val halfSz = (pSize0[i] + (pSize1[i] - pSize0[i]) * sqrt(t)) * 0.5f
-            val rx = camRightX * halfSz; val ry = camRightY * halfSz; val rz = camRightZ * halfSz
-            val ux = camUpX * halfSz; val uy = camUpY * halfSz; val uz = camUpZ * halfSz
+            val ca = cos(pRot[i]) * halfSz
+            val sa = sin(pRot[i]) * halfSz
+
+            // Повёрнутый базис billboard-спрайта (никаких одинаковых штампованных облаков!)
+            val rx = camRightX * ca + camUpX * sa
+            val ry = camRightY * ca + camUpY * sa
+            val rz = camRightZ * ca + camUpZ * sa
+
+            val ux = -camRightX * sa + camUpX * ca
+            val uy = -camRightY * sa + camUpY * ca
+            val uz = -camRightZ * sa + camUpZ * ca
+
             val cx = pX[i]; val cy = pY[i]; val cz = pZ[i]
 
             val isSpray = pTint[i] > 0.5f
-            val cr = if (isSpray) 0.16f else 0.30f
-            val cg = if (isSpray) 0.18f else 0.32f
-            val cb = if (isSpray) 0.22f else 0.38f
+            val cr = if (isSpray) 0.14f else 0.27f
+            val cg = if (isSpray) 0.16f else 0.29f
+            val cb = if (isSpray) 0.20f else 0.34f
 
             fun v(px: Float, py: Float, pz: Float, u: Float, vv: Float) {
                 smokeData[o++] = px; smokeData[o++] = py; smokeData[o++] = pz
@@ -536,6 +609,7 @@ void main() {
         GLES30.glUseProgram(smokeProg)
         GLES30.glUniformMatrix4fv(uSmokeVP, 1, false, vp, 0)
         GLES30.glUniform3f(uSmokeTailPos, tailX, tailY, tailZ)
+        GLES30.glUniform3f(uSmokeLampPos, lampX, lampY, lampZ)
         GLES30.glUniform1f(uSmokeBrake, if (braking) 1f else 0f)
         GLES30.glUniform1f(uSmokeHdr, if (hdrOutput) 1f else 0f)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)

@@ -5,7 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -17,14 +16,21 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Набор текстурных карт GPU для Этапа 2.1 с поддержкой реальных профилей разрешения:
- * - tier 0 (LOW/MED): 512px
- * - tier 1 (HIGH): 1024px
- * - tier 2 (ULTRA): 2048px (асфальт и фасады) / 1024px (карты влажности, вывески, знаки)
+ * Набор текстурных карт GPU для Этапа 2.1 Graphics Polish / ULTRA:
+ * - Асфальт (3 карты): Albedo (512/1024/2048), Macro Wet/Roughness/Variation (256/512/1024),
+ *   и выделенная Tangent-Space Micro-Aggregate Normal + Mineral Sparkle карта (256/512/1024)
+ * - 6 архитектурных пар фасадов Токио (Albedo + Emissive) с глубиной рам и разным светом помещений
+ * - Бетон, облицовка тоннелей, 16 неоновых вывесок и 8 японских дорожных знаков
+ * - Двухслойная тень под Silvia S15 (128/256/512px) с затенением 4 колёс и объёмный fBM-спрайт дыма
  */
-class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
+class CityTextures(
+    private val tex: TextureManager,
+    val resolutionTier: Int,
+    val shadowTexSize: Int
+) {
     val roadAlbedo: Int
-    val roadWetBump: Int
+    val roadWetMacro: Int
+    val roadNormalDetail: Int
     val concreteAlbedo: Int
     val tunnelWallAlbedo: Int
 
@@ -43,21 +49,25 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
     val showaFacadeAlbedo: Int
     val showaFacadeEmissive: Int
 
+    val brutalistFacadeAlbedo: Int
+    val brutalistFacadeEmissive: Int
+
     val neonSignAtlas: Int
     val gantrySignAtlas: Int
 
     val smokeSprite: Int
     val carShadowTex: Int
 
-    private val ownedIds = ArrayList<Int>(20)
+    private val ownedIds = ArrayList<Int>(24)
 
     init {
         val maxGpu = tex.maxTexSize
         val roadSz = min(maxGpu, when (resolutionTier) { 0 -> 512; 1 -> 1024; else -> 2048 })
-        val wetSz = min(maxGpu, when (resolutionTier) { 0 -> 256; 1 -> 512; else -> 1024 })
+        val auxSz = min(maxGpu, when (resolutionTier) { 0 -> 256; 1 -> 512; else -> 1024 })
         val concSz = min(maxGpu, when (resolutionTier) { 0 -> 256; 1 -> 512; else -> 1024 })
-        val facadeSz = min(maxGpu, when (resolutionTier) { 0 -> 512; 1 -> 1024; else -> 1024 })
+        val facadeSz = min(maxGpu, when (resolutionTier) { 0 -> 512; else -> 1024 })
         val signSz = min(maxGpu, when (resolutionTier) { 0 -> 512; else -> 1024 })
+        val shSz = min(maxGpu, shadowTexSize.coerceIn(128, 512))
 
         fun up(bmp: Bitmap, repeat: Boolean = true, mip: Boolean = true): Int {
             val id = tex.uploadBitmap(bmp, repeatWrap = repeat, generateMipmaps = mip, recycleAfter = true)
@@ -66,7 +76,8 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
         }
 
         roadAlbedo = up(buildRoadAlbedo(roadSz))
-        roadWetBump = up(buildRoadWetBump(wetSz))
+        roadWetMacro = up(buildRoadWetMacro(auxSz))
+        roadNormalDetail = up(buildRoadNormalDetail(auxSz))
         concreteAlbedo = up(buildConcreteBarrier(concSz))
         tunnelWallAlbedo = up(buildTunnelWall(concSz))
 
@@ -85,11 +96,14 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
         val (sa, se) = buildShowaBlockPair(facadeSz)
         showaFacadeAlbedo = up(sa); showaFacadeEmissive = up(se)
 
+        val (ba, be) = buildBrutalistTowerPair(facadeSz)
+        brutalistFacadeAlbedo = up(ba); brutalistFacadeEmissive = up(be)
+
         neonSignAtlas = up(buildNeonSignAtlas(signSz), repeat = false)
         gantrySignAtlas = up(buildGantrySignAtlas(signSz), repeat = false)
 
-        smokeSprite = up(buildSmokeSprite(), repeat = false)
-        carShadowTex = up(buildCarShadowTexture(), repeat = false, mip = false)
+        smokeSprite = up(buildSmokeSprite(256), repeat = false)
+        carShadowTex = up(buildCarShadowTexture(shSz), repeat = false, mip = false)
     }
 
     fun release() {
@@ -128,9 +142,11 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
     }
 
     /**
-     * Реалистичный японский асфальт Shutoku:
-     * нейтральный тёмно-графитовый камень, многоуровневое зерно, накаты колёс,
-     * локальные заплатки битума, швы, микротрещины и реалистично притёртая разметка.
+     * ПРИОРИТЕТ №1 — РЕАЛИСТИЧНЫЙ АСФАЛЬТ SHUTOKU:
+     * - Плотная мелкая каменная крошка (минеральный агрегат с естественным разбросом оттенков камня)
+     * - Накаты шин в 4 полосах + тонкий тёмный масляный след по центру полос
+     * - Продольные швы укладки и тонкие трещины (без заметного повторяющегося поперечного стыка!)
+     * - Реалистичная изношенная японская разметка с микрозерном световозвращающей краски
      */
     private fun buildRoadAlbedo(sz: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
@@ -142,44 +158,55 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
             val v = y.toFloat() / sz
             for (x in 0 until sz) {
                 val u = x.toFloat() / sz
-                val nMacro = tileableNoise(u, v, 6, 6, 11)
-                val nMid = tileableNoise(u, v, 24, 24, 23)
-                val nFine = tileableNoise(u, v, 96, 96, 37)
-                // Тонкая каменная крошка (минеральный агрегат асфальта)
-                val speckle = (rnd.nextFloat() - 0.5f) * 0.085f
-                val brightStone = if (rnd.nextFloat() > 0.965f) 0.055f else 0f
+                val nMacro = tileableNoise(u, v, 4, 4, 11)
+                val nMid = tileableNoise(u, v, 18, 18, 23)
+                val nFine = tileableNoise(u, v, 72, 72, 37)
+                val nMicro = tileableNoise(u, v, 192, 192, 59)
 
-                // Реалистичные тёмные накаты шин в каждой полосе
-                var wear = 0f
-                for (lc in laneCenters) {
-                    val d1 = (u - (lc - 0.036f)) / 0.026f
-                    val d2 = (u - (lc + 0.036f)) / 0.026f
-                    wear += max(0f, 1f - d1 * d1) * 0.16f + max(0f, 1f - d2 * d2) * 0.16f
+                // Многомасштабный минеральный агрегат: мелкие зёрна тёмного базальта + редкие светлые вкрапления кварца
+                val r1 = rnd.nextFloat()
+                val grit = (r1 - 0.5f) * 0.088f
+                val pebble = when {
+                    r1 > 0.962f -> 0.068f
+                    r1 < 0.065f -> -0.042f
+                    else -> 0f
                 }
 
-                // Лёгкая пыль и светлая обочина у отбойников
+                // Накаты колёс (более гладкий и тёмный асфальт) + лёгкий масляный центр полосы
+                var wear = 0f
+                var oilCenter = 0f
+                for (lc in laneCenters) {
+                    val d1 = (u - (lc - 0.036f)) / 0.025f
+                    val d2 = (u - (lc + 0.036f)) / 0.025f
+                    val dc = (u - lc) / 0.022f
+                    wear += max(0f, 1f - d1 * d1) * 0.14f + max(0f, 1f - d2 * d2) * 0.14f
+                    oilCenter += max(0f, 1f - dc * dc) * 0.08f
+                }
+
+                // Лёгкий пыльный налёт и грязь у бетонных обочин
                 val edgeDist = min(u, 1f - u)
-                val shoulderDust = max(0f, 1f - edgeDist / 0.055f) * 0.12f
+                val shoulderDust = max(0f, 1f - edgeDist / 0.052f) * 0.11f
+                val gutterDark = max(0f, 1f - edgeDist / 0.014f) * 0.09f
 
-                // Локальные свежие заплатки асфальта (чуть темнее)
-                val patchMask = ((tileableNoise(u, v, 5, 3, 53) - 0.66f) * 5.0f).coerceIn(0f, 1f)
-
+                // Реалистичный нейтральный графит (микро-сдвиги тёплый/холодный по зёрнам камня)
                 val base = (
-                    0.165f +
-                        nMacro * 0.038f +
-                        nMid * 0.032f +
-                        nFine * 0.028f +
-                        speckle +
-                        brightStone -
-                        wear * 0.042f -
-                        patchMask * 0.035f +
-                        shoulderDust
-                    ).coerceIn(0.065f, 0.36f)
+                    0.155f +
+                        nMacro * 0.034f +
+                        nMid * 0.030f +
+                        nFine * 0.026f +
+                        nMicro * 0.022f +
+                        grit +
+                        pebble -
+                        wear * 0.040f -
+                        oilCenter * 0.025f +
+                        shoulderDust -
+                        gutterDark
+                    ).coerceIn(0.055f, 0.36f)
 
-                // Строго нейтрально-графитовый тон (без фиолетового и кислотных оттенков)
-                val r = (base * 0.98f * 255f).toInt().coerceIn(0, 255)
-                val g = (base * 1.00f * 255f).toInt().coerceIn(0, 255)
-                val b = (base * 1.03f * 255f).toInt().coerceIn(0, 255)
+                val warmTint = (nFine - 0.5f) * 0.025f
+                val r = ((base * (0.985f + warmTint)) * 255f).toInt().coerceIn(0, 255)
+                val g = ((base * 1.000f) * 255f).toInt().coerceIn(0, 255)
+                val b = ((base * (1.022f - warmTint)) * 255f).toInt().coerceIn(0, 255)
                 pixels[y * sz + x] = Color.argb(255, r, g, b)
             }
         }
@@ -189,42 +216,36 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
         val sc = sz / 1024f
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        // Поперечный металлический деформационный шов секций эстакады
-        p.color = Color.argb(180, 20, 22, 25)
-        canvas.drawRect(0f, 507f * sc, sz.toFloat(), 517f * sc, p)
-        p.color = Color.argb(105, 86, 90, 96)
-        canvas.drawRect(0f, 510f * sc, sz.toFloat(), 513.5f * sc, p)
-
-        // Продольные битумные швы укладки
-        p.color = Color.argb(120, 15, 16, 18)
-        p.strokeWidth = 2.6f * sc
+        // Тонкие продольные битумные швы укладки полос
+        p.color = Color.argb(110, 14, 15, 17)
+        p.strokeWidth = 2.4f * sc
         for (seamU in floatArrayOf(0.258f, 0.742f)) {
             canvas.drawLine(seamU * sz, 0f, seamU * sz, sz.toFloat(), p)
         }
 
-        // Битумные заливки трещин (естественные дефекты)
-        p.color = Color.argb(105, 14, 15, 17)
-        p.strokeWidth = 2.0f * sc
-        val crRnd = Random(303)
-        for (c in 0 until 24) {
+        // Тонкие неровные битумные заливки трещин (естественные микродефекты)
+        p.color = Color.argb(95, 13, 14, 16)
+        p.strokeWidth = 1.8f * sc
+        val crRnd = Random(309)
+        for (c in 0 until 20) {
             var cx = crRnd.nextFloat() * sz
             var cy = crRnd.nextFloat() * sz
-            for (s in 0 until 7) {
-                val nx = cx + (crRnd.nextFloat() - 0.5f) * 28f * sc
-                val ny = cy + crRnd.nextFloat() * 26f * sc
+            for (s in 0 until 6) {
+                val nx = cx + (crRnd.nextFloat() - 0.5f) * 24f * sc
+                val ny = cy + crRnd.nextFloat() * 24f * sc
                 canvas.drawLine(cx, cy, nx, ny, p)
                 cx = nx; cy = ny
             }
         }
 
-        // Двойная янтарная осевая линия (приглушённая реалистичная краска)
+        // Двойная янтарная осевая линия (реалистичный оттенок термопластика)
         p.style = Paint.Style.FILL
-        p.color = Color.argb(220, 212, 154, 42)
+        p.color = Color.argb(226, 214, 154, 40)
         canvas.drawRect(sz * 0.490f, 0f, sz * 0.496f, sz.toFloat(), p)
         canvas.drawRect(sz * 0.504f, 0f, sz * 0.510f, sz.toFloat(), p)
 
-        // Краевые сплошные белые линии
-        p.color = Color.argb(218, 212, 216, 222)
+        // Краевые белые линии обочины
+        p.color = Color.argb(222, 214, 218, 224)
         canvas.drawRect(sz * 0.032f, 0f, sz * 0.042f, sz.toFloat(), p)
         canvas.drawRect(sz * 0.958f, 0f, sz * 0.968f, sz.toFloat(), p)
 
@@ -232,52 +253,104 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
         for (dashU in floatArrayOf(0.256f, 0.744f)) {
             val x0 = sz * (dashU - 0.0052f)
             val x1 = sz * (dashU + 0.0052f)
-            canvas.drawRect(x0, 74f * sc, x1, 368f * sc, p)
-            canvas.drawRect(x0, 586f * sc, x1, 880f * sc, p)
+            canvas.drawRect(x0, 72f * sc, x1, 368f * sc, p)
+            canvas.drawRect(x0, 584f * sc, x1, 880f * sc, p)
         }
 
-        // Износ и потёртости разметки
-        p.color = Color.argb(56, 36, 37, 40)
-        for (k in 0 until 160) {
+        // Реалистичные потёртости и просвечивание зерна асфальта сквозь краску разметки
+        p.color = Color.argb(62, 34, 35, 38)
+        for (k in 0 until 220) {
             val rx = crRnd.nextFloat() * sz
             val ry = crRnd.nextFloat() * sz
-            canvas.drawRect(rx, ry, rx + (6f + crRnd.nextFloat() * 14f) * sc, ry + (2f + crRnd.nextFloat() * 5f) * sc, p)
+            canvas.drawRect(rx, ry, rx + (4f + crRnd.nextFloat() * 12f) * sc, ry + (2f + crRnd.nextFloat() * 4f) * sc, p)
         }
 
         return bmp
     }
 
     /**
-     * Карта локальной влажности и микрорельефа асфальта:
-     * R = локальные влажные пятна (~22% площади, рваные естественные края — дорога НЕ зеркальная целиком!)
-     * G = микронеровность высоты для bump-нормали
-     * B = шероховатость (сухой асфальт 0.80..0.92, влажный 0.16..0.32)
+     * Карта макро-неоднородности и локальной влажности в мировых координатах (без повторения!):
+     * R = естественные локальные влажные пятна (~18-22% дороги, плавные рваные границы)
+     * G = макро-вариация оттенка асфальта (заплатки, выцветание, свежий битум — убирает однородность!)
+     * B = базовая шероховатость (сухой асфальт 0.78..0.94, влажный 0.16..0.34)
      */
-    private fun buildRoadWetBump(sz: Int): Bitmap {
+    private fun buildRoadWetMacro(sz: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val pixels = IntArray(sz * sz)
         for (y in 0 until sz) {
             val v = y.toFloat() / sz
             for (x in 0 until sz) {
                 val u = x.toFloat() / sz
-                val p1 = tileableNoise(u, v, 5, 7, 71)
-                val p2 = tileableNoise(u, v, 13, 17, 83)
-                val p3 = tileableNoise(u, v, 31, 31, 97)
-                // Вытянутые естественные влажные следы, покрывающие только ~22% дороги
-                val rawWet = p1 * 0.52f + p2 * 0.33f + p3 * 0.15f
-                val wetLin = ((rawWet - 0.58f) / 0.22f).coerceIn(0f, 1f)
-                val wetSmooth = wetLin * wetLin * (3f - 2f * wetLin) * 0.85f
+                // Органическая форма локальных влажных участков (не сплошные круги и не зеркало!)
+                val p1 = tileableNoise(u, v, 4, 6, 71)
+                val p2 = tileableNoise(u, v, 11, 15, 83)
+                val p3 = tileableNoise(u, v, 29, 29, 97)
+                val rawWet = p1 * 0.50f + p2 * 0.34f + p3 * 0.16f
+                val wetLin = ((rawWet - 0.59f) / 0.21f).coerceIn(0f, 1f)
+                val wetSmooth = wetLin * wetLin * (3f - 2f * wetLin) * 0.86f
 
-                val b1 = tileableNoise(u, v, 36, 36, 131)
-                val b2 = tileableNoise(u, v, 112, 112, 149)
-                val bump = (b1 * 0.55f + b2 * 0.45f).coerceIn(0f, 1f)
+                // Макро-вариация тона асфальта (разные партии укладки, заплатки, износ)
+                val m1 = tileableNoise(u, v, 3, 5, 163)
+                val m2 = tileableNoise(u, v, 9, 13, 179)
+                val macroTone = (m1 * 0.62f + m2 * 0.38f).coerceIn(0f, 1f)
 
-                val rough = (0.86f - wetSmooth * 0.62f + (b1 - 0.5f) * 0.10f).coerceIn(0.16f, 0.94f)
+                val rough = (0.86f - wetSmooth * 0.64f + (m2 - 0.5f) * 0.14f).coerceIn(0.16f, 0.94f)
                 pixels[y * sz + x] = Color.argb(
                     255,
                     (wetSmooth * 255f).toInt().coerceIn(0, 255),
-                    (bump * 255f).toInt().coerceIn(0, 255),
+                    (macroTone * 255f).toInt().coerceIn(0, 255),
                     (rough * 255f).toInt().coerceIn(0, 255)
+                )
+            }
+        }
+        bmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
+        return bmp
+    }
+
+    /**
+     * Выделенная Tangent-Space карта микрорельефа асфальта:
+     * R = нормаль X (0.5 = ровно), G = нормаль Z (0.5 = ровно),
+     * B = маска микрограней каменной крошки (реалистичное едва заметное поблёскивание кварца в фарах).
+     */
+    private fun buildRoadNormalDetail(sz: Int): Bitmap {
+        val height = FloatArray(sz * sz)
+        val sparkle = FloatArray(sz * sz)
+        val rnd = Random(547)
+
+        for (y in 0 until sz) {
+            val v = y.toFloat() / sz
+            for (x in 0 until sz) {
+                val u = x.toFloat() / sz
+                val n1 = tileableNoise(u, v, 16, 16, 311)
+                val n2 = tileableNoise(u, v, 48, 48, 331)
+                val n3 = tileableNoise(u, v, 128, 128, 353)
+                val grain = rnd.nextFloat()
+                height[y * sz + x] = n1 * 0.34f + n2 * 0.30f + n3 * 0.20f + grain * 0.16f
+                // Редкие яркие микрофасетки минерального заполнителя
+                sparkle[y * sz + x] = if (grain > 0.935f) ((grain - 0.935f) / 0.065f) else 0f
+            }
+        }
+
+        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(sz * sz)
+        val strength = 3.2f
+        for (y in 0 until sz) {
+            val ym = (y + sz - 1) % sz
+            val yp = (y + 1) % sz
+            for (x in 0 until sz) {
+                val xm = (x + sz - 1) % sz
+                val xp = (x + 1) % sz
+                val dx = (height[y * sz + xp] - height[y * sz + xm]) * strength
+                val dz = (height[yp * sz + x] - height[ym * sz + x]) * strength
+                val len = sqrt(dx * dx + 1f + dz * dz)
+                val nx = ((-dx / len) * 0.5f + 0.5f).coerceIn(0f, 1f)
+                val nz = ((-dz / len) * 0.5f + 0.5f).coerceIn(0f, 1f)
+                val sp = sparkle[y * sz + x].coerceIn(0f, 1f)
+                pixels[y * sz + x] = Color.argb(
+                    255,
+                    (nx * 255f).toInt(),
+                    (nz * 255f).toInt(),
+                    (sp * 255f).toInt()
                 )
             }
         }
@@ -296,8 +369,8 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
                 val n2 = tileableNoise(u, v, 24, 24, 227)
                 val n3 = tileableNoise(u, v, 64, 64, 239)
                 val streak = tileableNoise(u, v * 0.25f, 36, 4, 251)
-                val grime = (1f - v) * 0.18f + streak * 0.08f
-                val lum = (0.40f + n1 * 0.14f + n2 * 0.08f + n3 * 0.05f - grime).coerceIn(0.13f, 0.68f)
+                val grime = (1f - v) * 0.20f + streak * 0.08f
+                val lum = (0.41f + n1 * 0.14f + n2 * 0.08f + n3 * 0.05f - grime).coerceIn(0.13f, 0.68f)
                 val r = (lum * 0.98f * 255f).toInt().coerceIn(0, 255)
                 val g = (lum * 0.99f * 255f).toInt().coerceIn(0, 255)
                 val b = (lum * 1.02f * 255f).toInt().coerceIn(0, 255)
@@ -309,7 +382,7 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
         val canvas = Canvas(bmp)
         val sc = sz / 512f
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.color = Color.argb(145, 24, 26, 30)
+        p.color = Color.argb(150, 22, 24, 28)
         p.strokeWidth = 3f * sc
         for (i in 0 until 4) {
             val px = i * (sz / 4f)
@@ -317,7 +390,7 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
         }
         canvas.drawLine(0f, sz * 0.5f, sz.toFloat(), sz * 0.5f, p)
         p.style = Paint.Style.FILL
-        p.color = Color.argb(120, 18, 20, 24)
+        p.color = Color.argb(125, 18, 20, 24)
         for (row in intArrayOf(128, 384)) {
             for (col in intArrayOf(64, 192, 320, 448)) {
                 canvas.drawCircle(col * sc, row * sc, 4.2f * sc, p)
@@ -326,30 +399,23 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
         return bmp
     }
 
-    /**
-     * Текстура стен японских тоннелей Shutoku C1:
-     * тёмный верхний бетонный свод, светлая облицовочная плитка в нижней части и предупредительная полоса.
-     */
     private fun buildTunnelWall(sz: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val sc = sz / 512f
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        // Верхняя часть — тёмный структурный бетон свода
-        canvas.drawColor(Color.rgb(38, 42, 48))
-        p.color = Color.rgb(28, 31, 36)
+        canvas.drawColor(Color.rgb(36, 40, 46))
+        p.color = Color.rgb(26, 29, 34)
         for (i in 0 until 8) {
             val x = i * (sz / 8f)
             canvas.drawRect(x, 0f, x + 5f * sc, sz * 0.52f, p)
         }
 
-        // Нижняя облицовка светло-серой плиткой (отражает фары как в реальных тоннелях Токио)
         val tileTop = sz * 0.52f
         p.color = Color.rgb(122, 126, 130)
         canvas.drawRect(0f, tileTop, sz.toFloat(), sz * 0.90f, p)
 
-        // Швы плитки
         p.color = Color.argb(105, 42, 46, 52)
         p.strokeWidth = 1.6f * sc
         for (r in 0 until 8) {
@@ -361,19 +427,15 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
             canvas.drawLine(cx, tileTop, cx, sz * 0.90f, p)
         }
 
-        // Тонкая отражающая жёлто-белая полоса безопасности по центру плитки
         p.style = Paint.Style.FILL
         p.color = Color.rgb(198, 152, 44)
         canvas.drawRect(0f, sz * 0.68f, sz.toFloat(), sz * 0.705f, p)
-
-        // Тёмный нижний бордюр
         p.color = Color.rgb(44, 46, 50)
         canvas.drawRect(0f, sz * 0.90f, sz.toFloat(), sz.toFloat(), p)
-
         return bmp
     }
 
-    /** Фасад 1: современный стеклянный небоскрёб (Синдзюку). */
+    /** Фасад 1: современный стеклянный небоскрёб (Синдзюку) с глубокими рамами и потолочными светильниками. */
     private fun buildGlassSkyscraperPair(sz: Int): Pair<Bitmap, Bitmap> {
         val albedo = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val emissive = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
@@ -388,10 +450,13 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
 
         for (r in 0 until rows) {
             val isMechFloor = (r == 7 || r == 15)
-            val floorActivity = if (isMechFloor) 0.05f else 0.22f + rnd.nextFloat() * 0.62f
+            val floorActivity = if (isMechFloor) 0.04f else 0.22f + rnd.nextFloat() * 0.62f
             val y0 = r * ch
-            pa.color = Color.rgb(26, 32, 42)
-            ca.drawRect(0f, y0, sz.toFloat(), y0 + ch * 0.24f, pa)
+            pa.color = Color.rgb(28, 34, 44)
+            ca.drawRect(0f, y0, sz.toFloat(), y0 + ch * 0.23f, pa)
+            // Тёмный карниз под перекрытием для имитации глубины
+            pa.color = Color.rgb(12, 16, 22)
+            ca.drawRect(0f, y0 + ch * 0.23f, sz.toFloat(), y0 + ch * 0.27f, pa)
 
             var c = 0
             while (c < cols) {
@@ -400,21 +465,21 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
                 val intensity = if (lit) 0.28f + rnd.nextFloat() * 0.65f else 0f
                 val toneChoice = rnd.nextFloat()
                 val baseColor = when {
-                    toneChoice < 0.48f -> Color.rgb(208, 228, 250)
+                    toneChoice < 0.48f -> Color.rgb(210, 230, 252)
                     toneChoice < 0.85f -> Color.rgb(252, 218, 162)
-                    else -> Color.rgb(168, 225, 248)
+                    else -> Color.rgb(172, 226, 248)
                 }
 
                 for (k in 0 until span) {
                     val col = c + k
                     if (col >= cols) break
                     val x0 = col * cw
-                    val wx0 = x0 + 3.5f * sc; val wy0 = y0 + ch * 0.25f
+                    val wx0 = x0 + 3.5f * sc; val wy0 = y0 + ch * 0.27f
                     val wx1 = x0 + cw - 3.5f * sc; val wy1 = y0 + ch - 3.5f * sc
 
-                    pa.color = if (isMechFloor) Color.rgb(24, 28, 34) else Color.rgb(15, 23, 35)
+                    pa.color = if (isMechFloor) Color.rgb(24, 28, 34) else Color.rgb(15, 22, 34)
                     ca.drawRect(wx0, wy0, wx1, wy1, pa)
-                    pa.color = Color.rgb(40, 46, 58)
+                    pa.color = Color.rgb(42, 48, 60)
                     ca.drawRect(x0, y0, x0 + 3.5f * sc, y0 + ch, pa)
 
                     if (lit && !isMechFloor && rnd.nextFloat() < 0.85f) {
@@ -425,17 +490,21 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
                         pe.shader = LinearGradient(
                             wx0, wy0, wx0, wy1,
                             Color.rgb(cr, cg, cb),
-                            Color.rgb((cr * 0.34f).toInt(), (cg * 0.34f).toInt(), (cb * 0.34f).toInt()),
+                            Color.rgb((cr * 0.30f).toInt(), (cg * 0.30f).toInt(), (cb * 0.30f).toInt()),
                             Shader.TileMode.CLAMP
                         )
                         ce.drawRect(wx0 + sc, wy0 + sc, wx1 - sc, wy1 - sc, pe)
                         pe.shader = null
+                        // Яркая полоска потолочного светильника внутри офиса (эффект глубины комнаты)
+                        pe.color = Color.argb(165, min(255, cr + 35), min(255, cg + 35), min(255, cb + 35))
+                        ce.drawRect(wx0 + 6f * sc, wy0 + 3f * sc, wx1 - 6f * sc, wy0 + 6.5f * sc, pe)
+
                         if (rnd.nextFloat() < 0.42f) {
-                            pe.color = Color.argb(120, 12, 16, 22)
+                            pe.color = Color.argb(125, 12, 16, 22)
                             ce.drawRect(wx0, wy0, wx1, wy0 + (wy1 - wy0) * (0.22f + rnd.nextFloat() * 0.36f), pe)
                         }
                         if (rnd.nextFloat() < 0.55f) {
-                            pe.color = Color.argb(145, 10, 12, 16)
+                            pe.color = Color.argb(150, 10, 12, 16)
                             ce.drawRect(wx0 + 4f * sc, wy1 - 9f * sc, wx1 - 4f * sc, wy1, pe)
                         }
                     }
@@ -446,7 +515,7 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
         return Pair(albedo, emissive)
     }
 
-    /** Фасад 2: коммерческая башня Сибуи с колоннами, блоками кондиционеров и витринами. */
+    /** Фасад 2: коммерческая башня Сибуи с колоннами, блоками кондиционеров и двухстворчатыми окнами. */
     private fun buildCommercialTowerPair(sz: Int): Pair<Bitmap, Bitmap> {
         val albedo = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val emissive = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
@@ -461,14 +530,14 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
 
         for (r in 0 until rows) {
             val y0 = r * ch
-            pa.color = Color.rgb(56, 58, 64)
+            pa.color = Color.rgb(58, 60, 66)
             ca.drawRect(0f, y0, sz.toFloat(), y0 + ch * 0.27f, pa)
-            pa.color = Color.rgb(24, 26, 30)
-            ca.drawRect(0f, y0 + ch * 0.27f, sz.toFloat(), y0 + ch * 0.33f, pa)
+            pa.color = Color.rgb(22, 24, 28)
+            ca.drawRect(0f, y0 + ch * 0.27f, sz.toFloat(), y0 + ch * 0.34f, pa)
 
             for (c in 0 until cols) {
                 val x0 = c * cw
-                pa.color = Color.rgb(60, 62, 68)
+                pa.color = Color.rgb(62, 64, 70)
                 ca.drawRect(x0, y0, x0 + 10f * sc, y0 + ch, pa)
 
                 val wx0 = x0 + 12f * sc; val wy0 = y0 + ch * 0.34f
@@ -501,7 +570,7 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
                 }
 
                 if (rnd.nextFloat() < 0.38f) {
-                    pa.color = Color.rgb(68, 70, 76)
+                    pa.color = Color.rgb(70, 72, 78)
                     ca.drawRect(wx0 + 4f * sc, y0 + 5f * sc, wx0 + 28f * sc, y0 + 18f * sc, pa)
                     pa.color = Color.rgb(22, 24, 28)
                     ca.drawCircle(wx0 + 16f * sc, y0 + 11.5f * sc, 4.5f * sc, pa)
@@ -511,7 +580,7 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
         return Pair(albedo, emissive)
     }
 
-    /** Фасад 3: японская жилая многоэтажка (Mansion) с глубокими балконами и шторами. */
+    /** Фасад 3: японская жилая многоэтажка (Mansion) с глубокими балконами, перилами и шторами. */
     private fun buildResidentialTowerPair(sz: Int): Pair<Bitmap, Bitmap> {
         val albedo = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val emissive = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
@@ -524,14 +593,15 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
         val cols = 8; val rows = 14
         val cw = sz.toFloat() / cols; val ch = sz.toFloat() / rows
 
-        pa.color = Color.argb(36, 26, 24, 24)
+        pa.color = Color.argb(38, 26, 24, 24)
         for (i in 0 until 64) ca.drawLine(0f, i * (sz / 64f), sz.toFloat(), i * (sz / 64f), pa)
 
         for (r in 0 until rows) {
             val y0 = r * ch
             for (c in 0 until cols) {
                 val x0 = c * cw
-                pa.color = Color.rgb(20, 22, 26)
+                // Глубокая теневая ниша балкона
+                pa.color = Color.rgb(18, 20, 24)
                 ca.drawRect(x0 + 8f * sc, y0 + 10f * sc, x0 + cw - 8f * sc, y0 + ch - 4f * sc, pa)
 
                 val gx0 = x0 + 16f * sc; val gy0 = y0 + 14f * sc
@@ -548,7 +618,7 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
                     pe.color = Color.rgb(cr, cg, cb)
                     ce.drawRect(gx0 + 2f * sc, gy0 + 2f * sc, gx1 - 2f * sc, gy1, pe)
                     if (rnd.nextFloat() < 0.58f) {
-                        pe.color = Color.argb(130, 28, 22, 18)
+                        pe.color = Color.argb(132, 28, 22, 18)
                         ce.drawRect(gx0 + 2f * sc, gy0 + 2f * sc, gx0 + (gx1 - gx0) * 0.46f, gy1, pe)
                     }
                 }
@@ -556,14 +626,14 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
                 val railTop = y0 + ch * 0.62f
                 pa.color = Color.rgb(74, 72, 74)
                 ca.drawRect(x0 + 6f * sc, railTop, x0 + cw - 6f * sc, y0 + ch - 3f * sc, pa)
-                pa.color = Color.rgb(98, 100, 108)
+                pa.color = Color.rgb(102, 104, 112)
                 ca.drawRect(x0 + 6f * sc, railTop - 4f * sc, x0 + cw - 6f * sc, railTop, pa)
             }
         }
         return Pair(albedo, emissive)
     }
 
-    /** Фасад 4: хай-тек башня Роппонги / Гинза (ленточное панорамное остекление и металлические жалюзи). */
+    /** Фасад 4: хай-тек башня Роппонги / Гинза (ленточное остекление и алюминиевые пояса). */
     private fun buildTechTowerPair(sz: Int): Pair<Bitmap, Bitmap> {
         val albedo = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val emissive = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
@@ -578,25 +648,21 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
 
         for (r in 0 until rows) {
             val y0 = r * ch
-            // Металлическая панель с горизонтальной рёберной текстурой
-            pa.color = Color.rgb(44, 48, 56)
+            pa.color = Color.rgb(46, 50, 58)
             ca.drawRect(0f, y0, sz.toFloat(), y0 + ch * 0.36f, pa)
-            pa.color = Color.rgb(32, 36, 44)
+            pa.color = Color.rgb(30, 34, 42)
             ca.drawRect(0f, y0 + ch * 0.16f, sz.toFloat(), y0 + ch * 0.22f, pa)
 
-            // Сплошная лента стекла
-            val gy0 = y0 + ch * 0.38f
-            val gy1 = y0 + ch * 0.94f
+            val gy0 = y0 + ch * 0.38f; val gy1 = y0 + ch * 0.94f
             pa.color = Color.rgb(12, 18, 28)
             ca.drawRect(0f, gy0, sz.toFloat(), gy1, pa)
 
-            // Секции света вдоль ленточного окна
             val segs = 12
             val sw = sz.toFloat() / segs
             val floorLit = rnd.nextFloat() < 0.58f
             for (s in 0 until segs) {
                 val x0 = s * sw
-                pa.color = Color.rgb(36, 42, 52)
+                pa.color = Color.rgb(38, 44, 54)
                 ca.drawRect(x0, gy0, x0 + 3f * sc, gy1, pa)
                 if (floorLit && rnd.nextFloat() < 0.62f) {
                     val b = 0.26f + rnd.nextFloat() * 0.62f
@@ -618,7 +684,7 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
         return Pair(albedo, emissive)
     }
 
-    /** Фасад 5: плотная японская городская застройка (плитка, маленькие окна, тёплые витрины первых этажей). */
+    /** Фасад 5: плотный городской квартал Showa / Izakaya (тёплые витрины и мелкая плитка). */
     private fun buildShowaBlockPair(sz: Int): Pair<Bitmap, Bitmap> {
         val albedo = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val emissive = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
@@ -636,7 +702,6 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
             val isGround = (r == rows - 1 || r == rows - 2)
             for (c in 0 until cols) {
                 val x0 = c * cw
-                // Разнооттеночная плитка секций
                 val shade = 44 + rnd.nextInt(18)
                 pa.color = Color.rgb(shade + 6, shade + 2, shade)
                 ca.drawRect(x0 + 2f * sc, y0 + 2f * sc, x0 + cw - 2f * sc, y0 + ch - 2f * sc, pa)
@@ -661,7 +726,59 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
         return Pair(albedo, emissive)
     }
 
-    /** Атлас 16 неоновых вывесок (сетка 4x4) на японском и английском языках. */
+    /** Фасад 6: японский модернизм / брутализм Тораномон (глубокие бетонные кессоны и утопленные окна). */
+    private fun buildBrutalistTowerPair(sz: Int): Pair<Bitmap, Bitmap> {
+        val albedo = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        val emissive = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        val ca = Canvas(albedo); val ce = Canvas(emissive)
+        ca.drawColor(Color.rgb(66, 68, 72)); ce.drawColor(Color.BLACK)
+
+        val sc = sz / 1024f
+        val pa = Paint(Paint.ANTI_ALIAS_FLAG); val pe = Paint(Paint.ANTI_ALIAS_FLAG)
+        val rnd = Random(1453)
+        val cols = 6; val rows = 12
+        val cw = sz.toFloat() / cols; val ch = sz.toFloat() / rows
+
+        for (r in 0 until rows) {
+            val y0 = r * ch
+            for (c in 0 until cols) {
+                val x0 = c * cw
+                // Рельефный бетонный кессон (светлый верхний откос + глубокая тень внутри)
+                pa.color = Color.rgb(80, 82, 86)
+                ca.drawRect(x0 + 4f * sc, y0 + 4f * sc, x0 + cw - 4f * sc, y0 + ch - 4f * sc, pa)
+                pa.color = Color.rgb(34, 36, 40)
+                ca.drawRect(x0 + 14f * sc, y0 + 12f * sc, x0 + cw - 14f * sc, y0 + ch - 10f * sc, pa)
+
+                val wx0 = x0 + 22f * sc; val wy0 = y0 + 20f * sc
+                val wx1 = x0 + cw - 22f * sc; val wy1 = y0 + ch - 14f * sc
+                pa.color = Color.rgb(14, 18, 24)
+                ca.drawRect(wx0, wy0, wx1, wy1, pa)
+
+                if (rnd.nextFloat() < 0.42f) {
+                    val b = 0.25f + rnd.nextFloat() * 0.65f
+                    val warm = rnd.nextFloat() < 0.60f
+                    val cr = ((if (warm) 252 else 212) * b).toInt()
+                    val cg = ((if (warm) 202 else 228) * b).toInt()
+                    val cb = ((if (warm) 132 else 248) * b).toInt()
+                    pe.shader = LinearGradient(
+                        wx0, wy0, wx0, wy1,
+                        Color.rgb(cr, cg, cb),
+                        Color.rgb((cr * 0.35f).toInt(), (cg * 0.35f).toInt(), (cb * 0.35f).toInt()),
+                        Shader.TileMode.CLAMP
+                    )
+                    ce.drawRect(wx0 + 2f * sc, wy0 + 2f * sc, wx1 - 2f * sc, wy1 - 2f * sc, pe)
+                    pe.shader = null
+                    // Вертикальные импосты окна
+                    val third = (wx1 - wx0) / 3f
+                    pe.color = Color.rgb(22, 24, 28)
+                    ce.drawRect(wx0 + third - 2f * sc, wy0, wx0 + third + 2f * sc, wy1, pe)
+                    ce.drawRect(wx0 + third * 2f - 2f * sc, wy0, wx0 + third * 2f + 2f * sc, wy1, pe)
+                }
+            }
+        }
+        return Pair(albedo, emissive)
+    }
+
     private fun buildNeonSignAtlas(sz: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -709,28 +826,24 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
 
         for (idx in specs.indices) {
             val sp = specs[idx]
-            val col = idx % 4
-            val row = idx / 4
-            val x0 = col * cell + 8f * sc
-            val y0 = row * cell + 8f * sc
-            val x1 = (col + 1) * cell - 8f * sc
-            val y1 = (row + 1) * cell - 8f * sc
+            val col = idx % 4; val row = idx / 4
+            val x0 = col * cell + 8f * sc; val y0 = row * cell + 8f * sc
+            val x1 = (col + 1) * cell - 8f * sc; val y1 = (row + 1) * cell - 8f * sc
             val rect = RectF(x0, y0, x1, y1)
 
             pFill.color = sp.bgColor
             canvas.drawRoundRect(rect, 12f * sc, 12f * sc, pFill)
-            pStroke.color = Color.argb(110, Color.red(sp.borderColor), Color.green(sp.borderColor), Color.blue(sp.borderColor))
-            pStroke.strokeWidth = 11f * sc
+            pStroke.color = Color.argb(100, Color.red(sp.borderColor), Color.green(sp.borderColor), Color.blue(sp.borderColor))
+            pStroke.strokeWidth = 10f * sc
             canvas.drawRoundRect(rect, 12f * sc, 12f * sc, pStroke)
             pStroke.color = sp.borderColor
-            pStroke.strokeWidth = 4.5f * sc
+            pStroke.strokeWidth = 4.2f * sc
             canvas.drawRoundRect(rect, 12f * sc, 12f * sc, pStroke)
 
-            val cx = (x0 + x1) * 0.5f
-            val cy = (y0 + y1) * 0.5f
+            val cx = (x0 + x1) * 0.5f; val cy = (y0 + y1) * 0.5f
             if (!sp.vertical) {
                 pText.textSize = 52f * sc
-                pText.color = Color.argb(120, Color.red(sp.borderColor), Color.green(sp.borderColor), Color.blue(sp.borderColor))
+                pText.color = Color.argb(115, Color.red(sp.borderColor), Color.green(sp.borderColor), Color.blue(sp.borderColor))
                 canvas.drawText(sp.line1, cx, cy - 8f * sc, pText)
                 pText.color = sp.textColor
                 canvas.drawText(sp.line1, cx, cy - 10f * sc, pText)
@@ -757,17 +870,11 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
         return bmp
     }
 
-    /**
-     * Атлас дорожных указателей и знаков Японии (2 колонки x 4 ряда):
-     * - Ряды 0-1 (индексы 0..3): фирменные тёмно-изумрудные магистральные указатели Shutoku C1
-     * - Ряды 2-3 (индексы 4..7): знаки ограничения скорости 60/80, знак тоннеля и знак крутого поворота
-     */
     private fun buildGantrySignAtlas(sz: Int): Bitmap {
-        val w = sz
-        val h = sz
+        val w = sz; val h = sz
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        canvas.drawColor(Color.rgb(8, 58, 34))
+        canvas.drawColor(Color.rgb(8, 56, 32))
         val sc = sz / 1024f
 
         val pFill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -777,10 +884,7 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
             textAlign = Paint.Align.CENTER
         }
 
-        val cw = w / 2f
-        val ch = h / 4f
-
-        // 4 верхних щита Shutoku (реалистичный глубокий изумрудный цвет — не засвечивается в bloom!)
+        val cw = w / 2f; val ch = h / 4f
         val gantries = arrayOf(
             arrayOf("C1", "新宿  銀座", "SHINJUKU / GINZA", "↓        ↓"),
             arrayOf("B", "湾岸線  羽田", "WANGAN / HANEDA", "↓        ↓"),
@@ -788,13 +892,11 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
             arrayOf("C1", "都心環状  出口", "INNER LOOP / EXIT", "↓        ↓")
         )
         for (i in 0 until 4) {
-            val x0 = (i % 2) * cw + 12f * sc
-            val y0 = (i / 2) * ch + 10f * sc
-            val x1 = x0 + cw - 24f * sc
-            val y1 = y0 + ch - 20f * sc
+            val x0 = (i % 2) * cw + 12f * sc; val y0 = (i / 2) * ch + 10f * sc
+            val x1 = x0 + cw - 24f * sc; val y1 = y0 + ch - 20f * sc
             val rect = RectF(x0, y0, x1, y1)
 
-            pFill.color = Color.rgb(9, 76, 44)
+            pFill.color = Color.rgb(9, 74, 42)
             canvas.drawRoundRect(rect, 10f * sc, 10f * sc, pFill)
             pStroke.color = Color.rgb(212, 224, 218)
             pStroke.strokeWidth = 6f * sc
@@ -806,7 +908,7 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
             pStroke.strokeWidth = 2.8f * sc
             canvas.drawRoundRect(badge, 8f * sc, 8f * sc, pStroke)
 
-            pText.color = Color.rgb(232, 240, 236)
+            pText.color = Color.rgb(230, 238, 234)
             pText.textSize = 34f * sc
             canvas.drawText(gantries[i][0], badge.centerX(), badge.centerY() + 12f * sc, pText)
 
@@ -814,28 +916,24 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
             pText.textSize = 40f * sc
             canvas.drawText(gantries[i][1], cx, y0 + 72f * sc, pText)
             pText.textSize = 24f * sc
-            pText.color = Color.rgb(202, 218, 210)
+            pText.color = Color.rgb(200, 216, 208)
             canvas.drawText(gantries[i][2], cx, y0 + 116f * sc, pText)
             pText.textSize = 42f * sc
-            pText.color = Color.rgb(232, 240, 236)
+            pText.color = Color.rgb(230, 238, 234)
             canvas.drawText(gantries[i][3], (x0 + x1) * 0.5f, y1 - 22f * sc, pText)
         }
 
-        // 4 нижних дорожных знака Японии (слоты 4..7):
-        // 4 = знак "80", 5 = знак "60", 6 = знак "ТОННЕЛЬ / TUNNEL", 7 = жёлтый шеврон "<<< CURVE"
         fun cellRect(slot: Int): RectF {
-            val x0 = (slot % 2) * cw + 12f * sc
-            val y0 = (slot / 2) * ch + 10f * sc
+            val x0 = (slot % 2) * cw + 12f * sc; val y0 = (slot / 2) * ch + 10f * sc
             return RectF(x0, y0, x0 + cw - 24f * sc, y0 + ch - 20f * sc)
         }
 
-        // Слот 4 и 5: японские круглые знаки скорости 80 и 60 на тёмном щите
         for (pair in arrayOf(Pair(4, "80"), Pair(5, "60"))) {
             val r = cellRect(pair.first)
             pFill.color = Color.rgb(24, 28, 34)
             canvas.drawRoundRect(r, 10f * sc, 10f * sc, pFill)
             val rad = min(r.width(), r.height()) * 0.40f
-            pFill.color = Color.rgb(222, 226, 230)
+            pFill.color = Color.rgb(220, 224, 228)
             canvas.drawCircle(r.centerX(), r.centerY(), rad, pFill)
             pStroke.color = Color.rgb(196, 36, 36)
             pStroke.strokeWidth = 18f * sc
@@ -845,15 +943,14 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
             canvas.drawText(pair.second, r.centerX(), r.centerY() + 25f * sc, pText)
         }
 
-        // Слот 6: указатель тоннеля
         run {
             val r = cellRect(6)
-            pFill.color = Color.rgb(14, 68, 42)
+            pFill.color = Color.rgb(12, 66, 40)
             canvas.drawRoundRect(r, 10f * sc, 10f * sc, pFill)
             pStroke.color = Color.rgb(218, 228, 222)
             pStroke.strokeWidth = 6f * sc
             canvas.drawRoundRect(r, 10f * sc, 10f * sc, pStroke)
-            pText.color = Color.rgb(232, 240, 236)
+            pText.color = Color.rgb(230, 238, 234)
             pText.textSize = 44f * sc
             canvas.drawText("トンネル  点灯", r.centerX(), r.centerY() - 6f * sc, pText)
             pText.textSize = 28f * sc
@@ -861,7 +958,6 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
             canvas.drawText("TUNNEL  HEADLIGHTS ON", r.centerX(), r.centerY() + 44f * sc, pText)
         }
 
-        // Слот 7: жёлто-чёрный знак резкого поворота (шевроны)
         run {
             val r = cellRect(7)
             pFill.color = Color.rgb(214, 152, 24)
@@ -873,54 +969,89 @@ class CityTextures(private val tex: TextureManager, val resolutionTier: Int) {
             pText.textSize = 96f * sc
             canvas.drawText("<<<", r.centerX(), r.centerY() + 34f * sc, pText)
         }
-
         return bmp
     }
 
-    private fun buildSmokeSprite(): Bitmap {
-        val sz = 256
-        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        canvas.drawColor(Color.TRANSPARENT)
-
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        val lobes = arrayOf(
-            floatArrayOf(128f, 128f, 114f, 0.42f),
-            floatArrayOf(96f, 114f, 84f, 0.34f),
-            floatArrayOf(158f, 120f, 80f, 0.32f),
-            floatArrayOf(124f, 156f, 78f, 0.30f),
-            floatArrayOf(134f, 94f, 72f, 0.28f)
-        )
-        for (l in lobes) {
-            val aCenter = (l[3] * 255f).toInt().coerceIn(0, 255)
-            p.shader = RadialGradient(
-                l[0], l[1], l[2],
-                intArrayOf(
-                    Color.argb(aCenter, 242, 245, 252),
-                    Color.argb((aCenter * 0.45f).toInt(), 214, 220, 232),
-                    Color.argb(0, 195, 202, 215)
-                ),
-                floatArrayOf(0f, 0.55f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawCircle(l[0], l[1], l[2], p)
-        }
-        return bmp
-    }
-
-    private fun buildCarShadowTexture(): Bitmap {
-        val sz = 256
+    /**
+     * Органический объёмный спрайт дыма резины на базе fBM-турбулентности:
+     * гарантированно нулевая альфа у краёв (0% квадратных границ!) + мягкий внутренний объём.
+     */
+    private fun buildSmokeSprite(sz: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val pixels = IntArray(sz * sz)
+        for (y in 0 until sz) {
+            val v = y.toFloat() / (sz - 1f)
+            val dy = v * 2f - 1f
+            for (x in 0 until sz) {
+                val u = x.toFloat() / (sz - 1f)
+                val dx = u * 2f - 1f
+                val r = sqrt(dx * dx + dy * dy)
+                if (r >= 0.98f) {
+                    pixels[y * sz + x] = 0
+                    continue
+                }
+                val n1 = tileableNoise(u, v, 4, 4, 601)
+                val n2 = tileableNoise(u, v, 9, 9, 613)
+                val n3 = tileableNoise(u, v, 20, 20, 631)
+                val fbm = n1 * 0.52f + n2 * 0.32f + n3 * 0.16f
+
+                // Мягкая радиальная маска с гарантированным нулём на r -> 0.95
+                val edge = (1f - (r / 0.95f)).coerceIn(0f, 1f)
+                val radial = edge * edge * (3f - 2f * edge)
+                val cloud = (radial * (0.45f + 0.85f * fbm) - 0.08f).coerceIn(0f, 1f)
+                val alpha = (cloud * cloud * (3f - 2f * cloud) * 0.92f).coerceIn(0f, 1f)
+
+                // Лёгкое внутреннее затенение клубов дыма для ощущения 3D-объёма
+                val shade = (0.76f + 0.24f * (1f - dy * 0.45f) * (0.65f + 0.35f * fbm)).coerceIn(0.55f, 1.0f)
+                val c = (shade * 255f).toInt().coerceIn(0, 255)
+                pixels[y * sz + x] = Color.argb((alpha * 255f).toInt(), c, c, (min(1f, shade * 1.03f) * 255f).toInt())
+            }
+        }
+        bmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
+        return bmp
+    }
+
+    /**
+     * Двухслойная контактная тень под Silvia S15 (128 / 256 / 512px):
+     * мягкая полутень кузова + плотное контактное затенение (AO) в точках касания всех 4 колёс.
+     */
+    private fun buildCarShadowTexture(sz: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(sz * sz)
+        // Нормализованные координаты 4 колёс внутри квадрата тени 2.32м x 4.84м
+        val wx = 0.63f
+        val wzF = 0.52f
+        val wzR = -0.525f
+
         for (y in 0 until sz) {
             val ny = (y / (sz - 1f)) * 2f - 1f
             for (x in 0 until sz) {
                 val nx = (x / (sz - 1f)) * 2f - 1f
-                val dx = max(0f, abs(nx) - 0.52f) / 0.48f
-                val dy = max(0f, abs(ny) - 0.64f) / 0.36f
-                val d = sqrt(dx * dx + dy * dy)
-                val core = (1f - d).coerceIn(0f, 1f)
-                val alpha = (core * core * (3f - 2f * core) * 0.88f).coerceIn(0f, 1f)
+                // 1. Внешняя мягкая полутень кузова
+                val dxOut = max(0f, abs(nx) - 0.44f) / 0.56f
+                val dyOut = max(0f, abs(ny) - 0.58f) / 0.42f
+                val dOut = sqrt(dxOut * dxOut + dyOut * dyOut)
+                val softCore = (1f - dOut).coerceIn(0f, 1f)
+                val softA = softCore * softCore * (3f - 2f * softCore) * 0.54f
+
+                // 2. Плотное тёмное ядро под днищем
+                val dxIn = max(0f, abs(nx) - 0.40f) / 0.32f
+                val dyIn = max(0f, abs(ny) - 0.56f) / 0.24f
+                val dIn = sqrt(dxIn * dxIn + dyIn * dyIn)
+                val coreIn = (1f - dIn).coerceIn(0f, 1f)
+                val coreA = coreIn * coreIn * 0.48f
+
+                // 3. Контактное затенение 4 колёс (особенно чётко на 512px ULTRA)
+                var wheelA = 0f
+                for (sx in floatArrayOf(-wx, wx)) {
+                    for (szp in floatArrayOf(wzF, wzR)) {
+                        val wd = sqrt(((nx - sx) / 0.16f) * ((nx - sx) / 0.16f) + ((ny - szp) / 0.13f) * ((ny - szp) / 0.13f))
+                        val wc = (1f - wd).coerceIn(0f, 1f)
+                        wheelA = max(wheelA, wc * wc * 0.65f)
+                    }
+                }
+
+                val alpha = min(0.94f, softA + coreA + wheelA * 0.55f)
                 pixels[y * sz + x] = Color.argb((alpha * 255f).toInt(), 0, 0, 0)
             }
         }
