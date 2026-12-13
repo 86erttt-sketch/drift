@@ -100,12 +100,27 @@ class MainActivity : Activity() {
             }
         }
 
+        var fxBtnRef: TextView? = null
+        val fxBtn = makeBtn(GraphicsSettings.quality.label, 74, 44, Color.argb(130, 34, 48, 84)) { down ->
+            if (down) {
+                val next = GraphicsSettings.cycleQuality()
+                fxBtnRef?.text = next.label
+            }
+        }
+        fxBtnRef = fxBtn
         val resetBtn = makeBtn("R", 52, 44, Color.argb(130, 80, 30, 30)) { down ->
             if (down) Input.reset = true
         }
-        root.addView(resetBtn, FrameLayout.LayoutParams(
-            dp(52), dp(44), Gravity.TOP or Gravity.END
-        ).apply { setMargins(0, dp(10), dp(14), 0) })
+        val topRightBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(fxBtn)
+            addView(resetBtn)
+        }
+        root.addView(topRightBox, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END
+        ).apply { setMargins(0, dp(8), dp(10), 0) })
 
         val leftBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL

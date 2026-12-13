@@ -11,6 +11,8 @@ class TextureManager {
     private val textures = ArrayList<Int>()
     var whiteTexId: Int = 0
         private set
+    var blackTexId: Int = 0
+        private set
     private var maxAnisotropy: Float = 1f
 
     fun init() {
@@ -18,10 +20,11 @@ class TextureManager {
         val ext = GLES30.glGetString(GLES30.GL_EXTENSIONS) ?: ""
         if (ext.contains("GL_EXT_texture_filter_anisotropic")) {
             val buf = FloatArray(1)
-            GLES30.glGetFloatv(0x84FF, buf, 0) // GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
-            maxAnisotropy = min(4f, buf[0])
+            GLES30.glGetFloatv(0x84FF, buf, 0)
+            maxAnisotropy = min(8f, buf[0])
         }
         whiteTexId = createSolidRgba(255, 255, 255, 255)
+        blackTexId = createSolidRgba(0, 0, 0, 255)
     }
 
     fun uploadEncodedImage(bytes: ByteArray): Int {
@@ -32,26 +35,39 @@ class TextureManager {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return whiteTexId
-        val texId = uploadBitmap(bmp)
+        val texId = uploadBitmap(bmp, repeatWrap = true, generateMipmaps = true)
         bmp.recycle()
         return texId
     }
 
-    private fun uploadBitmap(bitmap: Bitmap): Int {
+    fun uploadBitmap(
+        bitmap: Bitmap,
+        repeatWrap: Boolean = true,
+        generateMipmaps: Boolean = true,
+        recycleAfter: Boolean = false
+    ): Int {
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
         val id = ids[0]
+        val wrap = if (repeatWrap) GLES30.GL_REPEAT else GLES30.GL_CLAMP_TO_EDGE
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_REPEAT)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, wrap)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, wrap)
+        GLES30.glTexParameteri(
+            GLES30.GL_TEXTURE_2D,
+            GLES30.GL_TEXTURE_MIN_FILTER,
+            if (generateMipmaps) GLES30.GL_LINEAR_MIPMAP_LINEAR else GLES30.GL_LINEAR
+        )
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-        if (maxAnisotropy > 1f) {
-            GLES30.glTexParameterf(GLES30.GL_TEXTURE_2D, 0x84FE, maxAnisotropy) // GL_TEXTURE_MAX_ANISOTROPY_EXT
+        if (generateMipmaps && maxAnisotropy > 1f) {
+            GLES30.glTexParameterf(GLES30.GL_TEXTURE_2D, 0x84FE, maxAnisotropy)
         }
         GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
-        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        if (generateMipmaps) {
+            GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        }
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        if (recycleAfter) bitmap.recycle()
         textures.add(id)
         return id
     }
@@ -82,5 +98,6 @@ class TextureManager {
             textures.clear()
         }
         whiteTexId = 0
+        blackTexId = 0
     }
 }

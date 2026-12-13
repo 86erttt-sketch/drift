@@ -1,473 +1,761 @@
 package com.example.shutoku
 
-import android.opengl.GLES30
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.Random
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+enum class WorldMaterialType(val id: Int) {
+    ROAD(0),
+    CONCRETE(1),
+    GLASS_TOWER(2),
+    COMMERCIAL_TOWER(3),
+    RESIDENTIAL_TOWER(4),
+    NEON_SIGN(5),
+    GANTRY_SIGN(6),
+    EMISSIVE_FIXTURE(7),
+    AVIATION_BEACON(8)
+}
+
+class WorldNeonLight(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val r: Float,
+    val g: Float,
+    val b: Float
+)
+
 /**
- * Вершина: pos(3) normal(3) color(3) emissive(1) matId(1) = 11 float.
- * matId:
- *  0 = мокрый асфальт
- *  1 = бетон / отбойники / опоры
- *  2 = стеклянный небоскреб (офисный фасад)
- *  3 = кузов авто (металлик + лак)
- *  4 = тонированное стекло авто
- *  5 = прочее / резина / светящиеся элементы
- *  6 = жилая/бетонная многоэтажка с окнами и балконами
- *  7 = мигающий авиационный маячок на крыше
+ * Компактный построитель индексной геометрии мира:
+ * вершина = pos(3) + normal(3) + uv(2) = 8 float (32 байта) + IntArray индексов.
+ * Автоматически отслеживает AABB для Frustum Culling.
  */
-class MeshBuilder {
-    private var a = FloatArray(1 shl 17)
-    private var n = 0
+class WorldBatchBuilder {
+    private var verts = FloatArray(4096)
+    private var vLen = 0
+    private var indices = IntArray(2048)
+    private var iLen = 0
 
-    private fun vert(
-        x: Float, y: Float, z: Float,
-        nx: Float, ny: Float, nz: Float,
-        c: FloatArray, e: Float, m: Float
+    private var mnX = Float.POSITIVE_INFINITY
+    private var mnY = Float.POSITIVE_INFINITY
+    private var mnZ = Float.POSITIVE_INFINITY
+    private var mxX = Float.NEGATIVE_INFINITY
+    private var mxY = Float.NEGATIVE_INFINITY
+    private var mxZ = Float.NEGATIVE_INFINITY
+
+    val isEmpty: Boolean get() = iLen == 0
+
+    private fun pushVert(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, u: Float, v: Float): Int {
+        if (vLen + 8 > verts.size) verts = verts.copyOf(verts.size * 2)
+        val idx = vLen / 8
+        verts[vLen++] = x; verts[vLen++] = y; verts[vLen++] = z
+        verts[vLen++] = nx; verts[vLen++] = ny; verts[vLen++] = nz
+        verts[vLen++] = u; verts[vLen++] = v
+        if (x < mnX) mnX = x; if (x > mxX) mxX = x
+        if (y < mnY) mnY = y; if (y > mxY) mxY = y
+        if (z < mnZ) mnZ = z; if (z > mxZ) mxZ = z
+        return idx
+    }
+
+    private fun pushIndex(idx: Int) {
+        if (iLen + 1 > indices.size) indices = indices.copyOf(indices.size * 2)
+        indices[iLen++] = idx
+    }
+
+    fun quadUv(
+        x0: Float, y0: Float, z0: Float, u0: Float, v0: Float,
+        x1: Float, y1: Float, z1: Float, u1: Float, v1: Float,
+        x2: Float, y2: Float, z2: Float, u2: Float, v2: Float,
+        x3: Float, y3: Float, z3: Float, u3: Float, v3: Float,
+        nx: Float, ny: Float, nz: Float
     ) {
-        if (n + 11 > a.size) a = a.copyOf(a.size * 2)
-        a[n++] = x; a[n++] = y; a[n++] = z
-        a[n++] = nx; a[n++] = ny; a[n++] = nz
-        a[n++] = c[0]; a[n++] = c[1]; a[n++] = c[2]
-        a[n++] = e
-        a[n++] = m
+        val a = pushVert(x0, y0, z0, nx, ny, nz, u0, v0)
+        val b = pushVert(x1, y1, z1, nx, ny, nz, u1, v1)
+        val c = pushVert(x2, y2, z2, nx, ny, nz, u2, v2)
+        val d = pushVert(x3, y3, z3, nx, ny, nz, u3, v3)
+        pushIndex(a); pushIndex(b); pushIndex(c)
+        pushIndex(a); pushIndex(c); pushIndex(d)
     }
 
-    fun quad(p: FloatArray, nx: Float, ny: Float, nz: Float, c: FloatArray, e: Float = 0f, m: Float = 5f) {
-        for (k in intArrayOf(0, 1, 2, 0, 2, 3)) {
-            vert(p[k * 3], p[k * 3 + 1], p[k * 3 + 2], nx, ny, nz, c, e, m)
-        }
-    }
-
-    /** Квад с автоматической нормалью, направленной наружу от точки (rx, ry, rz). */
-    fun quadOut(
-        p: FloatArray,
-        rx: Float, ry: Float, rz: Float,
-        c: FloatArray, e: Float = 0f, m: Float = 3f
-    ) {
-        val ax = p[3] - p[0]; val ay = p[4] - p[1]; val az = p[5] - p[2]
-        val bx = p[6] - p[0]; val by = p[7] - p[1]; val bz = p[8] - p[2]
-        var nx = ay * bz - az * by
-        var ny = az * bx - ax * bz
-        var nz = ax * by - ay * bx
-        val l = sqrt(nx * nx + ny * ny + nz * nz)
-        if (l < 1e-6f) return
-        nx /= l; ny /= l; nz /= l
-        val cx = (p[0] + p[3] + p[6] + p[9]) * 0.25f - rx
-        val cy = (p[1] + p[4] + p[7] + p[10]) * 0.25f - ry
-        val cz = (p[2] + p[5] + p[8] + p[11]) * 0.25f - rz
-        if (nx * cx + ny * cy + nz * cz < 0f) {
-            nx = -nx; ny = -ny; nz = -nz
-        }
-        quad(p, nx, ny, nz, c, e, m)
-    }
-
-    /**
-     * Симметричная секция кузова (лофт между двумя Z-сечениями):
-     * каждое сечение задано как (z, yBot, wBot, yTop, wTop).
-     */
-    fun loftSection(
-        z0: Float, yb0: Float, wb0: Float, yt0: Float, wt0: Float,
-        z1: Float, yb1: Float, wb1: Float, yt1: Float, wt1: Float,
-        topCol: FloatArray, sideCol: FloatArray,
-        topMat: Float = 3f, sideMat: Float = 3f,
-        capFront: Boolean = false, capBack: Boolean = false
-    ) {
-        val cz = (z0 + z1) * 0.5f
-        val cy = (yb0 + yt0 + yb1 + yt1) * 0.25f
-        // верх
-        quadOut(
-            floatArrayOf(-wt0, yt0, z0, wt0, yt0, z0, wt1, yt1, z1, -wt1, yt1, z1),
-            0f, cy - 0.5f, cz, topCol, 0f, topMat
-        )
-        // левый борт (+X)
-        quadOut(
-            floatArrayOf(wb0, yb0, z0, wt0, yt0, z0, wt1, yt1, z1, wb1, yb1, z1),
-            0f, cy, cz, sideCol, 0f, sideMat
-        )
-        // правый борт (-X)
-        quadOut(
-            floatArrayOf(-wb0, yb0, z0, -wt0, yt0, z0, -wt1, yt1, z1, -wb1, yb1, z1),
-            0f, cy, cz, sideCol, 0f, sideMat
-        )
-        // низ
-        quadOut(
-            floatArrayOf(-wb0, yb0, z0, wb0, yb0, z0, wb1, yb1, z1, -wb1, yb1, z1),
-            0f, cy + 0.5f, cz, floatArrayOf(0.03f, 0.03f, 0.04f), 0f, 5f
-        )
-        if (capFront) {
-            quadOut(
-                floatArrayOf(-wb1, yb1, z1, wb1, yb1, z1, wt1, yt1, z1, -wt1, yt1, z1),
-                0f, cy, z1 - 0.5f, sideCol, 0f, sideMat
-            )
-        }
-        if (capBack) {
-            quadOut(
-                floatArrayOf(-wb0, yb0, z0, wb0, yb0, z0, wt0, yt0, z0, -wt0, yt0, z0),
-                0f, cy, z0 + 0.5f, sideCol, 0f, sideMat
-            )
-        }
-    }
-
-    fun box(
+    fun boxWorldUv(
         cx: Float, cy: Float, cz: Float,
         sx: Float, sy: Float, sz: Float,
-        c: FloatArray, e: Float = 0f, m: Float = 5f
+        uvScale: Float = 0.08f,
+        uvOffsetX: Float = 0f,
+        uvOffsetY: Float = 0f,
+        includeBottom: Boolean = false
     ) {
-        val x0 = cx - sx / 2; val x1 = cx + sx / 2
-        val y0 = cy - sy / 2; val y1 = cy + sy / 2
-        val z0 = cz - sz / 2; val z1 = cz + sz / 2
-        quad(floatArrayOf(x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1), 0f, 1f, 0f, c, e, m)
-        quad(floatArrayOf(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1), 0f, -1f, 0f, c, e, m)
-        quad(floatArrayOf(x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1), 1f, 0f, 0f, c, e, m)
-        quad(floatArrayOf(x0, y0, z0, x0, y1, z0, x0, y1, z1, x0, y0, z1), -1f, 0f, 0f, c, e, m)
-        quad(floatArrayOf(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1), 0f, 0f, 1f, c, e, m)
-        quad(floatArrayOf(x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0), 0f, 0f, -1f, c, e, m)
-    }
+        val x0 = cx - sx * 0.5f; val x1 = cx + sx * 0.5f
+        val y0 = cy - sy * 0.5f; val y1 = cy + sy * 0.5f
+        val z0 = cz - sz * 0.5f; val z1 = cz + sz * 0.5f
 
-    /** Детализированное спортивное колесо: широкая резина, полка диска, 6 спиц TE37, красный суппорт. */
-    fun sportWheel(
-        cx: Float, cy: Float, cz: Float,
-        w: Float, r: Float, sideSign: Float,
-        tyre: FloatArray, rim: FloatArray, spoke: FloatArray, caliper: FloatArray
-    ) {
-        val seg = 18
-        val rRim = r * 0.68f
-        val outerX = cx + sideSign * (w * 0.5f)
-        val dishX = cx + sideSign * (w * 0.36f)
+        val uX = sx * uvScale
+        val uZ = sz * uvScale
+        val vY = sy * uvScale
 
-        for (i in 0 until seg) {
-            val a0 = (i * 2 * Math.PI / seg).toFloat()
-            val a1 = ((i + 1) * 2 * Math.PI / seg).toFloat()
-            val s0 = sin(a0); val c0 = cos(a0)
-            val s1 = sin(a1); val c1 = cos(a1)
-            val am = (a0 + a1) * 0.5f
-
-            val y0 = cy + r * s0; val z0 = cz + r * c0
-            val y1 = cy + r * s1; val z1 = cz + r * c1
-            val yr0 = cy + rRim * s0; val zr0 = cz + rRim * c0
-            val yr1 = cy + rRim * s1; val zr1 = cz + rRim * c1
-
-            // протектор
-            quad(
-                floatArrayOf(cx - w / 2, y0, z0, cx + w / 2, y0, z0, cx + w / 2, y1, z1, cx - w / 2, y1, z1),
-                0f, sin(am), cos(am), tyre, 0f, 5f
-            )
-            // боковина шины (наружная)
-            quad(
-                floatArrayOf(outerX, y0, z0, outerX, y1, z1, outerX, yr1, zr1, outerX, yr0, zr0),
-                sideSign, 0f, 0f, tyre, 0f, 5f
-            )
-            // глубокая полка диска (deep dish lip)
-            quad(
-                floatArrayOf(outerX, yr0, zr0, outerX, yr1, zr1, dishX, yr1 * 0.94f + cy * 0.06f, zr1 * 0.94f + cz * 0.06f, dishX, yr0 * 0.94f + cy * 0.06f, zr0 * 0.94f + cz * 0.06f),
-                0f, -sin(am), -cos(am), rim, 0f, 3f
-            )
-            // темный фон тормозного диска внутри
-            quad(
-                floatArrayOf(dishX - sideSign * 0.03f, cy, cz, dishX - sideSign * 0.03f, yr0 * 0.9f + cy * 0.1f, zr0 * 0.9f + cz * 0.1f, dishX - sideSign * 0.03f, yr1 * 0.9f + cy * 0.1f, zr1 * 0.9f + cz * 0.1f, dishX - sideSign * 0.03f, cy, cz),
-                sideSign, 0f, 0f, floatArrayOf(0.08f, 0.08f, 0.09f), 0f, 3f
-            )
-        }
-
-        // 6 спиц в стиле Volk TE37
-        for (k in 0 until 6) {
-            val a = (k * Math.PI / 3.0).toFloat()
-            val ca = cos(a); val sa = sin(a)
-            val py = -ca * 0.036f; val pz = sa * 0.036f
-            val rIn = 0.05f; val rOut = rRim * 0.92f
-            quad(
-                floatArrayOf(
-                    dishX, cy + sa * rIn - py, cz + ca * rIn - pz,
-                    dishX, cy + sa * rIn + py, cz + ca * rIn + pz,
-                    dishX, cy + sa * rOut + py * 0.8f, cz + ca * rOut + pz * 0.8f,
-                    dishX, cy + sa * rOut - py * 0.8f, cz + ca * rOut - pz * 0.8f
-                ),
-                sideSign, 0f, 0f, spoke, 0f, 3f
-            )
-        }
-        // ступица + тормозной суппорт
-        box(dishX, cy, cz, 0.04f, 0.1f, 0.1f, rim, 0f, 3f)
-        box(dishX - sideSign * 0.02f, cy + 0.04f, cz - 0.12f, 0.05f, 0.12f, 0.08f, caliper, 0f, 3f)
-    }
-
-    fun build(): FloatArray = a.copyOf(n)
-}
-
-class Mesh(data: FloatArray) {
-    private val vao: Int
-    private val count = data.size / 11
-
-    init {
-        val ids = IntArray(1)
-        GLES30.glGenVertexArrays(1, ids, 0)
-        vao = ids[0]
-        GLES30.glBindVertexArray(vao)
-        val vb = IntArray(1)
-        GLES30.glGenBuffers(1, vb, 0)
-        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vb[0])
-        val fb = ByteBuffer.allocateDirect(data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
-        fb.put(data)
-        fb.position(0)
-        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, data.size * 4, fb, GLES30.GL_STATIC_DRAW)
-        val stride = 44
-        GLES30.glEnableVertexAttribArray(0)
-        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
-        GLES30.glEnableVertexAttribArray(1)
-        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, 12)
-        GLES30.glEnableVertexAttribArray(2)
-        GLES30.glVertexAttribPointer(2, 3, GLES30.GL_FLOAT, false, stride, 24)
-        GLES30.glEnableVertexAttribArray(3)
-        GLES30.glVertexAttribPointer(3, 1, GLES30.GL_FLOAT, false, stride, 36)
-        GLES30.glEnableVertexAttribArray(4)
-        GLES30.glVertexAttribPointer(4, 1, GLES30.GL_FLOAT, false, stride, 40)
-        GLES30.glBindVertexArray(0)
-    }
-
-    fun draw() {
-        GLES30.glBindVertexArray(vao)
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, count)
-    }
-}
-
-object Scene {
-    private fun rgb(r: Float, g: Float, b: Float) = floatArrayOf(r, g, b)
-
-    fun buildWorld(t: Track): FloatArray {
-        val b = MeshBuilder()
-        val w = t.half
-        val white = rgb(0.82f, 0.85f, 0.88f)
-        val amber = rgb(0.96f, 0.70f, 0.24f)
-
-        // темная городская подложка
-        b.quad(
-            floatArrayOf(-3200f, -0.1f, -3200f, 3200f, -0.1f, -3200f, 3200f, -0.1f, 3200f, -3200f, -0.1f, 3200f),
-            0f, 1f, 0f, rgb(0.02f, 0.024f, 0.035f), 0f, 5f
+        quadUv(
+            x0, y1, z0, uvOffsetX, uvOffsetY,
+            x1, y1, z0, uvOffsetX + uX, uvOffsetY,
+            x1, y1, z1, uvOffsetX + uX, uvOffsetY + uZ,
+            x0, y1, z1, uvOffsetX, uvOffsetY + uZ,
+            0f, 1f, 0f
         )
+        if (includeBottom) {
+            quadUv(
+                x0, y0, z1, 0f, 0f,
+                x1, y0, z1, uX, 0f,
+                x1, y0, z0, uX, uZ,
+                x0, y0, z0, 0f, uZ,
+                0f, -1f, 0f
+            )
+        }
+        quadUv(
+            x1, y0, z0, uvOffsetX, uvOffsetY + vY,
+            x1, y1, z0, uvOffsetX, uvOffsetY,
+            x1, y1, z1, uvOffsetX + uZ, uvOffsetY,
+            x1, y0, z1, uvOffsetX + uZ, uvOffsetY + vY,
+            1f, 0f, 0f
+        )
+        quadUv(
+            x0, y0, z1, uvOffsetX, uvOffsetY + vY,
+            x0, y1, z1, uvOffsetX, uvOffsetY,
+            x0, y1, z0, uvOffsetX + uZ, uvOffsetY,
+            x0, y0, z0, uvOffsetX + uZ, uvOffsetY + vY,
+            -1f, 0f, 0f
+        )
+        quadUv(
+            x0, y0, z1, uvOffsetX, uvOffsetY + vY,
+            x1, y0, z1, uvOffsetX + uX, uvOffsetY + vY,
+            x1, y1, z1, uvOffsetX + uX, uvOffsetY,
+            x0, y1, z1, uvOffsetX, uvOffsetY,
+            0f, 0f, 1f
+        )
+        quadUv(
+            x1, y0, z0, uvOffsetX, uvOffsetY + vY,
+            x0, y0, z0, uvOffsetX + uX, uvOffsetY + vY,
+            x0, y1, z0, uvOffsetX + uX, uvOffsetY,
+            x1, y1, z0, uvOffsetX, uvOffsetY,
+            0f, 0f, -1f
+        )
+    }
 
+    fun rotatedBox(
+        cx: Float, cy: Float, cz: Float,
+        sx: Float, sy: Float, sz: Float,
+        yawRad: Float,
+        uvScale: Float = 0.14f,
+        atlasU0: Float = -1f, atlasV0: Float = 0f, atlasU1: Float = 1f, atlasV1: Float = 1f
+    ) {
+        val c = cos(yawRad)
+        val s = sin(yawRad)
+        val hx = sx * 0.5f; val hy = sy * 0.5f; val hz = sz * 0.5f
+
+        fun px(lx: Float, lz: Float) = cx + lx * c + lz * s
+        fun pz(lx: Float, lz: Float) = cz - lx * s + lz * c
+
+        val useAtlas = atlasU0 >= 0f
+        val uX = if (useAtlas) atlasU1 - atlasU0 else sx * uvScale
+        val uZ = if (useAtlas) atlasU1 - atlasU0 else sz * uvScale
+        val vY = if (useAtlas) atlasV1 - atlasV0 else sy * uvScale
+        val au0 = if (useAtlas) atlasU0 else 0f
+        val av0 = if (useAtlas) atlasV0 else 0f
+
+        val y0 = cy - hy; val y1 = cy + hy
+
+        quadUv(
+            px(-hx, -hz), y1, pz(-hx, -hz), au0, av0,
+            px(hx, -hz), y1, pz(hx, -hz), au0 + uX, av0,
+            px(hx, hz), y1, pz(hx, hz), au0 + uX, av0 + uZ,
+            px(-hx, hz), y1, pz(-hx, hz), au0, av0 + uZ,
+            0f, 1f, 0f
+        )
+        quadUv(
+            px(-hx, hz), y0, pz(-hx, hz), au0, av0,
+            px(hx, hz), y0, pz(hx, hz), au0 + uX, av0,
+            px(hx, -hz), y0, pz(hx, -hz), au0 + uX, av0 + uZ,
+            px(-hx, -hz), y0, pz(-hx, -hz), au0, av0 + uZ,
+            0f, -1f, 0f
+        )
+        quadUv(
+            px(-hx, hz), y0, pz(-hx, hz), au0, av0 + vY,
+            px(hx, hz), y0, pz(hx, hz), au0 + uX, av0 + vY,
+            px(hx, hz), y1, pz(hx, hz), au0 + uX, av0,
+            px(-hx, hz), y1, pz(-hx, hz), au0, av0,
+            s, 0f, c
+        )
+        quadUv(
+            px(hx, -hz), y0, pz(hx, -hz), au0, av0 + vY,
+            px(-hx, -hz), y0, pz(-hx, -hz), au0 + uX, av0 + vY,
+            px(-hx, -hz), y1, pz(-hx, -hz), au0 + uX, av0,
+            px(hx, -hz), y1, pz(hx, -hz), au0, av0,
+            -s, 0f, -c
+        )
+        quadUv(
+            px(hx, -hz), y0, pz(hx, -hz), au0, av0 + vY,
+            px(hx, hz), y0, pz(hx, hz), au0 + uZ, av0 + vY,
+            px(hx, hz), y1, pz(hx, hz), au0 + uZ, av0,
+            px(hx, -hz), y1, pz(hx, -hz), au0, av0,
+            c, 0f, -s
+        )
+        quadUv(
+            px(-hx, hz), y0, pz(-hx, hz), au0, av0 + vY,
+            px(-hx, -hz), y0, pz(-hx, -hz), au0 + uZ, av0 + vY,
+            px(-hx, -hz), y1, pz(-hx, -hz), au0 + uZ, av0,
+            px(-hx, hz), y1, pz(-hx, hz), au0, av0,
+            -c, 0f, s
+        )
+    }
+
+    fun emissiveBox(
+        cx: Float, cy: Float, cz: Float,
+        sx: Float, sy: Float, sz: Float,
+        colorCodeU: Float,
+        yawRad: Float = 0f
+    ) {
+        rotatedBox(
+            cx, cy, cz, sx, sy, sz, yawRad,
+            atlasU0 = colorCodeU, atlasV0 = 0.5f,
+            atlasU1 = colorCodeU, atlasV1 = 0.5f
+        )
+    }
+
+    fun buildBatch(matType: WorldMaterialType): WorldMeshBatch? {
+        if (iLen == 0) return null
+        val mesh = IndexedMesh(verts.copyOf(vLen), indices.copyOf(iLen))
+        return WorldMeshBatch(matType, mesh, Aabb(mnX, mnY, mnZ, mxX, mxY, mxZ))
+    }
+}
+
+class WorldMeshBatch(
+    val materialType: WorldMaterialType,
+    val mesh: IndexedMesh,
+    val aabb: Aabb
+)
+
+class WorldChunk(
+    val id: Int,
+    val batches: List<WorldMeshBatch>,
+    val aabb: Aabb
+) {
+    fun release() {
+        for (i in 0 until batches.size) batches[i].mesh.release()
+    }
+}
+
+class CityWorld(
+    val chunks: List<WorldChunk>,
+    val groundMesh: IndexedMesh,
+    val neonLights: List<WorldNeonLight>
+) {
+    fun release() {
+        for (i in 0 until chunks.size) chunks[i].release()
+        groundMesh.release()
+    }
+}
+
+object CityBuilder {
+    private const val NUM_CHUNKS = 16
+
+    fun build(t: Track): CityWorld {
+        val chunkBuilders = Array(NUM_CHUNKS) {
+            Array(WorldMaterialType.values().size) { WorldBatchBuilder() }
+        }
+        val neonLights = ArrayList<WorldNeonLight>(128)
+
+        fun batch(chunkIdx: Int, mat: WorldMaterialType): WorldBatchBuilder =
+            chunkBuilders[((chunkIdx % NUM_CHUNKS) + NUM_CHUNKS) % NUM_CHUNKS][mat.id]
+
+        val segsPerChunk = t.n / NUM_CHUNKS
+        val w = t.half
+
+        val cumDist = FloatArray(t.n + 1)
         for (i in 0 until t.n) {
+            val j = (i + 1) % t.n
+            val segLen = sqrt((t.cx[j] - t.cx[i]) * (t.cx[j] - t.cx[i]) + (t.cz[j] - t.cz[i]) * (t.cz[j] - t.cz[i]))
+            cumDist[i + 1] = cumDist[i] + segLen
+        }
+
+        val overpassSet = setOf(40, 100, 160, 220, 280, 340, 400, 455)
+
+        // === 1. ШИРОКАЯ 4-ПОЛОСНАЯ МАГИСТРАЛЬ SHUTOKU, БАРЬЕРЫ, ФОНАРИ, АРКИ И ЭСТАКАДЫ ===
+        for (i in 0 until t.n) {
+            val ch = (i / segsPerChunk).coerceIn(0, NUM_CHUNKS - 1)
             val j = (i + 1) % t.n
             val li = t.lx(i); val lzi = t.lz(i)
             val lj = t.lx(j); val lzj = t.lz(j)
 
-            fun strip(o0: Float, o1: Float, y: Float, c: FloatArray, e: Float = 0f, m: Float = 0f) {
-                b.quad(
-                    floatArrayOf(
-                        t.cx[i] + li * o0, y, t.cz[i] + lzi * o0,
-                        t.cx[i] + li * o1, y, t.cz[i] + lzi * o1,
-                        t.cx[j] + lj * o1, y, t.cz[j] + lzj * o1,
-                        t.cx[j] + lj * o0, y, t.cz[j] + lzj * o0
-                    ), 0f, 1f, 0f, c, e, m
+            val roadB = batch(ch, WorldMaterialType.ROAD)
+            val concB = batch(ch, WorldMaterialType.CONCRETE)
+            val emiB = batch(ch, WorldMaterialType.EMISSIVE_FIXTURE)
+            val gantryB = batch(ch, WorldMaterialType.GANTRY_SIGN)
+
+            val v0 = cumDist[i] / 24.0f
+            val v1 = cumDist[i + 1] / 24.0f
+            roadB.quadUv(
+                t.cx[i] - li * w, 0f, t.cz[i] - lzi * w, 0f, v0,
+                t.cx[i] + li * w, 0f, t.cz[i] + lzi * w, 1f, v0,
+                t.cx[j] + lj * w, 0f, t.cz[j] + lzj * w, 1f, v1,
+                t.cx[j] - lj * w, 0f, t.cz[j] - lzj * w, 0f, v1,
+                0f, 1f, 0f
+            )
+
+            if (i == 0) {
+                emiB.quadUv(
+                    t.cx[0] - li * (w - 0.6f), 0.028f, t.cz[0] - lzi * (w - 0.6f), 0.25f, 0.5f,
+                    t.cx[0] + li * (w - 0.6f), 0.028f, t.cz[0] + lzi * (w - 0.6f), 0.25f, 0.5f,
+                    t.cx[1] + lj * (w - 0.6f), 0.028f, t.cz[1] + lzj * (w - 0.6f), 0.25f, 0.5f,
+                    t.cx[1] - lj * (w - 0.6f), 0.028f, t.cz[1] - lzj * (w - 0.6f), 0.25f, 0.5f,
+                    0f, 1f, 0f
                 )
             }
 
-            fun wall(o: Float, s: Float, c: FloatArray, h0: Float = 0f, h1: Float = 1.05f, m: Float = 1f) {
-                b.quad(
-                    floatArrayOf(
-                        t.cx[i] + li * o, h0, t.cz[i] + lzi * o,
-                        t.cx[j] + lj * o, h0, t.cz[j] + lzj * o,
-                        t.cx[j] + lj * o, h1, t.cz[j] + lzj * o,
-                        t.cx[i] + li * o, h1, t.cz[i] + lzi * o
-                    ), li * s, 0f, lzi * s, c, 0f, m
+            // Профилированные бетонные отбойники Jersey + верхний стальной поручень
+            val bU0 = cumDist[i] / 8.0f
+            val bU1 = cumDist[i + 1] / 8.0f
+            for (side in floatArrayOf(-1f, 1f)) {
+                val nInX = -li * side; val nInZ = -lzi * side
+                val oBase = side * (w + 0.05f)
+                val oMid = side * (w + 0.30f)
+                val oTop = side * (w + 0.42f)
+                val oOut = side * (w + 1.05f)
+                concB.quadUv(
+                    t.cx[i] + li * oBase, 0f, t.cz[i] + lzi * oBase, bU0, 1.0f,
+                    t.cx[j] + lj * oBase, 0f, t.cz[j] + lzj * oBase, bU1, 1.0f,
+                    t.cx[j] + lj * oMid, 0.32f, t.cz[j] + lzj * oMid, bU1, 0.65f,
+                    t.cx[i] + li * oMid, 0.32f, t.cz[i] + lzi * oMid, bU0, 0.65f,
+                    nInX * 0.8f, 0.6f, nInZ * 0.8f
+                )
+                concB.quadUv(
+                    t.cx[i] + li * oMid, 0.32f, t.cz[i] + lzi * oMid, bU0, 0.65f,
+                    t.cx[j] + lj * oMid, 0.32f, t.cz[j] + lzj * oMid, bU1, 0.65f,
+                    t.cx[j] + lj * oTop, 1.12f, t.cz[j] + lzj * oTop, bU1, 0.0f,
+                    t.cx[i] + li * oTop, 1.12f, t.cz[i] + lzi * oTop, bU0, 0.0f,
+                    nInX, 0.12f, nInZ
+                )
+                concB.quadUv(
+                    t.cx[i] + li * oTop, 1.12f, t.cz[i] + lzi * oTop, bU0, 0.0f,
+                    t.cx[j] + lj * oTop, 1.12f, t.cz[j] + lzj * oTop, bU1, 0.0f,
+                    t.cx[j] + lj * oOut, 1.12f, t.cz[j] + lzj * oOut, bU1, 0.25f,
+                    t.cx[i] + li * oOut, 1.12f, t.cz[i] + lzi * oOut, bU0, 0.25f,
+                    0f, 1f, 0f
+                )
+                val oRail = side * (w + 0.62f)
+                concB.quadUv(
+                    t.cx[i] + li * oRail, 1.32f, t.cz[i] + lzi * oRail, bU0, 0.4f,
+                    t.cx[j] + lj * oRail, 1.32f, t.cz[j] + lzj * oRail, bU1, 0.4f,
+                    t.cx[j] + lj * oRail, 1.50f, t.cz[j] + lzj * oRail, bU1, 0.2f,
+                    t.cx[i] + li * oRail, 1.50f, t.cz[i] + lzi * oRail, bU0, 0.2f,
+                    nInX, 0f, nInZ
                 )
             }
 
-            // широкий 4-полосный асфальт
-            strip(-w, w, 0f, rgb(0.105f, 0.11f, 0.125f), 0f, 0f)
-
-            // 4 полосы: центральная двойная линия + пунктиры между полосами
-            if (i % 8 < 4) {
-                strip(w * 0.5f - 0.09f, w * 0.5f + 0.09f, 0.03f, white, 0.14f, 5f)
-                strip(-w * 0.5f - 0.09f, -w * 0.5f + 0.09f, 0.03f, white, 0.14f, 5f)
+            // Шумозащитные экраны и шевроны поворота на внешних дугах
+            val prevI = (i + t.n - 2) % t.n
+            val nextI = (i + 2) % t.n
+            val curv = t.tx[prevI] * t.tz[nextI] - t.tz[prevI] * t.tx[nextI]
+            if (abs(curv) > 0.075f) {
+                val outerSide = if (curv > 0f) -1f else 1f
+                val oWall = outerSide * (w + 0.92f)
+                val nInX = -li * outerSide; val nInZ = -lzi * outerSide
+                concB.quadUv(
+                    t.cx[i] + li * oWall, 1.15f, t.cz[i] + lzi * oWall, bU0, 1.0f,
+                    t.cx[j] + lj * oWall, 1.15f, t.cz[j] + lzj * oWall, bU1, 1.0f,
+                    t.cx[j] + lj * oWall, 3.65f, t.cz[j] + lzj * oWall, bU1, 0.0f,
+                    t.cx[i] + li * oWall, 3.65f, t.cz[i] + lzi * oWall, bU0, 0.0f,
+                    nInX, 0f, nInZ
+                )
+                if (i % 4 == 0) {
+                    val yawSeg = atan2(t.tx[i], t.tz[i])
+                    val chX = t.cx[i] + li * outerSide * (w + 0.55f)
+                    val chZ = t.cz[i] + lzi * outerSide * (w + 0.55f)
+                    emiB.emissiveBox(chX, 1.85f, chZ, 0.14f, 0.65f, 0.95f, 0.45f, yawSeg)
+                }
             }
-            strip(-0.22f, -0.07f, 0.03f, amber, 0.16f, 5f)
-            strip(0.07f, 0.22f, 0.03f, amber, 0.16f, 5f)
 
-            // краевые линии обочины
-            strip(w - 0.65f, w - 0.42f, 0.03f, white, 0.16f, 5f)
-            strip(-w + 0.42f, -w + 0.65f, 0.03f, white, 0.16f, 5f)
-            if (i == 0) strip(-w, w, 0.04f, white, 0.35f, 5f)
-
-            // бетонные отбойники + металлический поручень сверху
-            val wc = rgb(0.30f, 0.31f, 0.35f)
-            val rail = rgb(0.42f, 0.44f, 0.48f)
-            wall(w + 0.25f, -1f, wc, 0f, 1.05f, 1f)
-            wall(-w - 0.25f, 1f, wc, 0f, 1.05f, 1f)
-            strip(w + 0.25f, w + 0.85f, 1.05f, wc, 0f, 1f)
-            strip(-w - 0.85f, -w - 0.25f, 1.05f, wc, 0f, 1f)
-            wall(w + 0.55f, -1f, rail, 1.25f, 1.42f, 3f)
-            wall(-w - 0.55f, 1f, rail, 1.25f, 1.42f, 3f)
-
-            // катафоты вдоль отбойников
+            // Катафоты вдоль отбойников
             if (i % 5 == 0) {
-                val rx = t.cx[i] + li * (w + 0.2f)
-                val rz = t.cz[i] + lzi * (w + 0.2f)
-                b.box(rx, 0.85f, rz, 0.14f, 0.12f, 0.14f, rgb(1f, 0.42f, 0.1f), 1.6f, 5f)
-                val lx2 = t.cx[i] - li * (w + 0.2f)
-                val lz2 = t.cz[i] - lzi * (w + 0.2f)
-                b.box(lx2, 0.85f, lz2, 0.14f, 0.12f, 0.14f, rgb(0.92f, 0.96f, 1f), 1.4f, 5f)
+                val yawSeg = atan2(t.tx[i], t.tz[i])
+                val rx = t.cx[i] + li * (w + 0.34f)
+                val rz = t.cz[i] + lzi * (w + 0.34f)
+                emiB.emissiveBox(rx, 0.92f, rz, 0.12f, 0.14f, 0.22f, 0.45f, yawSeg)
+                val lx2 = t.cx[i] - li * (w + 0.34f)
+                val lz2 = t.cz[i] - lzi * (w + 0.34f)
+                emiB.emissiveBox(lx2, 0.92f, lz2, 0.12f, 0.14f, 0.22f, 0.25f, yawSeg)
             }
 
-            // двойные уличные фонари с выносом над широким шоссе
+            // Высокие консольные фонари магистрали
             if (i % 12 == 0) {
+                val yawSeg = atan2(t.tx[i], t.tz[i])
                 val side = if ((i / 12) % 2 == 0) 1f else -1f
-                val px = t.cx[i] + li * side * (w + 1.2f)
-                val pz = t.cz[i] + lzi * side * (w + 1.2f)
-                b.box(px, 4.2f, pz, 0.22f, 8.4f, 0.22f, rgb(0.16f, 0.17f, 0.21f), 0f, 1f)
-                // консоль к центру дороги
-                val armX = t.cx[i] + li * side * (w - 0.8f)
-                val armZ = t.cz[i] + lzi * side * (w - 0.8f)
-                b.quad(
-                    floatArrayOf(
-                        px, 8.2f, pz, armX, 8.4f, armZ,
-                        armX, 8.58f, armZ, px, 8.38f, pz
-                    ), 0f, 1f, 0f, rgb(0.2f, 0.21f, 0.25f), 0f, 1f
-                )
-                val qx = t.cx[i] + li * side * (w - 1.6f)
-                val qz = t.cz[i] + lzi * side * (w - 1.6f)
-                b.box(qx, 8.35f, qz, 1.5f, 0.22f, 0.55f, rgb(1f, 0.78f, 0.45f), 2.5f, 5f)
+                val poleX = t.cx[i] + li * side * (w + 1.05f)
+                val poleZ = t.cz[i] + lzi * side * (w + 1.05f)
+                concB.rotatedBox(poleX, 0.6f, poleZ, 0.46f, 1.2f, 0.46f, yawSeg)
+                concB.rotatedBox(poleX, 4.9f, poleZ, 0.22f, 8.2f, 0.22f, yawSeg)
+                val armMidX = t.cx[i] + li * side * (w - 0.55f)
+                val armMidZ = t.cz[i] + lzi * side * (w - 0.55f)
+                concB.rotatedBox(armMidX, 8.95f, armMidZ, 3.4f, 0.18f, 0.18f, yawSeg)
+                val lampX = t.cx[i] + li * side * (w - 1.9f)
+                val lampZ = t.cz[i] + lzi * side * (w - 1.9f)
+                concB.rotatedBox(lampX, 8.92f, lampZ, 1.4f, 0.16f, 0.48f, yawSeg)
+                emiB.emissiveBox(lampX, 8.80f, lampZ, 1.25f, 0.10f, 0.38f, 0.05f, yawSeg)
             }
 
-            // широкие дорожные арки Shutoku с табло
+            // Стальные ферменные арки Shutoku с двуязычными указателями
             if (i % 60 == 20) {
-                val p1x = t.cx[i] + li * (w + 1.2f)
-                val p1z = t.cz[i] + lzi * (w + 1.2f)
-                val p2x = t.cx[i] - li * (w + 1.2f)
-                val p2z = t.cz[i] - lzi * (w + 1.2f)
-                b.box(p1x, 3.8f, p1z, 0.45f, 7.6f, 0.45f, rgb(0.18f, 0.2f, 0.24f), 0f, 1f)
-                b.box(p2x, 3.8f, p2z, 0.45f, 7.6f, 0.45f, rgb(0.18f, 0.2f, 0.24f), 0f, 1f)
-                b.quad(
-                    floatArrayOf(
-                        p1x, 6.8f, p1z, p2x, 6.8f, p2z,
-                        p2x, 7.4f, p2z, p1x, 7.4f, p1z
-                    ), -t.tx[i], 0f, -t.tz[i], rgb(0.2f, 0.22f, 0.26f), 0f, 1f
-                )
-                // два больших зеленых указателя над полосами
-                for (signOff in floatArrayOf(-4.5f, 4.5f)) {
-                    val s1x = t.cx[i] + li * (signOff + 2.8f)
-                    val s1z = t.cz[i] + lzi * (signOff + 2.8f)
-                    val s2x = t.cx[i] + li * (signOff - 2.8f)
-                    val s2z = t.cz[i] + lzi * (signOff - 2.8f)
-                    b.quad(
-                        floatArrayOf(
-                            s1x, 5.7f, s1z, s2x, 5.7f, s2z,
-                            s2x, 7.5f, s2z, s1x, 7.5f, s1z
-                        ), -t.tx[i], 0f, -t.tz[i], rgb(0.04f, 0.52f, 0.26f), 0.75f, 5f
+                val yawSeg = atan2(t.tx[i], t.tz[i])
+                val p1x = t.cx[i] + li * (w + 1.35f)
+                val p1z = t.cz[i] + lzi * (w + 1.35f)
+                val p2x = t.cx[i] - li * (w + 1.35f)
+                val p2z = t.cz[i] - lzi * (w + 1.35f)
+
+                concB.rotatedBox(p1x, 4.3f, p1z, 0.55f, 8.6f, 0.75f, yawSeg)
+                concB.rotatedBox(p2x, 4.3f, p2z, 0.55f, 8.6f, 0.75f, yawSeg)
+                val spanW = (w + 1.35f) * 2f
+                concB.rotatedBox(t.cx[i], 7.45f, t.cz[i], spanW, 0.32f, 0.42f, yawSeg)
+                concB.rotatedBox(t.cx[i], 8.55f, t.cz[i], spanW, 0.32f, 0.42f, yawSeg)
+                for (kx in -4..4) {
+                    val off = kx * 2.6f
+                    val sx = t.cx[i] + li * off
+                    val sz = t.cz[i] + lzi * off
+                    concB.rotatedBox(sx, 8.0f, sz, 0.16f, 1.1f, 0.16f, yawSeg)
+                }
+
+                val signPairIdx = (i / 60) % 2
+                for (slot in 0 until 2) {
+                    val signOff = if (slot == 0) -5.2f else 5.2f
+                    val atlasIdx = (signPairIdx * 2 + slot) % 4
+                    val au0 = (atlasIdx % 2) * 0.5f
+                    val av0 = (atlasIdx / 2) * 0.5f
+                    val au1 = au0 + 0.5f
+                    val av1 = av0 + 0.5f
+
+                    val sx = t.cx[i] + li * signOff
+                    val sz = t.cz[i] + lzi * signOff
+                    val halfSW = 3.65f
+                    val signY0 = 5.95f
+                    val signY1 = 8.45f
+
+                    concB.rotatedBox(
+                        sx + t.tx[i] * 0.25f, (signY0 + signY1) * 0.5f, sz + t.tz[i] * 0.25f,
+                        halfSW * 2f + 0.15f, 2.55f, 0.18f, yawSeg
                     )
+                    val sLeftX = sx + li * halfSW; val sLeftZ = sz + lzi * halfSW
+                    val sRightX = sx - li * halfSW; val sRightZ = sz - lzi * halfSW
+                    val faceOffX = -t.tx[i] * 0.08f; val faceOffZ = -t.tz[i] * 0.08f
+                    gantryB.quadUv(
+                        sLeftX + faceOffX, signY0, sLeftZ + faceOffZ, au0, av1,
+                        sRightX + faceOffX, signY0, sRightZ + faceOffZ, au1, av1,
+                        sRightX + faceOffX, signY1, sRightZ + faceOffZ, au1, av0,
+                        sLeftX + faceOffX, signY1, sLeftZ + faceOffZ, au0, av0,
+                        -t.tx[i], 0f, -t.tz[i]
+                    )
+                    emiB.emissiveBox(sx - t.tx[i] * 0.55f, signY1 + 0.25f, sz - t.tz[i] * 0.55f, 4.8f, 0.12f, 0.16f, 0.25f, yawSeg)
+                }
+            }
+
+            // Поперечные надземные эстакады и мосты над нашей трассой
+            if (i in overpassSet) {
+                val baseYaw = atan2(t.tx[i], t.tz[i])
+                val skew = if (i % 80 == 0) 0.26f else -0.22f
+                val bridgeYaw = baseYaw + skew
+                val bridgeSpan = 74f
+                val deckY = 9.4f
+                concB.rotatedBox(t.cx[i], deckY, t.cz[i], bridgeSpan, 1.9f, 11.5f, bridgeYaw, uvScale = 0.09f)
+                concB.rotatedBox(t.cx[i] - t.tx[i] * 5.4f, deckY + 1.45f, t.cz[i] - t.tz[i] * 5.4f, bridgeSpan, 1.05f, 0.55f, bridgeYaw)
+                concB.rotatedBox(t.cx[i] + t.tx[i] * 5.4f, deckY + 1.45f, t.cz[i] + t.tz[i] * 5.4f, bridgeSpan, 1.05f, 0.55f, bridgeYaw)
+
+                val pierOff = w + 4.8f
+                val bx = cos(bridgeYaw); val bz = -sin(bridgeYaw)
+                for (side in floatArrayOf(-1f, 1f)) {
+                    val px = t.cx[i] + bx * side * pierOff
+                    val pz = t.cz[i] + bz * side * pierOff
+                    concB.rotatedBox(px, 4.3f, pz, 2.2f, 8.6f, 2.6f, bridgeYaw)
+                    concB.rotatedBox(px, 8.2f, pz, 3.6f, 1.0f, 8.8f, bridgeYaw)
+                    val farPx = t.cx[i] + bx * side * (pierOff + 19f)
+                    val farPz = t.cz[i] + bz * side * (pierOff + 19f)
+                    concB.rotatedBox(farPx, 4.3f, farPz, 2.0f, 8.6f, 2.2f, bridgeYaw)
+                }
+                emiB.emissiveBox(t.cx[i] - t.tx[i] * 5.8f, deckY - 0.85f, t.cz[i] - t.tz[i] * 5.8f, 18.0f, 0.16f, 0.18f, 0.45f, bridgeYaw)
+                for (kLamp in floatArrayOf(-18f, 0f, 18f)) {
+                    val lxUp = t.cx[i] + bx * kLamp
+                    val lzUp = t.cz[i] + bz * kLamp
+                    concB.rotatedBox(lxUp, deckY + 4.2f, lzUp, 0.22f, 5.2f, 0.22f, bridgeYaw)
+                    emiB.emissiveBox(lxUp, deckY + 6.7f, lzUp, 1.2f, 0.18f, 0.45f, 0.05f, bridgeYaw)
                 }
             }
         }
 
-        // ДЕТАЛИЗИРОВАННЫЕ 3D МНОГОЭТАЖКИ И НЕБОСКРЕБЫ
-        val rnd = Random(42)
+        // === 2. РАЗНООБРАЗНАЯ 3D-АРХИТЕКТУРА НОЧНОГО ТОКИО ===
+        val neonPalette = arrayOf(
+            floatArrayOf(1.0f, 0.16f, 0.48f),
+            floatArrayOf(0.14f, 0.84f, 1.0f),
+            floatArrayOf(1.0f, 0.62f, 0.14f),
+            floatArrayOf(0.76f, 0.24f, 1.0f),
+            floatArrayOf(0.18f, 0.96f, 0.62f)
+        )
+
+        val rnd = Random(2026)
         var placed = 0
         var tries = 0
-        while (placed < 340 && tries < 4500) {
+        while (placed < 320 && tries < 5200) {
             tries++
             val x: Float
             val z: Float
-            val nearRoad = placed % 3 != 2
+            val nearRoad = placed % 4 != 3
+            val refSeg: Int
             if (nearRoad) {
-                val i = rnd.nextInt(t.n)
+                refSeg = rnd.nextInt(t.n)
                 val side = if (rnd.nextBoolean()) 1f else -1f
-                val off = w + 18f + rnd.nextFloat() * 85f
-                x = t.cx[i] + t.lx(i) * side * off
-                z = t.cz[i] + t.lz(i) * side * off
+                val off = w + 18f + rnd.nextFloat() * 78f
+                x = t.cx[refSeg] + t.lx(refSeg) * side * off
+                z = t.cz[refSeg] + t.lz(refSeg) * side * off
             } else {
-                x = (rnd.nextFloat() * 2f - 1f) * 950f
-                z = (rnd.nextFloat() * 2f - 1f) * 950f
+                x = (rnd.nextFloat() * 2f - 1f) * 920f
+                z = (rnd.nextFloat() * 2f - 1f) * 920f
+                refSeg = t.nearest(x, z)
             }
 
-            val bw = 14f + rnd.nextFloat() * 24f
-            val bd = 14f + rnd.nextFloat() * 24f
-            val need = w + 10f + 0.78f * max(bw, bd)
+            val archetype = when {
+                !nearRoad && rnd.nextFloat() < 0.22f -> 5
+                rnd.nextFloat() < 0.28f -> 0
+                rnd.nextFloat() < 0.52f -> 1
+                rnd.nextFloat() < 0.74f -> 2
+                rnd.nextFloat() < 0.90f -> 3
+                else -> 4
+            }
+
+            val bw: Float
+            val bd: Float
+            val bh: Float
+            when (archetype) {
+                0 -> { bw = 18f + rnd.nextFloat() * 18f; bd = 18f + rnd.nextFloat() * 18f; bh = 55f + rnd.nextFloat() * 105f }
+                1 -> { bw = 14f + rnd.nextFloat() * 14f; bd = 14f + rnd.nextFloat() * 14f; bh = 28f + rnd.nextFloat() * 54f }
+                2 -> { bw = 15f + rnd.nextFloat() * 16f; bd = 12f + rnd.nextFloat() * 12f; bh = 24f + rnd.nextFloat() * 44f }
+                3 -> { bw = 24f + rnd.nextFloat() * 18f; bd = 16f + rnd.nextFloat() * 14f; bh = 16f + rnd.nextFloat() * 24f }
+                4 -> { bw = 8.5f + rnd.nextFloat() * 4.5f; bd = 9.5f + rnd.nextFloat() * 5.0f; bh = 26f + rnd.nextFloat() * 38f }
+                else -> { bw = 22f + rnd.nextFloat() * 14f; bd = 22f + rnd.nextFloat() * 14f; bh = 115f + rnd.nextFloat() * 85f }
+            }
+
+            val need = w + 10.5f + 0.78f * max(bw, bd)
             var ok = true
-            for (k in 0 until t.n) {
+            var nearestTrackSeg = refSeg
+            var nearestDist2 = Float.MAX_VALUE
+            for (k in 0 until t.n step 2) {
                 val dx = x - t.cx[k]
                 val dz = z - t.cz[k]
-                if (sqrt(dx * dx + dz * dz) < need) { ok = false; break }
+                val d2 = dx * dx + dz * dz
+                if (d2 < need * need) { ok = false; break }
+                if (d2 < nearestDist2) { nearestDist2 = d2; nearestTrackSeg = k }
             }
             if (!ok) continue
 
-            val isGlassTower = rnd.nextFloat() < 0.55f
-            val mat = if (isGlassTower) 2f else 6f
-            val bh = if (isGlassTower) {
-                34f + rnd.nextFloat() * rnd.nextFloat() * 135f
-            } else {
-                20f + rnd.nextFloat() * 58f
+            val ch = (nearestTrackSeg / segsPerChunk).coerceIn(0, NUM_CHUNKS - 1)
+            val concB = batch(ch, WorldMaterialType.CONCRETE)
+            val neonB = batch(ch, WorldMaterialType.NEON_SIGN)
+            val emiB = batch(ch, WorldMaterialType.EMISSIVE_FIXTURE)
+            val beaconB = batch(ch, WorldMaterialType.AVIATION_BEACON)
+
+            val facadeMat = when (archetype) {
+                0, 5 -> WorldMaterialType.GLASS_TOWER
+                1, 3, 4 -> WorldMaterialType.COMMERCIAL_TOWER
+                else -> WorldMaterialType.RESIDENTIAL_TOWER
+            }
+            val bodyB = batch(ch, facadeMat)
+
+            val uvOffX = rnd.nextFloat()
+            val uvOffY = rnd.nextFloat()
+            val uvScale = when (facadeMat) {
+                WorldMaterialType.GLASS_TOWER -> 0.032f
+                WorldMaterialType.COMMERCIAL_TOWER -> 0.042f
+                else -> 0.046f
             }
 
-            val g = if (isGlassTower) 0.04f + rnd.nextFloat() * 0.04f else 0.075f + rnd.nextFloat() * 0.055f
-            val towerCol = if (isGlassTower) rgb(g, g * 1.12f, g * 1.45f) else rgb(g * 1.05f, g * 1.02f, g * 1.12f)
-            val trimCol = rgb(0.09f, 0.1f, 0.12f)
+            val toRoadX = t.cx[nearestTrackSeg] - x
+            val toRoadZ = t.cz[nearestTrackSeg] - z
+            val toRoadLen = max(0.01f, sqrt(toRoadX * toRoadX + toRoadZ * toRoadZ))
+            val dirRX = toRoadX / toRoadLen
+            val dirRZ = toRoadZ / toRoadLen
+            val faceRoadYaw = atan2(dirRX, dirRZ)
+            val isFrontRow = toRoadLen < 72f
 
-            // 1. Нижний подиум / стилобат
-            val podH = 6f + rnd.nextFloat() * 5f
-            b.box(x, podH * 0.5f, z, bw * 1.12f, podH, bd * 1.12f, rgb(0.06f, 0.065f, 0.08f), 0f, 6f)
-            // светящийся карниз над стилобатом
-            b.box(x, podH + 0.35f, z, bw * 1.15f, 0.65f, bd * 1.15f, trimCol, 0f, 1f)
-
-            // 2. Основная башня
-            b.box(x, bh * 0.5f, z, bw, bh, bd, towerCol, 0f, mat)
-
-            // 3. Архитектурные пояса / карнизы по высоте
-            val ledges = if (bh > 65f) 3 else 1
-            for (l in 1..ledges) {
-                val ly = bh * (l.toFloat() / (ledges + 1))
-                b.box(x, ly, z, bw + 0.9f, 0.8f, bd + 0.9f, trimCol, 0f, 1f)
-            }
-
-            // 4. Верхний ступенчатый ярус (setback) у высоких башен
             var topY = bh
             var topW = bw
             var topD = bd
-            if (bh > 52f && rnd.nextFloat() < 0.72f) {
-                val upperH = 12f + rnd.nextFloat() * 26f
-                topW = bw * (0.64f + rnd.nextFloat() * 0.14f)
-                topD = bd * (0.64f + rnd.nextFloat() * 0.14f)
-                b.box(x, bh + upperH * 0.5f, z, topW, upperH, topD, towerCol, 0f, mat)
-                topY = bh + upperH
+
+            // Нижний стилобат и карниз
+            val podH = 6.5f + rnd.nextFloat() * 4.5f
+            if (archetype != 4) {
+                bodyB.boxWorldUv(x, podH * 0.5f, z, bw * 1.12f, podH, bd * 1.12f, uvScale, uvOffX, uvOffY)
+                concB.boxWorldUv(x, podH + 0.4f, z, bw * 1.16f, 0.8f, bd * 1.16f, 0.12f)
             }
 
-            // 5. Парапет и техническая надстройка на крыше (кондиционеры / шахты лифта)
-            b.box(x, topY + 0.7f, z, topW + 0.5f, 1.4f, topD + 0.5f, trimCol, 0f, 1f)
-            val pentW = topW * 0.42f
-            val pentD = topD * 0.42f
-            val pentH = 3.2f + rnd.nextFloat() * 3.5f
-            b.box(x + topW * 0.12f, topY + pentH * 0.5f, z - topD * 0.1f, pentW, pentH, pentD, trimCol, 0f, 1f)
+            // Основной объём здания
+            bodyB.boxWorldUv(x, bh * 0.5f, z, bw, bh, bd, uvScale, uvOffX, uvOffY)
 
-            // 6. Неоновые вывески и контурная подсветка крыши
-            if (rnd.nextFloat() < 0.42f) {
-                val neon = when (rnd.nextInt(4)) {
-                    0 -> rgb(1.0f, 0.16f, 0.38f) // токийский малиновый
-                    1 -> rgb(0.15f, 0.75f, 1.0f) // циан
-                    2 -> rgb(1.0f, 0.65f, 0.15f) // янтарный
-                    else -> rgb(0.75f, 0.88f, 1.0f) // холодный белый
+            when (archetype) {
+                0 -> {
+                    for (sx in floatArrayOf(-1f, 1f)) {
+                        for (sz in floatArrayOf(-1f, 1f)) {
+                            concB.boxWorldUv(x + sx * bw * 0.5f, bh * 0.5f, z + sz * bd * 0.5f, 1.2f, bh, 1.2f, 0.1f)
+                        }
+                    }
+                    concB.boxWorldUv(x, bh * 0.45f, z, bw + 0.9f, 1.1f, bd + 0.9f, 0.1f)
+                    val tier1H = 16f + rnd.nextFloat() * 24f
+                    topW = bw * 0.72f; topD = bd * 0.72f
+                    bodyB.boxWorldUv(x, bh + tier1H * 0.5f, z, topW, tier1H, topD, uvScale, uvOffX + 0.2f, uvOffY)
+                    topY = bh + tier1H
+                    val crownCol = if (rnd.nextBoolean()) 0.65f else 0.85f
+                    emiB.emissiveBox(x, topY + 0.9f, z, topW * 0.98f, 0.65f, topD * 0.98f, crownCol)
                 }
-                b.box(x, topY + 1.5f, z, topW * 0.96f, 0.55f, topD * 0.96f, neon, 1.6f, 5f)
-                // вертикальный рекламный билборд сбоку здания
-                if (bh > 32f && rnd.nextFloat() < 0.55f) {
-                    val signH = 8f + rnd.nextFloat() * 14f
-                    val signY = podH + 8f + rnd.nextFloat() * (bh - podH - signH - 4f).coerceAtLeast(1f)
-                    val sx = x + (if (rnd.nextBoolean()) 1f else -1f) * (bw * 0.5f + 0.45f)
-                    b.box(sx, signY, z, 0.4f, signH, 2.2f, neon, 1.45f, 5f)
+                1 -> {
+                    val ledges = (bh / 14f).toInt().coerceIn(2, 5)
+                    for (l in 1..ledges) {
+                        val ly = bh * l.toFloat() / (ledges + 1)
+                        concB.boxWorldUv(x, ly, z, bw + 1.1f, 0.75f, bd + 1.1f, 0.12f)
+                    }
+                    val signCount = if (isFrontRow) 2 + rnd.nextInt(2) else 1
+                    for (sc in 0 until signCount) {
+                        val signIdx = 8 + rnd.nextInt(8)
+                        val sH = 8.5f + rnd.nextFloat() * 9.5f
+                        val sW = 2.3f + rnd.nextFloat() * 1.2f
+                        val sy = podH + 6f + rnd.nextFloat() * max(2f, bh - podH - sH - 3f)
+                        val sideJitter = (sc - 0.5f) * (bw * 0.35f)
+                        val perpX = -dirRZ; val perpZ = dirRX
+                        val distOut = max(bw, bd) * 0.54f + 1.6f
+                        val sx = x + dirRX * distOut + perpX * sideJitter
+                        val sz = z + dirRZ * distOut + perpZ * sideJitter
+                        concB.rotatedBox(sx - dirRX * 1.0f, sy + sH * 0.3f, sz - dirRZ * 1.0f, 0.25f, 0.25f, 2.2f, faceRoadYaw)
+                        concB.rotatedBox(sx - dirRX * 1.0f, sy - sH * 0.3f, sz - dirRZ * 1.0f, 0.25f, 0.25f, 2.2f, faceRoadYaw)
+                        addNeonSignBox(neonB, sx, sy, sz, sW, sH, 0.45f, faceRoadYaw, signIdx)
+                        if (isFrontRow && sc == 0) {
+                            val nc = neonPalette[signIdx % neonPalette.size]
+                            neonLights.add(WorldNeonLight(sx + dirRX * 1.5f, sy.coerceAtMost(24f), sz + dirRZ * 1.5f, nc[0], nc[1], nc[2]))
+                        }
+                    }
+                }
+                2 -> {
+                    val shaftW = bw * 0.28f; val shaftD = bd * 0.36f
+                    concB.boxWorldUv(x + bw * 0.5f + shaftW * 0.4f, (bh + 4f) * 0.5f, z, shaftW, bh + 4f, shaftD, 0.1f)
+                    for (l in 1..3) {
+                        val ly = bh * l * 0.25f
+                        concB.boxWorldUv(x, ly, z, bw + 1.3f, 0.45f, bd + 1.3f, 0.14f)
+                    }
+                    concB.boxWorldUv(x - bw * 0.22f, bh + 2.6f, z + bd * 0.18f, 3.8f, 4.2f, 3.8f, 0.15f)
+                }
+                3 -> {
+                    for (f in -2..2) {
+                        concB.boxWorldUv(x + f * (bw * 0.2f), bh * 0.5f, z + bd * 0.52f, 0.8f, bh, 0.9f, 0.12f)
+                        concB.boxWorldUv(x + f * (bw * 0.2f), bh * 0.5f, z - bd * 0.52f, 0.8f, bh, 0.9f, 0.12f)
+                    }
+                    emiB.emissiveBox(x, bh + 0.5f, z, bw * 1.02f, 0.55f, bd * 1.02f, if (rnd.nextBoolean()) 0.65f else 0.45f)
+                    val signIdx = rnd.nextInt(8)
+                    val bbW = min(bw, 20f) * 0.88f
+                    val bbH = 8.5f + rnd.nextFloat() * 4.5f
+                    val bbY = bh + 2.5f + bbH * 0.5f
+                    concB.rotatedBox(x - dirRZ * bbW * 0.35f, bh + 2.4f, z + dirRX * bbW * 0.35f, 0.5f, 4.8f, 0.5f, faceRoadYaw)
+                    concB.rotatedBox(x + dirRZ * bbW * 0.35f, bh + 2.4f, z - dirRX * bbW * 0.35f, 0.5f, 4.8f, 0.5f, faceRoadYaw)
+                    addNeonSignBox(neonB, x, bbY, z, bbW, bbH, 0.7f, faceRoadYaw, signIdx)
+                    if (isFrontRow) {
+                        val nc = neonPalette[signIdx % neonPalette.size]
+                        neonLights.add(WorldNeonLight(x + dirRX * 5f, bbY.coerceAtMost(28f), z + dirRZ * 5f, nc[0], nc[1], nc[2]))
+                    }
+                }
+                4 -> {
+                    val signIdx = 8 + rnd.nextInt(8)
+                    val sH = bh * 0.62f
+                    val sx = x + dirRX * (max(bw, bd) * 0.56f + 1.0f)
+                    val sz = z + dirRZ * (max(bw, bd) * 0.56f + 1.0f)
+                    addNeonSignBox(neonB, sx, bh * 0.56f, sz, 2.5f, sH, 0.5f, faceRoadYaw, signIdx)
+                    emiB.emissiveBox(x, bh + 1.0f, z, bw * 0.92f, 0.5f, bd * 0.92f, 0.85f)
+                    if (isFrontRow) {
+                        val nc = neonPalette[signIdx % neonPalette.size]
+                        neonLights.add(WorldNeonLight(sx + dirRX * 1.5f, (bh * 0.45f).coerceAtMost(24f), sz + dirRZ * 1.5f, nc[0], nc[1], nc[2]))
+                    }
+                }
+                else -> {
+                    val t1H = 26f + rnd.nextFloat() * 24f
+                    val t1W = bw * 0.72f; val t1D = bd * 0.72f
+                    bodyB.boxWorldUv(x, bh + t1H * 0.5f, z, t1W, t1H, t1D, uvScale, uvOffX, uvOffY)
+                    val t2H = 18f + rnd.nextFloat() * 18f
+                    topW = bw * 0.46f; topD = bd * 0.46f
+                    bodyB.boxWorldUv(x, bh + t1H + t2H * 0.5f, z, topW, t2H, topD, uvScale, uvOffX + 0.3f, uvOffY)
+                    topY = bh + t1H + t2H
+                    emiB.emissiveBox(x, topY * 0.5f, z + topD * 0.52f, 0.55f, topY * 0.92f, 0.55f, 0.65f)
+                    emiB.emissiveBox(x, topY * 0.5f, z - topD * 0.52f, 0.55f, topY * 0.92f, 0.55f, 0.65f)
+                    emiB.emissiveBox(x, topY + 0.9f, z, topW * 1.02f, 0.8f, topD * 1.02f, 0.85f)
                 }
             }
 
-            // 7. Шпиль и мигающий красный авиационный маячок на высоких зданиях
-            if (topY > 65f) {
-                val spireH = 12f + rnd.nextFloat() * 18f
-                b.box(x, topY + spireH * 0.5f, z, 0.45f, spireH, 0.45f, rgb(0.25f, 0.27f, 0.3f), 0f, 1f)
-                b.box(x, topY + spireH + 0.6f, z, 0.9f, 0.9f, 0.9f, rgb(1.0f, 0.08f, 0.05f), 2.8f, 7f)
+            // Парапет, технический пентхаус и шпиль с маячком
+            concB.boxWorldUv(x, topY + 0.75f, z, topW + 0.5f, 1.5f, topD + 0.5f, 0.14f)
+            val pentW = topW * 0.42f; val pentD = topD * 0.42f
+            val pentH = 3.0f + rnd.nextFloat() * 3.8f
+            concB.boxWorldUv(x + topW * 0.12f, topY + pentH * 0.5f, z - topD * 0.1f, pentW, pentH, pentD, 0.14f)
+
+            if (topY > 62f) {
+                val spireH = 14f + rnd.nextFloat() * 24f
+                concB.boxWorldUv(x, topY + spireH * 0.5f, z, 0.55f, spireH, 0.55f, 0.15f)
+                beaconB.emissiveBox(x, topY + spireH + 0.7f, z, 1.1f, 1.1f, 1.1f, 0.85f)
             }
 
             placed++
         }
-        return b.build()
+
+        val chunks = ArrayList<WorldChunk>(NUM_CHUNKS)
+        for (ch in 0 until NUM_CHUNKS) {
+            val batches = ArrayList<WorldMeshBatch>(WorldMaterialType.values().size)
+            var mnX = Float.POSITIVE_INFINITY; var mnY = Float.POSITIVE_INFINITY; var mnZ = Float.POSITIVE_INFINITY
+            var mxX = Float.NEGATIVE_INFINITY; var mxY = Float.NEGATIVE_INFINITY; var mxZ = Float.NEGATIVE_INFINITY
+            for (mat in WorldMaterialType.values()) {
+                val built = chunkBuilders[ch][mat.id].buildBatch(mat)
+                if (built != null) {
+                    batches.add(built)
+                    if (built.aabb.minX < mnX) mnX = built.aabb.minX
+                    if (built.aabb.minY < mnY) mnY = built.aabb.minY
+                    if (built.aabb.minZ < mnZ) mnZ = built.aabb.minZ
+                    if (built.aabb.maxX > mxX) mxX = built.aabb.maxX
+                    if (built.aabb.maxY > mxY) mxY = built.aabb.maxY
+                    if (built.aabb.maxZ > mxZ) mxZ = built.aabb.maxZ
+                }
+            }
+            if (batches.isNotEmpty()) {
+                chunks.add(WorldChunk(ch, batches, Aabb(mnX, mnY, mnZ, mxX, mxY, mxZ)))
+            }
+        }
+
+        val groundBuilder = WorldBatchBuilder()
+        groundBuilder.quadUv(
+            -3200f, -0.18f, -3200f, 0f, 0f,
+            3200f, -0.18f, -3200f, 64f, 0f,
+            3200f, -0.18f, 3200f, 64f, 64f,
+            -3200f, -0.18f, 3200f, 0f, 64f,
+            0f, 1f, 0f
+        )
+        val groundMesh = groundBuilder.buildBatch(WorldMaterialType.CONCRETE)!!.mesh
+
+        return CityWorld(chunks, groundMesh, neonLights)
+    }
+
+    private fun addNeonSignBox(
+        builder: WorldBatchBuilder,
+        cx: Float, cy: Float, cz: Float,
+        w: Float, h: Float, depth: Float,
+        yawRad: Float,
+        atlasIndex: Int
+    ) {
+        val idx = ((atlasIndex % 16) + 16) % 16
+        val u0 = (idx % 4) * 0.25f + 0.004f
+        val v0 = (idx / 4) * 0.25f + 0.004f
+        val u1 = u0 + 0.242f
+        val v1 = v0 + 0.242f
+        builder.rotatedBox(
+            cx, cy, cz, w, h, depth, yawRad,
+            atlasU0 = u0, atlasV0 = v0, atlasU1 = u1, atlasV1 = v1
+        )
     }
 }

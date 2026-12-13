@@ -59,15 +59,15 @@ class CarAssembly private constructor(
             rig.spinNode.setRotationDeg(spinDeg, 0f, 0f)
         }
 
-        // 3. Динамическая оптика (фары, габариты, стоп-сигналы)
-        val headLevel = if (headlightsOn) 2.2f else 0.0f
+        // 3. Динамическая оптика (откалибрована под HDR Bloom и ночную сцену)
+        val headLevel = if (headlightsOn) 2.45f else 0.0f
         setGroupEmissive(headlightsGroup, headLevel, 0.94f, 0.97f, 1.0f)
 
-        val tailLevel = if (headlightsOn) 0.85f else 0.0f
-        setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.08f, 0.04f)
+        val tailLevel = if (headlightsOn) 1.05f else 0.0f
+        setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.06f, 0.03f)
 
-        val brakeLevel = if (braking) 2.8f else 0.35f
-        setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.04f, 0.02f)
+        val brakeLevel = if (braking) 3.10f else 0.42f
+        setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.035f, 0.015f)
 
         // 4. Обновляем мировые матрицы иерархии (без аллокаций)
         rootNode.updateWorldMatrices(null, false)
@@ -311,21 +311,22 @@ class CarAssembly private constructor(
             // Точная настройка материалов S15 под ночное освещение
             when {
                 lower.contains("mm_ext") -> {
-                    // Кузов Active Red с глянцевым лаком
-                    mat.metallic = 0.28f
-                    mat.roughness = 0.20f
+                    // Кузов Active Red: глубокий металлик + двойной глянцевый лак (clearcoat)
+                    mat.metallic = 0.38f
+                    mat.roughness = 0.16f
                     mat.clearcoat = 1.0f
                     mat.ignoreTextureAlpha = true
                 }
                 lower.contains("mm_windows") -> {
-                    // Тонированные стёкла и прозрачные линзы фар (в исходном GLB без текстуры и alphaMode)
+                    // Реалистичные тонированные стёкла и прозрачные линзы фар с резким отражением неба
                     mat.hasTexture = false
                     mat.textureId = whiteTexId
-                    mat.baseColor[0] = 0.04f
-                    mat.baseColor[1] = 0.06f
-                    mat.baseColor[2] = 0.11f
-                    mat.opacity = 0.52f
-                    mat.roughness = 0.08f
+                    mat.baseColor[0] = 0.03f
+                    mat.baseColor[1] = 0.05f
+                    mat.baseColor[2] = 0.09f
+                    mat.opacity = 0.56f
+                    mat.metallic = 0.12f
+                    mat.roughness = 0.05f
                     mat.clearcoat = 1.0f
                     mat.alphaMode = AlphaMode.BLEND
                     mat.doubleSided = true
@@ -347,14 +348,15 @@ class CarAssembly private constructor(
                     mat.roughness = 0.82f
                 }
                 lower.contains("mm_wheel") -> {
-                    mat.metallic = 0.78f
-                    mat.roughness = 0.24f
-                    mat.clearcoat = 0.4f
+                    mat.metallic = 0.86f
+                    mat.roughness = 0.18f
+                    mat.clearcoat = 0.55f
                     mat.ignoreTextureAlpha = true
                 }
                 lower.contains("mm_rotor") -> {
-                    mat.metallic = 0.88f
-                    mat.roughness = 0.34f
+                    mat.metallic = 0.94f
+                    mat.roughness = 0.26f
+                    mat.clearcoat = 0.2f
                     mat.ignoreTextureAlpha = true
                 }
                 lower.contains("mm_lights") -> {
