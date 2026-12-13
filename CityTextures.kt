@@ -450,7 +450,7 @@ class CityTextures(
 
         for (r in 0 until rows) {
             val isMechFloor = (r == 7 || r == 15)
-            val floorActivity = if (isMechFloor) 0.04f else 0.22f + rnd.nextFloat() * 0.62f
+            val floorActivity = if (isMechFloor) 0.03f else 0.14f + rnd.nextFloat() * 0.44f
             val y0 = r * ch
             pa.color = Color.rgb(28, 34, 44)
             ca.drawRect(0f, y0, sz.toFloat(), y0 + ch * 0.23f, pa)
@@ -465,9 +465,9 @@ class CityTextures(
                 val intensity = if (lit) 0.28f + rnd.nextFloat() * 0.65f else 0f
                 val toneChoice = rnd.nextFloat()
                 val baseColor = when {
-                    toneChoice < 0.48f -> Color.rgb(210, 230, 252)
-                    toneChoice < 0.85f -> Color.rgb(252, 218, 162)
-                    else -> Color.rgb(172, 226, 248)
+                    toneChoice < 0.56f -> Color.rgb(206, 224, 246)
+                    toneChoice < 0.84f -> Color.rgb(236, 224, 198)
+                    else -> Color.rgb(168, 212, 238)
                 }
 
                 for (k in 0 until span) {
@@ -549,12 +549,12 @@ class CityTextures(
                 ca.drawRect(midX - 2f * sc, wy0, midX + 2f * sc, wy1, pa)
 
                 val roll = rnd.nextFloat()
-                if (roll < 0.44f) {
+                if (roll < 0.34f) {
                     val b = 0.28f + rnd.nextFloat() * 0.65f
                     val colRgb = when {
-                        roll < 0.24f -> Color.rgb((250 * b).toInt(), (194 * b).toInt(), (116 * b).toInt())
-                        roll < 0.39f -> Color.rgb((230 * b).toInt(), (238 * b).toInt(), (250 * b).toInt())
-                        else -> Color.rgb((240 * b).toInt(), (155 * b).toInt(), (125 * b).toInt())
+                        roll < 0.16f -> Color.rgb((236 * b).toInt(), (210 * b).toInt(), (168 * b).toInt())
+                        roll < 0.29f -> Color.rgb((218 * b).toInt(), (232 * b).toInt(), (248 * b).toInt())
+                        else -> Color.rgb((205 * b).toInt(), (226 * b).toInt(), (235 * b).toInt())
                     }
                     pe.shader = LinearGradient(
                         wx0, wy0, wx0, wy1,
@@ -609,12 +609,12 @@ class CityTextures(
                 pa.color = Color.rgb(16, 20, 26)
                 ca.drawRect(gx0, gy0, gx1, gy1, pa)
 
-                if (rnd.nextFloat() < 0.34f) {
+                if (rnd.nextFloat() < 0.26f) {
                     val b = 0.28f + rnd.nextFloat() * 0.60f
                     val warm = rnd.nextFloat() < 0.80f
-                    val cr = ((if (warm) 252 else 210) * b).toInt()
-                    val cg = ((if (warm) 192 else 224) * b).toInt()
-                    val cb = ((if (warm) 114 else 242) * b).toInt()
+                    val cr = ((if (warm) 238 else 206) * b).toInt()
+                    val cg = ((if (warm) 208 else 222) * b).toInt()
+                    val cb = ((if (warm) 162 else 240) * b).toInt()
                     pe.color = Color.rgb(cr, cg, cb)
                     ce.drawRect(gx0 + 2f * sc, gy0 + 2f * sc, gx1 - 2f * sc, gy1, pe)
                     if (rnd.nextFloat() < 0.58f) {
@@ -659,7 +659,7 @@ class CityTextures(
 
             val segs = 12
             val sw = sz.toFloat() / segs
-            val floorLit = rnd.nextFloat() < 0.58f
+            val floorLit = rnd.nextFloat() < 0.44f
             for (s in 0 until segs) {
                 val x0 = s * sw
                 pa.color = Color.rgb(38, 44, 54)
@@ -667,9 +667,9 @@ class CityTextures(
                 if (floorLit && rnd.nextFloat() < 0.62f) {
                     val b = 0.26f + rnd.nextFloat() * 0.62f
                     val cool = rnd.nextFloat() < 0.68f
-                    val cr = ((if (cool) 195 else 252) * b).toInt()
-                    val cg = ((if (cool) 228 else 212) * b).toInt()
-                    val cb = ((if (cool) 252 else 150) * b).toInt()
+                    val cr = ((if (cool) 196 else 236) * b).toInt()
+                    val cg = ((if (cool) 224 else 218) * b).toInt()
+                    val cb = ((if (cool) 248 else 184) * b).toInt()
                     pe.shader = LinearGradient(
                         x0, gy0, x0, gy1,
                         Color.rgb(cr, cg, cb),
@@ -715,9 +715,9 @@ class CityTextures(
                 val litChance = if (isGround) 0.72f else 0.36f
                 if (rnd.nextFloat() < litChance) {
                     val b = (if (isGround) 0.55f else 0.28f) + rnd.nextFloat() * 0.42f
-                    val cr = (255 * b).toInt().coerceAtMost(255)
-                    val cg = ((if (isGround) 198 else 210) * b).toInt().coerceAtMost(255)
-                    val cb = ((if (isGround) 110 else 155) * b).toInt().coerceAtMost(255)
+                    val cr = (238 * b).toInt().coerceAtMost(255)
+                    val cg = ((if (isGround) 206 else 214) * b).toInt().coerceAtMost(255)
+                    val cb = ((if (isGround) 158 else 188) * b).toInt().coerceAtMost(255)
                     pe.color = Color.rgb(cr, cg, cb)
                     ce.drawRect(wx0 + 2f * sc, wy0 + 2f * sc, wx1 - 2f * sc, wy1 - 2f * sc, pe)
                 }
@@ -757,9 +757,9 @@ class CityTextures(
                 if (rnd.nextFloat() < 0.42f) {
                     val b = 0.25f + rnd.nextFloat() * 0.65f
                     val warm = rnd.nextFloat() < 0.60f
-                    val cr = ((if (warm) 252 else 212) * b).toInt()
-                    val cg = ((if (warm) 202 else 228) * b).toInt()
-                    val cb = ((if (warm) 132 else 248) * b).toInt()
+                    val cr = ((if (warm) 235 else 208) * b).toInt()
+                    val cg = ((if (warm) 212 else 224) * b).toInt()
+                    val cb = ((if (warm) 174 else 244) * b).toInt()
                     pe.shader = LinearGradient(
                         wx0, wy0, wx0, wy1,
                         Color.rgb(cr, cg, cb),
