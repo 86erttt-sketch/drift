@@ -236,7 +236,8 @@ object TokyoArchitecture {
         baysZ: Int,
         floorStep: Float,
         frameDepth: Float,
-        frontRow: Boolean
+        frontRow: Boolean,
+        offsetZ: Float = 0f
     ) {
         val h = y1 - y0
         val cy = (y0 + y1) * 0.5f
@@ -245,53 +246,47 @@ object TokyoArchitecture {
         val cornerSize = (frameDepth * 1.45f).coerceIn(0.65f, 1.35f)
         val pierW = (frameDepth * 0.82f).coerceIn(0.36f, 0.85f)
 
-        // 4 мощных угловых пилона (всегда в LOD 0 — задают честный 3D-силуэт!)
         for (sx in floatArrayOf(-1f, 1f)) {
             for (sz in floatArrayOf(-1f, 1f)) {
-                tr.box(concCore, sx * (hw - cornerSize * 0.35f), cy, sz * (hd - cornerSize * 0.35f), cornerSize, h, cornerSize, 0.11f)
+                tr.box(concCore, sx * (hw - cornerSize * 0.35f), cy, offsetZ + sz * (hd - cornerSize * 0.35f), cornerSize, h, cornerSize, 0.11f)
             }
         }
 
-        // Горизонтальные межэтажные перекрытия (выступают перед утопленным стеклом!)
         val floors = max(2, (h / floorStep).toInt())
         val slabH = 0.56f
         for (f in 1..floors) {
             val ly = y0 + h * (f.toFloat() / (floors + 1))
             val targetSlab = if (f % 2 == 0 || f == floors) concCore else concDet
-            // 4 отдельные балки по периметру, чтобы не протыкать утопленное ядро
-            tr.box(targetSlab, 0f, ly, hd - frameDepth * 0.4f, bw + 0.18f, slabH, frameDepth * 1.15f, 0.12f)
-            tr.box(targetSlab, 0f, ly, -hd + frameDepth * 0.4f, bw + 0.18f, slabH, frameDepth * 1.15f, 0.12f)
-            tr.box(targetSlab, hw - frameDepth * 0.4f, ly, 0f, frameDepth * 1.15f, slabH, bd + 0.18f, 0.12f)
-            tr.box(targetSlab, -hw + frameDepth * 0.4f, ly, 0f, frameDepth * 1.15f, slabH, bd + 0.18f, 0.12f)
+            tr.box(targetSlab, 0f, ly, offsetZ + hd - frameDepth * 0.4f, bw + 0.18f, slabH, frameDepth * 1.15f, 0.12f)
+            tr.box(targetSlab, 0f, ly, offsetZ - hd + frameDepth * 0.4f, bw + 0.18f, slabH, frameDepth * 1.15f, 0.12f)
+            tr.box(targetSlab, hw - frameDepth * 0.4f, ly, offsetZ, frameDepth * 1.15f, slabH, bd + 0.18f, 0.12f)
+            tr.box(targetSlab, -hw + frameDepth * 0.4f, ly, offsetZ, frameDepth * 1.15f, slabH, bd + 0.18f, 0.12f)
         }
 
-        // Промежуточные вертикальные пилоны и металлические импосты окон (формируют реальные 3D-ниши!)
         if (baysX >= 2) {
             for (bx in 1 until baysX) {
                 val lx = -hw + bw * (bx.toFloat() / baysX)
                 val targetPier = if (frontRow) concCore else concDet
-                tr.box(targetPier, lx, cy, hd - frameDepth * 0.42f, pierW, h, frameDepth * 1.05f, 0.12f)
-                tr.box(concDet, lx, cy, -hd + frameDepth * 0.42f, pierW, h, frameDepth * 1.05f, 0.12f)
+                tr.box(targetPier, lx, cy, offsetZ + hd - frameDepth * 0.42f, pierW, h, frameDepth * 1.05f, 0.12f)
+                tr.box(concDet, lx, cy, offsetZ - hd + frameDepth * 0.42f, pierW, h, frameDepth * 1.05f, 0.12f)
             }
         }
         if (baysZ >= 2) {
             for (bz in 1 until baysZ) {
-                val lz = -hd + bd * (bz.toFloat() / baysZ)
+                val lz = offsetZ - hd + bd * (bz.toFloat() / baysZ)
                 tr.box(concDet, hw - frameDepth * 0.42f, cy, lz, frameDepth * 1.05f, h, pierW, 0.12f)
                 tr.box(concDet, -hw + frameDepth * 0.42f, cy, lz, frameDepth * 1.05f, h, pierW, 0.12f)
             }
         }
 
-        // Тонкие тёмно-металлические вертикальные импосты между пилонами на передних зданиях
         if (frontRow) {
             for (bx in 0 until baysX) {
                 val midX = -hw + bw * ((bx + 0.5f) / baysX)
-                tr.box(metalUltra, midX, cy, hd - frameDepth * 0.72f, 0.16f, h, 0.34f, 0.2f)
+                tr.box(metalUltra, midX, cy, offsetZ + hd - frameDepth * 0.72f, 0.16f, h, 0.34f, 0.2f)
             }
-            // Металлическая рама подоконников на лицевой стороне
             for (f in 1..floors) {
                 val ly = y0 + h * (f.toFloat() / (floors + 1)) + slabH * 0.65f
-                tr.box(metalDet, 0f, ly, hd - frameDepth * 0.55f, bw - 0.3f, 0.14f, 0.28f, 0.2f)
+                tr.box(metalDet, 0f, ly, offsetZ + hd - frameDepth * 0.55f, bw - 0.3f, 0.14f, 0.28f, 0.2f)
             }
         }
     }
@@ -337,7 +332,10 @@ object TokyoArchitecture {
             tr.box(metalDet, 0f, canY, hd + 1.15f, canW, 0.24f, 2.3f, 0.2f, includeBottom = true)
             tr.strut(metalDet, -canW * 0.36f, arcadeH + 0.1f, hd - 0.2f, -canW * 0.36f, canY + 0.1f, hd + 1.95f, 0.06f)
             tr.strut(metalDet, canW * 0.36f, arcadeH + 0.1f, hd - 0.2f, canW * 0.36f, canY + 0.1f, hd + 1.95f, 0.06f)
-            tr.emissive(emiB, 0f, canY - 0.16f, hd + 0.85f, canW * 0.78f, 0.08f, 0.28f, 0.05f)
+            // Стальные стойки и верхняя перемычка остеклённой входной группы
+            tr.box(metalDet, -canW * 0.32f, arcadeH * 0.45f, hd - recess + 0.12f, 0.18f, arcadeH * 0.9f, 0.18f, 0.2f)
+            tr.box(metalDet, canW * 0.32f, arcadeH * 0.45f, hd - recess + 0.12f, 0.18f, arcadeH * 0.9f, 0.18f, 0.2f)
+            tr.box(metalDet, 0f, arcadeH * 0.76f, hd - recess + 0.12f, innerW, 0.22f, 0.20f, 0.2f)
         }
     }
 
@@ -455,6 +453,11 @@ object TokyoArchitecture {
         tr.box(concCore, cx, topY + paraH * 0.5f, cz - hd + paraT * 0.5f, w + 0.2f, paraH, paraT, 0.14f)
         tr.box(concCore, cx + hw - paraT * 0.5f, topY + paraH * 0.5f, cz, paraT, paraH, d + 0.2f, 0.14f)
         tr.box(concCore, cx - hw + paraT * 0.5f, topY + paraH * 0.5f, cz, paraT, paraH, d + 0.2f, 0.14f)
+        // Металлический отлив по верхней кромке парапета (убирает плоский срез крыши!)
+        if (frontRow) {
+            tr.box(metalDet, cx, topY + paraH + 0.08f, cz + hd - paraT * 0.5f, w + 0.32f, 0.16f, paraT + 0.14f, 0.2f)
+            tr.box(metalDet, cx, topY + paraH + 0.08f, cz - hd + paraT * 0.5f, w + 0.32f, 0.16f, paraT + 0.14f, 0.2f)
+        }
 
         // Лифтовая шахта / пентхаус с тёмной вентиляционной решёткой
         val pW = (w * 0.36f).coerceIn(3.2f, 9.5f)
@@ -630,10 +633,12 @@ object TokyoArchitecture {
             val beaconB = lodB(0, ch, WorldMaterialType.AVIATION_BEACON)
 
             val facadeMat = when (archetype) {
-                0, 3, 5, 9 -> WorldMaterialType.GLASS_TOWER
-                1, 4 -> WorldMaterialType.COMMERCIAL_TOWER
-                2 -> WorldMaterialType.RESIDENTIAL_TOWER
-                6 -> WorldMaterialType.TECH_TOWER
+                0, 9 -> if (rnd.nextBoolean()) WorldMaterialType.CURTAIN_TOWER else WorldMaterialType.GLASS_TOWER
+                3, 5 -> WorldMaterialType.GLASS_TOWER
+                1 -> if (rnd.nextFloat() < 0.45f) WorldMaterialType.TERRACOTTA_TOWER else WorldMaterialType.COMMERCIAL_TOWER
+                4 -> WorldMaterialType.COMMERCIAL_TOWER
+                2 -> if (rnd.nextFloat() < 0.32f) WorldMaterialType.TERRACOTTA_TOWER else WorldMaterialType.RESIDENTIAL_TOWER
+                6 -> if (rnd.nextBoolean()) WorldMaterialType.TECH_TOWER else WorldMaterialType.CURTAIN_TOWER
                 8 -> WorldMaterialType.BRUTALIST_TOWER
                 else -> WorldMaterialType.SHOWA_BLOCK
             }
@@ -642,9 +647,9 @@ object TokyoArchitecture {
             val uvOx = rnd.nextFloat() * 4f
             val uvOy = rnd.nextFloat() * 4f
             val uvScale = when (facadeMat) {
-                WorldMaterialType.GLASS_TOWER -> 0.030f
+                WorldMaterialType.GLASS_TOWER, WorldMaterialType.CURTAIN_TOWER -> 0.030f
                 WorldMaterialType.TECH_TOWER -> 0.034f
-                WorldMaterialType.BRUTALIST_TOWER -> 0.036f
+                WorldMaterialType.BRUTALIST_TOWER, WorldMaterialType.TERRACOTTA_TOWER -> 0.036f
                 WorldMaterialType.COMMERCIAL_TOWER -> 0.040f
                 WorldMaterialType.RESIDENTIAL_TOWER -> 0.044f
                 else -> 0.052f
@@ -673,24 +678,27 @@ object TokyoArchitecture {
                     // Утопленный тёмный механический этаж (перетяжка башни!)
                     val (mX, mZ) = chamferPoly(bw * 0.42f, bd * 0.42f, chCut * 0.9f)
                     tr.prism(metalCore, mX, mZ, 0f, 0f, midY, midY + mechH, 0.16f, capTop = false)
-                    // Верхняя зауженная восьмигранная секция со скошенной верхушкой
+                    // Верхняя зауженная восьмигранная секция (чистый плоский срез + стальная корона без клиппинга!)
                     val (oX2, oZ2) = chamferPoly(bw * 0.39f, bd * 0.39f, chCut * 0.85f)
-                    val slantZ = if (rnd.nextBoolean()) 0.26f else -0.24f
-                    tr.prism(bodyB, oX2, oZ2, 0f, 0f, midY + mechH, bh, uvScale, uvOx + 0.3f, uvOy, slantZ = slantZ)
+                    tr.prism(bodyB, oX2, oZ2, 0f, 0f, midY + mechH, bh, uvScale, uvOx + 0.3f, uvOy)
+                    // 8 стальных пилонов верхней секции + кольцевая корона на крыше
+                    val (eX2, eZ2) = chamferPoly(bw * 0.405f, bd * 0.405f, chCut * 0.85f)
+                    for (k in 0 until 8 step 2) {
+                        tr.box(metalDet, eX2[k], (midY + mechH + bh) * 0.5f, eZ2[k], 0.58f, bh - (midY + mechH), 0.58f, 0.18f)
+                    }
+                    val (crX, crZ) = chamferPoly(bw * 0.42f, bd * 0.42f, chCut * 0.85f)
+                    tr.prism(metalCore, crX, crZ, 0f, 0f, bh - 0.55f, bh + 0.65f, 0.16f)
 
-                    // 8 реальных 3D-колонн по всем 8 углам экзоскелета + кольцевые пояса
+                    // 8 реальных 3D-колонн по всем 8 углам нижнего экзоскелета + кольцевые пояса
                     val (eX, eZ) = chamferPoly(bw * 0.49f, bd * 0.49f, chCut)
                     for (k in 0 until 8) {
                         tr.box(concCore, eX[k], (podH + midY) * 0.5f, eZ[k], 0.95f, midY - podH, 0.95f, 0.12f)
                     }
-                    // Горизонтальные выступающие стальные пояса вокруг башни
                     for (ringY in floatArrayOf(podH + (midY - podH) * 0.5f, midY, midY + mechH)) {
                         val (rX, rZ) = chamferPoly(bw * 0.50f, bd * 0.50f, chCut)
                         tr.prism(metalCore, rX, rZ, 0f, 0f, ringY - 0.45f, ringY + 0.45f, 0.15f)
                     }
-                    // Подсветка короны и маячок
-                    tr.emissive(emiB, 0f, bh + 0.6f, 0f, bw * 0.56f, 0.48f, bd * 0.56f, if (rnd.nextBoolean()) 0.65f else 0.45f)
-                    buildRooftopDeck(tr, concCore, concDet, metalDet, metalUltra, beaconB, 0f, bh, 0f, bw * 0.65f, bd * 0.65f, isFrontRow, rnd)
+                    buildRooftopDeck(tr, concCore, concDet, metalDet, metalUltra, beaconB, 0f, bh + 0.65f, 0f, bw * 0.60f, bd * 0.60f, isFrontRow, rnd)
                 }
 
                 1 -> {
@@ -793,18 +801,22 @@ object TokyoArchitecture {
                     // Изогнутый козырёк входа у подножия цилиндра
                     val (canX, canZ) = cylinderPoly(drumR + 1.55f, drumR + 1.55f, 12)
                     tr.prism(metalDet, canX, canZ, 0f, drumZ, 4.6f, 5.15f, 0.18f)
-                    // Цилиндрическая надстройка-корона на крыше + подсветка
+                    // Цилиндрическая надстройка-корона с металлическим карнизом (БЕЗ квадратной голубой плиты!)
+                    val (topRingX, topRingZ) = cylinderPoly(drumR + 0.35f, drumR + 0.35f, 12)
+                    tr.prism(metalCore, topRingX, topRingZ, 0f, drumZ, drumH - 0.5f, drumH + 0.6f, 0.16f)
                     val (topX, topZ) = cylinderPoly(drumR * 0.64f, drumR * 0.64f, 12)
-                    tr.prism(concCore, topX, topZ, 0f, drumZ, drumH, drumH + 5.2f, 0.15f)
-                    tr.emissive(emiB, 0f, drumH + 0.4f, drumZ, drumR * 1.55f, 0.42f, drumR * 1.55f, 0.65f)
+                    tr.prism(concCore, topX, topZ, 0f, drumZ, drumH + 0.6f, drumH + 5.2f, 0.15f)
 
-                    // Примыкающее ступенчатое крыло позади цилиндра (ломает простую геометрию!)
+                    // Примыкающее ступенчатое крыло строго позади цилиндра (точный offsetZ, без пересечения!)
                     val wingH = bh * 0.74f
-                    tr.box(bodyB, 0f, wingH * 0.5f, -bd * 0.24f, bw * 0.96f, wingH, bd * 0.58f, uvScale, uvOx + 0.5f, uvOy)
+                    val wingZ = -bd * 0.24f
+                    val wingW = bw * 0.96f
+                    val wingD = bd * 0.56f
+                    tr.box(bodyB, 0f, wingH * 0.5f, wingZ, wingW - 1.1f, wingH, wingD - 1.1f, uvScale, uvOx + 0.5f, uvOy)
                     buildRecessedFacadeFrame(
                         tr, concCore, concDet, metalDet, metalUltra,
-                        bw * 1.02f, bd * 0.62f, 4.5f, wingH,
-                        baysX = 3, baysZ = 2, floorStep = 5.0f, frameDepth = 0.55f, frontRow = isFrontRow
+                        wingW, wingD, 4.5f, wingH,
+                        baysX = 3, baysZ = 2, floorStep = 5.0f, frameDepth = 0.55f, frontRow = isFrontRow, offsetZ = wingZ
                     )
                     // Изогнутая вывеска перед цилиндром
                     val signIdx = rnd.nextInt(8)
@@ -862,12 +874,11 @@ object TokyoArchitecture {
                     val xL = -(gap * 0.5f + tW * 0.5f)
                     val xR = +(gap * 0.5f + tW * 0.5f)
 
-                    // Левая и правая башни со скошенными гранями и 3D-рёбрами
+                    // Левая и правая башни со скошенными гранями и 3D-рёбрами (без клиппинга кровли!)
                     val (pLX, pLZ) = chamferPoly(tW * 0.48f, tD * 0.48f, tW * 0.16f)
-                    tr.prism(bodyB, pLX, pLZ, xL, 0f, podH + 0.8f, hLeft, uvScale, uvOx, uvOy, slantX = 0.20f)
-                    tr.prism(bodyB, pLX, pLZ, xR, 0f, podH + 0.8f, hRight, uvScale, uvOx + 0.4f, uvOy, slantX = -0.20f)
+                    tr.prism(bodyB, pLX, pLZ, xL, 0f, podH + 0.8f, hLeft, uvScale, uvOx, uvOy)
+                    tr.prism(bodyB, pLX, pLZ, xR, 0f, podH + 0.8f, hRight, uvScale, uvOx + 0.4f, uvOy)
 
-                    // Угловые стальные пилоны на обеих башнях
                     for (txp in floatArrayOf(xL, xR)) {
                         val th = if (txp < 0f) hLeft else hRight
                         for (sx in floatArrayOf(-1f, 1f)) {
@@ -877,19 +888,18 @@ object TokyoArchitecture {
                         }
                     }
 
-                    // Реальный 3D-переход (Skybridge) между башнями высоко в воздухе со стальной фермой!
+                    // Реальный 3D-переход (Skybridge) между башнями со стальной фермой (без голубых полос!)
                     val brY = min(hLeft, hRight) * 0.66f
                     val brH = 5.4f
                     val brSpan = gap + 2.4f
                     tr.box(bodyB, 0f, brY, 0f, brSpan, brH - 1.0f, tD * 0.52f, uvScale, uvOx, uvOy)
                     tr.box(metalCore, 0f, brY - brH * 0.5f, 0f, brSpan + 0.4f, 0.85f, tD * 0.58f, 0.16f, includeBottom = true)
                     tr.box(metalCore, 0f, brY + brH * 0.5f, 0f, brSpan + 0.4f, 0.75f, tD * 0.58f, 0.16f)
-                    // Диагональные раскосы моста
                     tr.strut(metalDet, -brSpan * 0.45f, brY - brH * 0.5f, tD * 0.30f, 0f, brY + brH * 0.5f, tD * 0.30f, 0.18f)
                     tr.strut(metalDet, 0f, brY + brH * 0.5f, tD * 0.30f, brSpan * 0.45f, brY - brH * 0.5f, tD * 0.30f, 0.18f)
-                    tr.emissive(emiB, 0f, brY - brH * 0.55f, tD * 0.30f, brSpan * 0.85f, 0.25f, 0.20f, 0.65f)
 
                     buildRooftopDeck(tr, concCore, concDet, metalDet, metalUltra, beaconB, xL, hLeft, 0f, tW * 0.85f, tD * 0.85f, isFrontRow, rnd)
+                    buildRooftopDeck(tr, concCore, concDet, metalDet, metalUltra, beaconB, xR, hRight, 0f, tW * 0.85f, tD * 0.85f, isFrontRow, rnd)
                 }
 
                 6 -> {
@@ -917,10 +927,15 @@ object TokyoArchitecture {
                     val wingX = bw * 0.5f + bw * 0.24f
                     tr.box(bodyB, wingX, wingH * 0.5f, -bd * 0.15f, bw * 0.48f, wingH, bd * 0.64f, uvScale, uvOx + 0.5f, uvOy)
                     tr.box(concCore, wingX, wingH + 0.4f, -bd * 0.15f, bw * 0.52f, 0.8f, bd * 0.68f, 0.14f)
-                    // Скошенный стеклянный атриум на крыше
-                    val (atX, atZ) = chamferPoly(bw * 0.36f, bd * 0.36f, 1.6f)
-                    tr.prism(bodyB, atX, atZ, 0f, 0f, bh, bh + 5.5f, uvScale, uvOx, uvOy, slantZ = -0.35f)
-                    tr.emissive(emiB, 0f, bh + 0.45f, bd * 0.5f, bw * 0.92f, 0.26f, 0.24f, 0.25f)
+                    // Стальные подкосы под консолью первого этажа (реальная конструктивная логика!)
+                    if (isFrontRow) {
+                        for (sx in floatArrayOf(-1f, 1f)) {
+                            tr.strut(metalDet, sx * bw * 0.42f, podH - 2.2f, bd * 0.42f, sx * bw * 0.48f, cantY, bd * 0.48f, 0.24f)
+                        }
+                    }
+                    // Скошенный стеклянный атриум в центре крыши (не пересекается с парапетом!)
+                    val (atX, atZ) = chamferPoly(bw * 0.28f, bd * 0.28f, 1.4f)
+                    tr.prism(bodyB, atX, atZ, 0f, 0f, bh, bh + 5.2f, uvScale, uvOx, uvOy, slantZ = -0.28f)
                     buildRooftopDeck(tr, concCore, concDet, metalDet, metalUltra, beaconB, 0f, bh, 0f, bw * 0.94f, bd * 0.94f, isFrontRow, rnd)
                 }
 
@@ -999,8 +1014,9 @@ object TokyoArchitecture {
                     tr.box(metalCore, bw * 0.49f, (podH + midY) * 0.5f, 0f, 0.95f, midY - podH, 1.15f, 0.15f)
                     tr.box(metalCore, -bw * 0.49f, (podH + midY) * 0.5f, 0f, 0.95f, midY - podH, 1.15f, 0.15f)
 
-                    // Тонкая вертикальная подсветка центрального хребта + двойной шпиль
-                    tr.emissive(emiB, 0f, (podH + upperY) * 0.5f, bd * 0.515f, 0.32f, (upperY - podH) * 0.9f, 0.24f, 0.65f)
+                    // Стальной каркас скошенной стеклянной короны + двойной шпиль (БЕЗ паразитных голубых линий!)
+                    val (crX, crZ) = chamferPoly(bw * 0.365f, bd * 0.365f, ch * 0.8f)
+                    tr.prism(metalCore, crX, crZ, 0f, 0f, upperY - 0.45f, upperY + 0.55f, 0.16f)
                     val crownTop = bh + bd * 0.35f * 0.58f
                     tr.box(metalDet, -bw * 0.12f, crownTop + 10f, -bd * 0.16f, 0.42f, 22f, 0.42f, 0.2f)
                     tr.box(metalDet, bw * 0.12f, crownTop + 7f, -bd * 0.16f, 0.36f, 16f, 0.36f, 0.2f)

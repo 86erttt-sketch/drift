@@ -5,16 +5,15 @@ import kotlin.math.sqrt
 enum class QualityLevel(
     val label: String,
     val tierIndex: Int,
-    val texResolutionTier: Int,    // 0 = 512px, 1 = 1024px, 2 = 2048px asphalt + 1024px normal/wet/facades
+    val texResolutionTier: Int,    // 0 = 512px, 1 = 1024px, 2 = 2048px road + 1024px normal/wet/barrier/facades
     val shadowTexSize: Int,        // 128 / 256 / 256 / 512
-    val maxLodTier: Int,           // 0 = core, 1 = standard detail, 2 = ULTRA 3D facade/roof/roadside details
+    val maxLodTier: Int,           // 0 = core 3D, 1 = standard detail, 2 = ULTRA 3D facade/roof/roadside details
     val bloomEnabled: Boolean,
     val bloomHalfRes: Boolean,     // false = 1/4 res (HIGH), true = 1/2 res (ULTRA)
     val bloomPasses: Int,
     val bloomStrength: Float,
-    val anamorphicStreak: Float,   // мягкий кинематографичный ночной блик на ULTRA
     val wetReflections: Boolean,
-    val microAsphaltDetail: Boolean,
+    val microSurfaceDetail: Boolean, // микрофактура асфальта, бетона и отбойников
     val activeLamps: Int,          // 4 / 4 / 6 / 8
     val activeNeons: Int,          // 0 / 2 / 2 / 4
     val driftParticles: Boolean,
@@ -33,9 +32,8 @@ enum class QualityLevel(
         bloomHalfRes = false,
         bloomPasses = 0,
         bloomStrength = 0f,
-        anamorphicStreak = 0f,
         wetReflections = false,
-        microAsphaltDetail = false,
+        microSurfaceDetail = false,
         activeLamps = 4,
         activeNeons = 0,
         driftParticles = true,
@@ -54,9 +52,8 @@ enum class QualityLevel(
         bloomHalfRes = false,
         bloomPasses = 0,
         bloomStrength = 0f,
-        anamorphicStreak = 0f,
         wetReflections = true,
-        microAsphaltDetail = false,
+        microSurfaceDetail = false,
         activeLamps = 4,
         activeNeons = 2,
         driftParticles = true,
@@ -74,10 +71,9 @@ enum class QualityLevel(
         bloomEnabled = true,
         bloomHalfRes = false,
         bloomPasses = 2,
-        bloomStrength = 0.34f,
-        anamorphicStreak = 0f,
+        bloomStrength = 0.28f,
         wetReflections = true,
-        microAsphaltDetail = true,
+        microSurfaceDetail = true,
         activeLamps = 6,
         activeNeons = 2,
         driftParticles = true,
@@ -95,10 +91,9 @@ enum class QualityLevel(
         bloomEnabled = true,
         bloomHalfRes = true,
         bloomPasses = 3,
-        bloomStrength = 0.42f,
-        anamorphicStreak = 0.22f,
+        bloomStrength = 0.34f,
         wetReflections = true,
-        microAsphaltDetail = true,
+        microSurfaceDetail = true,
         activeLamps = 8,
         activeNeons = 4,
         driftParticles = true,
@@ -125,9 +120,6 @@ object GraphicsSettings {
     }
 }
 
-/**
- * 6-плоскостной Frustum Culler (метод Грибба-Хартманна) без аллокаций на кадре.
- */
 class FrustumCuller {
     private val planes = FloatArray(24)
 

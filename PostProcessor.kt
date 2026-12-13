@@ -6,11 +6,11 @@ import java.nio.ByteOrder
 import kotlin.math.max
 
 /**
- * Конвейер постобработки OpenGL ES 3.0 с реальным различием HIGH и ULTRA:
- * - HIGH: 1/4-res bloom, 2 прохода Gaussian Blur
- * - ULTRA: 1/2-res bloom, 3 прохода Gaussian Blur + мягкий горизонтальный ночной блик (anamorphic streak)
- * - Откалиброванный порог яркости (1.16 HDR / 0.88 LDR), исключающий засветку зелёных указателей и асфальта
- * - ACES Filmic Tone Mapping с сохранением деталей в тёмных ночных областях
+ * Чистый конвейер постобработки OpenGL ES 3.0 (без паразитных полос и пересветов):
+ * - HIGH: 1/4-res bloom, 2 прохода размытия Гаусса
+ * - ULTRA: 1/2-res bloom, 3 прохода размытия Гаусса (чистый мягкий ореол без полосатости)
+ * - Строгий порог яркости (1.22 HDR / 0.90 LDR) с мягким коленом: горят только реальные лампы, фары, стопы и неон
+ * - Filmic ACES Tone Mapping с сохранением читаемости в тёмных участках ночной сцены
  */
 class PostProcessor {
     private var quadVao = 0
@@ -27,9 +27,7 @@ class PostProcessor {
     private var compProg = 0
     private var uCompScene = 0
     private var uCompBloom = 0
-    private var uCompStreak = 0
     private var uCompBloomStr = 0
-    private var uCompStreakStr = 0
     private var uCompSpeedFx = 0
 
     private var sceneFbo = 0
@@ -40,8 +38,6 @@ class PostProcessor {
     private var bloomTexA = 0
     private var bloomFboB = 0
     private var bloomTexB = 0
-    private var streakFbo = 0
-    private var streakTex = 0
 
     private var width = 0
     private var height = 0
@@ -71,10 +67,12 @@ uniform float uThreshold;
 out vec4 outColor;
 void main() {
     vec3 c = texture(uScene, vUv).rgb;
-    float lum = max(max(c.r, c.g), c.b) * 0.45 + dot(c, vec3(0.2126, 0.7152, 0.0722)) * 0.55;
+    // Защита от NaN/Inf и пересвеченных пиков (clamp до 6.0)
+    c = clamp(c, vec3(0.0), vec3(6.0));
+    float lum = max(max(c.r, c.g), c.b) * 0.40 + dot(c, vec3(0.2126, 0.7152, 0.0722)) * 0.60;
     float excess = max(lum - uThreshold, 0.0);
-    float contrib = excess / (excess + 0.58);
-    vec3 bright = c * contrib * min(excess * 1.35, 2.2);
+    float contrib = excess / (excess + 0.65);
+    vec3 bright = c * contrib * min(excess * 1.15, 1.85);
     outColor = vec4(bright, 1.0);
 }
 """
@@ -100,15 +98,13 @@ precision highp float;
 in vec2 vUv;
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
-uniform sampler2D uStreak;
 uniform float uBloomStr;
-uniform float uStreakStr;
 uniform float uSpeedFx;
 out vec4 outColor;
 
-vec3 acesFilmicPreserveShadows(vec3 x) {
-    // Мягкое сохранение читаемости тёмных деталей (тени кузова и фасадов не проваливаются в чёрную кашу)
-    vec3 lifted = x + vec3(0.0045) * (1.0 - exp(-x * 16.0));
+vec3 acesFilmicBalanced(vec3 x) {
+    // Мягкий подъём глубоких теней сохраняет рельеф бетона, фасадов и колёсных арок в темноте
+    vec3 lifted = x + vec3(0.0065) * (1.0 - exp(-x * 14.0));
     const float a = 2.51;
     const float b = 0.03;
     const float c = 2.43;
@@ -123,24 +119,20 @@ void main() {
 
     vec3 sceneCol;
     if (uSpeedFx > 0.02) {
-        vec2 dir = fromCenter * (uSpeedFx * dist * 0.015);
+        vec2 dir = fromCenter * (uSpeedFx * dist * 0.013);
         vec3 s0 = texture(uScene, vUv).rgb;
         vec3 s1 = texture(uScene, vUv - dir).rgb;
         vec3 s2 = texture(uScene, vUv - dir * 2.0).rgb;
-        sceneCol = s0 * 0.60 + s1 * 0.26 + s2 * 0.14;
-        float chroma = uSpeedFx * dist * dist * 0.004;
-        sceneCol.r = mix(sceneCol.r, texture(uScene, vUv + fromCenter * chroma).r, 0.35);
-        sceneCol.b = mix(sceneCol.b, texture(uScene, vUv - fromCenter * chroma).b, 0.35);
+        sceneCol = s0 * 0.62 + s1 * 0.25 + s2 * 0.13;
     } else {
         sceneCol = texture(uScene, vUv).rgb;
     }
 
     vec3 bloomCol = texture(uBloom, vUv).rgb * uBloomStr;
-    vec3 streakCol = (uStreakStr > 0.01) ? (texture(uStreak, vUv).rgb * uStreakStr) : vec3(0.0);
-    vec3 col = sceneCol + bloomCol + streakCol;
+    vec3 col = sceneCol + bloomCol;
 
-    col = acesFilmicPreserveShadows(col * 1.04);
-    float vig = 1.0 - smoothstep(0.50, 1.04, dist) * (0.20 + uSpeedFx * 0.11);
+    col = acesFilmicBalanced(col * 1.04);
+    float vig = 1.0 - smoothstep(0.52, 1.06, dist) * (0.18 + uSpeedFx * 0.10);
     col *= vig;
 
     col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
@@ -161,9 +153,7 @@ void main() {
         compProg = linkProgram(quadVS, compFS)
         uCompScene = GLES30.glGetUniformLocation(compProg, "uScene")
         uCompBloom = GLES30.glGetUniformLocation(compProg, "uBloom")
-        uCompStreak = GLES30.glGetUniformLocation(compProg, "uStreak")
         uCompBloomStr = GLES30.glGetUniformLocation(compProg, "uBloomStr")
-        uCompStreakStr = GLES30.glGetUniformLocation(compProg, "uStreakStr")
         uCompSpeedFx = GLES30.glGetUniformLocation(compProg, "uSpeedFx")
 
         val vaos = IntArray(1)
@@ -226,9 +216,9 @@ void main() {
     }
 
     private fun createAllFbos(useFloat: Boolean): Boolean {
-        val fbos = IntArray(4)
-        GLES30.glGenFramebuffers(4, fbos, 0)
-        sceneFbo = fbos[0]; bloomFboA = fbos[1]; bloomFboB = fbos[2]; streakFbo = fbos[3]
+        val fbos = IntArray(3)
+        GLES30.glGenFramebuffers(3, fbos, 0)
+        sceneFbo = fbos[0]; bloomFboA = fbos[1]; bloomFboB = fbos[2]
 
         sceneColorTex = createColorTex(width, height, useFloat)
         val rbs = IntArray(1)
@@ -252,13 +242,8 @@ void main() {
         GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, bloomTexB, 0)
         val okB = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE
 
-        streakTex = createColorTex(bloomW, bloomH, useFloat)
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, streakFbo)
-        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, streakTex, 0)
-        val okS = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE
-
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        return okScene && okA && okB && okS
+        return okScene && okA && okB
     }
 
     fun beginScene() {
@@ -266,20 +251,19 @@ void main() {
         GLES30.glViewport(0, 0, width, height)
     }
 
-    fun endSceneAndPresent(bloomStrength: Float, bloomPasses: Int, streakStrength: Float, speedFx: Float) {
+    fun endSceneAndPresent(bloomStrength: Float, bloomPasses: Int, speedFx: Float) {
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glBindVertexArray(quadVao)
 
-        // 1. Bright-pass extract (строго выше порога указателей!)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboA)
         GLES30.glViewport(0, 0, bloomW, bloomH)
         GLES30.glUseProgram(brightProg)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sceneColorTex)
         GLES30.glUniform1i(uBrightScene, 0)
-        GLES30.glUniform1f(uBrightThreshold, if (isHdrFbo) 1.16f else 0.88f)
+        GLES30.glUniform1f(uBrightThreshold, if (isHdrFbo) 1.22f else 0.90f)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
         GLES30.glUseProgram(blurProg)
@@ -287,26 +271,12 @@ void main() {
         val invW = 1f / bloomW
         val invH = 1f / bloomH
 
-        // 2. ULTRA-эксклюзивный тонкий горизонтальный ночной блик (из исходного bright-pass)
-        if (streakStrength > 0.01f) {
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboB)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexA)
-            GLES30.glUniform2f(uBlurDir, invW * 3.8f, 0f)
-            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
-
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, streakFbo)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexB)
-            GLES30.glUniform2f(uBlurDir, invW * 7.2f, 0f)
-            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
-        }
-
-        // 3. Многопроходное размытие Гаусса (2 прохода HIGH / 3 прохода ULTRA)
         val passes = bloomPasses.coerceIn(1, 3)
         for (iter in 0 until passes) {
             val spread = when (iter) {
                 0 -> 1.0f
                 1 -> 1.75f
-                else -> 2.75f
+                else -> 2.65f
             }
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboB)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexA)
@@ -319,7 +289,6 @@ void main() {
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         }
 
-        // 4. Финальная сборка на экран
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, width, height)
         GLES30.glUseProgram(compProg)
@@ -329,11 +298,7 @@ void main() {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexA)
         GLES30.glUniform1i(uCompBloom, 1)
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, streakTex)
-        GLES30.glUniform1i(uCompStreak, 2)
         GLES30.glUniform1f(uCompBloomStr, bloomStrength)
-        GLES30.glUniform1f(uCompStreakStr, streakStrength)
         GLES30.glUniform1f(uCompSpeedFx, speedFx)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
@@ -343,13 +308,13 @@ void main() {
     }
 
     private fun releaseTargets() {
-        val fbos = intArrayOf(sceneFbo, bloomFboA, bloomFboB, streakFbo).filter { it != 0 }.toIntArray()
+        val fbos = intArrayOf(sceneFbo, bloomFboA, bloomFboB).filter { it != 0 }.toIntArray()
         if (fbos.isNotEmpty()) GLES30.glDeleteFramebuffers(fbos.size, fbos, 0)
-        val texs = intArrayOf(sceneColorTex, bloomTexA, bloomTexB, streakTex).filter { it != 0 }.toIntArray()
+        val texs = intArrayOf(sceneColorTex, bloomTexA, bloomTexB).filter { it != 0 }.toIntArray()
         if (texs.isNotEmpty()) GLES30.glDeleteTextures(texs.size, texs, 0)
         if (sceneDepthRb != 0) GLES30.glDeleteRenderbuffers(1, intArrayOf(sceneDepthRb), 0)
-        sceneFbo = 0; bloomFboA = 0; bloomFboB = 0; streakFbo = 0
-        sceneColorTex = 0; bloomTexA = 0; bloomTexB = 0; streakTex = 0
+        sceneFbo = 0; bloomFboA = 0; bloomFboB = 0
+        sceneColorTex = 0; bloomTexA = 0; bloomTexB = 0
         sceneDepthRb = 0
         ready = false
     }

@@ -12,18 +12,21 @@ import kotlin.math.sqrt
 enum class WorldMaterialType(val id: Int) {
     ROAD(0),
     CONCRETE(1),
-    DARK_METAL(2),
-    TUNNEL_WALL(3),
-    GLASS_TOWER(4),
-    COMMERCIAL_TOWER(5),
-    RESIDENTIAL_TOWER(6),
-    TECH_TOWER(7),
-    SHOWA_BLOCK(8),
-    BRUTALIST_TOWER(9),
-    NEON_SIGN(10),
-    GANTRY_SIGN(11),
-    EMISSIVE_FIXTURE(12),
-    AVIATION_BEACON(13)
+    BARRIER_CONCRETE(2),
+    DARK_METAL(3),
+    TUNNEL_WALL(4),
+    GLASS_TOWER(5),
+    COMMERCIAL_TOWER(6),
+    RESIDENTIAL_TOWER(7),
+    TECH_TOWER(8),
+    SHOWA_BLOCK(9),
+    BRUTALIST_TOWER(10),
+    TERRACOTTA_TOWER(11),
+    CURTAIN_TOWER(12),
+    NEON_SIGN(13),
+    GANTRY_SIGN(14),
+    EMISSIVE_FIXTURE(15),
+    AVIATION_BEACON(16)
 }
 
 class WorldPointLight(
@@ -314,6 +317,9 @@ object CityBuilder {
 
             val roadB = lodB(0, ch, WorldMaterialType.ROAD)
             val concB = lodB(0, ch, WorldMaterialType.CONCRETE)
+            val barrierB = lodB(0, ch, WorldMaterialType.BARRIER_CONCRETE)
+            val metalB = lodB(0, ch, WorldMaterialType.DARK_METAL)
+            val metalUltra = lodB(2, ch, WorldMaterialType.DARK_METAL)
             val tunB = lodB(0, ch, WorldMaterialType.TUNNEL_WALL)
             val emiB = lodB(0, ch, WorldMaterialType.EMISSIVE_FIXTURE)
             val gantryB = lodB(0, ch, WorldMaterialType.GANTRY_SIGN)
@@ -352,21 +358,21 @@ object CityBuilder {
                 val oTop0 = side * (w0 + 0.42f);  val oTop1 = side * (w1 + 0.42f)
                 val oOut0 = side * (w0 + 1.05f);  val oOut1 = side * (w1 + 1.05f)
 
-                concB.quadUv(
+                barrierB.quadUv(
                     t.cx[i] + li * oBase0, 0f, t.cz[i] + lzi * oBase0, bU0, 1.0f,
                     t.cx[j] + lj * oBase1, 0f, t.cz[j] + lzj * oBase1, bU1, 1.0f,
                     t.cx[j] + lj * oMid1, 0.32f, t.cz[j] + lzj * oMid1, bU1, 0.65f,
                     t.cx[i] + li * oMid0, 0.32f, t.cz[i] + lzi * oMid0, bU0, 0.65f,
                     nInX * 0.8f, 0.6f, nInZ * 0.8f
                 )
-                concB.quadUv(
+                barrierB.quadUv(
                     t.cx[i] + li * oMid0, 0.32f, t.cz[i] + lzi * oMid0, bU0, 0.65f,
                     t.cx[j] + lj * oMid1, 0.32f, t.cz[j] + lzj * oMid1, bU1, 0.65f,
                     t.cx[j] + lj * oTop1, 1.12f, t.cz[j] + lzj * oTop1, bU1, 0.0f,
                     t.cx[i] + li * oTop0, 1.12f, t.cz[i] + lzi * oTop0, bU0, 0.0f,
                     nInX, 0.12f, nInZ
                 )
-                concB.quadUv(
+                barrierB.quadUv(
                     t.cx[i] + li * oTop0, 1.12f, t.cz[i] + lzi * oTop0, bU0, 0.0f,
                     t.cx[j] + lj * oTop1, 1.12f, t.cz[j] + lzj * oTop1, bU1, 0.0f,
                     t.cx[j] + lj * oOut1, 1.12f, t.cz[j] + lzj * oOut1, bU1, 0.25f,
@@ -375,18 +381,17 @@ object CityBuilder {
                 )
                 if (!t.isTunnel[i]) {
                     val oRail0 = side * (w0 + 0.62f); val oRail1 = side * (w1 + 0.62f)
-                    concB.quadUv(
+                    metalB.quadUv(
                         t.cx[i] + li * oRail0, 1.32f, t.cz[i] + lzi * oRail0, bU0, 0.4f,
                         t.cx[j] + lj * oRail1, 1.32f, t.cz[j] + lzj * oRail1, bU1, 0.4f,
                         t.cx[j] + lj * oRail1, 1.50f, t.cz[j] + lzj * oRail1, bU1, 0.2f,
                         t.cx[i] + li * oRail0, 1.50f, t.cz[i] + lzi * oRail0, bU0, 0.2f,
                         nInX, 0f, nInZ
                     )
-                    // ULTRA-детализация: стальные вертикальные стойки верхнего поручня и делинеаторы
                     if (i % 3 == 0) {
                         val px = t.cx[i] + li * side * (w0 + 0.68f)
                         val pz = t.cz[i] + lzi * side * (w0 + 0.68f)
-                        concUltra.rotatedBox(px, 1.30f, pz, 0.12f, 0.44f, 0.12f, yawSeg)
+                        metalUltra.rotatedBox(px, 1.30f, pz, 0.12f, 0.44f, 0.12f, yawSeg)
                     }
                 }
             }
@@ -446,7 +451,7 @@ object CityBuilder {
                         emiB.emissiveBox(lxT, ceilY - 0.14f, lzT, 0.42f, 0.10f, 2.2f, 0.05f, yawSeg)
                     }
                     if (i % 6 == 0) {
-                        streetLamps.add(WorldPointLight(t.cx[i], ceilY - 0.6f, t.cz[i], 1.0f, 0.84f, 0.56f))
+                        streetLamps.add(WorldPointLight(t.cx[i], ceilY - 0.6f, t.cz[i], 1.0f, 0.90f, 0.76f))
                     }
                 }
                 if (!t.isTunnel[(i + t.n - 1) % t.n]) {
@@ -461,8 +466,8 @@ object CityBuilder {
                     val gx = t.cx[i] + li * side * (w0 + 1.25f)
                     val gz = t.cz[i] + lzi * side * (w0 + 1.25f)
                     if (i % 4 == 0) {
-                        concB.rotatedBox(gx, 1.6f, gz, 0.36f, 2.2f, 0.36f, yawSeg)
-                        emiB.emissiveBox(gx, 2.55f, gz, 0.18f, 0.18f, 0.42f, 0.65f, yawSeg)
+                        metalB.rotatedBox(gx, 1.6f, gz, 0.34f, 2.2f, 0.34f, yawSeg)
+                        emiB.emissiveBox(gx, 2.65f, gz, 0.14f, 0.12f, 0.26f, 0.25f, yawSeg)
                     }
                 }
                 if (i == 25 || i == 49) {
@@ -541,15 +546,15 @@ object CityBuilder {
                 val poleX = t.cx[i] + li * side * (w0 + 1.05f)
                 val poleZ = t.cz[i] + lzi * side * (w0 + 1.05f)
                 concB.rotatedBox(poleX, 0.6f, poleZ, 0.44f, 1.2f, 0.44f, yawSeg)
-                concB.rotatedBox(poleX, 4.9f, poleZ, 0.20f, 8.2f, 0.20f, yawSeg)
+                metalB.rotatedBox(poleX, 4.9f, poleZ, 0.20f, 8.2f, 0.20f, yawSeg)
                 val armMidX = t.cx[i] + li * side * (w0 - 0.55f)
                 val armMidZ = t.cz[i] + lzi * side * (w0 - 0.55f)
-                concB.rotatedBox(armMidX, 8.95f, armMidZ, 3.2f, 0.17f, 0.17f, yawSeg)
+                metalB.rotatedBox(armMidX, 8.95f, armMidZ, 3.2f, 0.17f, 0.17f, yawSeg)
                 val lampX = t.cx[i] + li * side * (w0 - 1.85f)
                 val lampZ = t.cz[i] + lzi * side * (w0 - 1.85f)
-                concB.rotatedBox(lampX, 8.92f, lampZ, 1.35f, 0.16f, 0.44f, yawSeg)
+                metalB.rotatedBox(lampX, 8.92f, lampZ, 1.35f, 0.16f, 0.44f, yawSeg)
                 emiB.emissiveBox(lampX, 8.80f, lampZ, 1.15f, 0.09f, 0.34f, 0.05f, yawSeg)
-                streetLamps.add(WorldPointLight(lampX, 8.4f, lampZ, 1.0f, 0.77f, 0.46f))
+                streetLamps.add(WorldPointLight(lampX, 8.4f, lampZ, 0.98f, 0.87f, 0.72f))
             }
 
             // Дорожные знаки скорости 80/60
@@ -635,7 +640,8 @@ object CityBuilder {
                 concDet.rotatedBox(rx0, deckY, rz0, 10.5f, 1.5f, 12.0f, yawSeg, uvScale = 0.08f)
                 if (i % 12 == 0) {
                     concDet.rotatedBox(rx0, deckY * 0.5f, rz0, 2.0f, deckY, 2.2f, yawSeg)
-                    emiB.emissiveBox(rx0, deckY + 4.8f, rz0, 0.4f, 0.14f, 1.1f, 0.05f, yawSeg)
+                    concDet.rotatedBox(rx0, deckY + 2.8f, rz0, 0.20f, 4.2f, 0.20f, yawSeg)
+                    emiB.emissiveBox(rx0, deckY + 4.85f, rz0, 0.36f, 0.12f, 0.95f, 0.05f, yawSeg)
                 }
             }
         }
