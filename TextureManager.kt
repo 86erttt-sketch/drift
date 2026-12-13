@@ -13,10 +13,16 @@ class TextureManager {
         private set
     var blackTexId: Int = 0
         private set
+    var maxTexSize: Int = 2048
+        private set
     private var maxAnisotropy: Float = 1f
 
     fun init() {
         release()
+        val maxSzBuf = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, maxSzBuf, 0)
+        maxTexSize = if (maxSzBuf[0] > 0) maxSzBuf[0] else 2048
+
         val ext = GLES30.glGetString(GLES30.GL_EXTENSIONS) ?: ""
         if (ext.contains("GL_EXT_texture_filter_anisotropic")) {
             val buf = FloatArray(1)
@@ -70,6 +76,12 @@ class TextureManager {
         if (recycleAfter) bitmap.recycle()
         textures.add(id)
         return id
+    }
+
+    fun deleteTexture(id: Int) {
+        if (id == 0 || id == whiteTexId || id == blackTexId) return
+        GLES30.glDeleteTextures(1, intArrayOf(id), 0)
+        textures.remove(id)
     }
 
     private fun createSolidRgba(r: Int, g: Int, b: Int, a: Int): Int {

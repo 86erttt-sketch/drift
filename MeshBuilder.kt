@@ -12,16 +12,19 @@ import kotlin.math.sqrt
 enum class WorldMaterialType(val id: Int) {
     ROAD(0),
     CONCRETE(1),
-    GLASS_TOWER(2),
-    COMMERCIAL_TOWER(3),
-    RESIDENTIAL_TOWER(4),
-    NEON_SIGN(5),
-    GANTRY_SIGN(6),
-    EMISSIVE_FIXTURE(7),
-    AVIATION_BEACON(8)
+    TUNNEL_WALL(2),
+    GLASS_TOWER(3),
+    COMMERCIAL_TOWER(4),
+    RESIDENTIAL_TOWER(5),
+    TECH_TOWER(6),
+    SHOWA_BLOCK(7),
+    NEON_SIGN(8),
+    GANTRY_SIGN(9),
+    EMISSIVE_FIXTURE(10),
+    AVIATION_BEACON(11)
 }
 
-class WorldNeonLight(
+class WorldPointLight(
     val x: Float,
     val y: Float,
     val z: Float,
@@ -33,7 +36,6 @@ class WorldNeonLight(
 /**
  * Компактный построитель индексной геометрии мира:
  * вершина = pos(3) + normal(3) + uv(2) = 8 float (32 байта) + IntArray индексов.
- * Автоматически отслеживает AABB для Frustum Culling.
  */
 class WorldBatchBuilder {
     private var verts = FloatArray(4096)
@@ -47,8 +49,6 @@ class WorldBatchBuilder {
     private var mxX = Float.NEGATIVE_INFINITY
     private var mxY = Float.NEGATIVE_INFINITY
     private var mxZ = Float.NEGATIVE_INFINITY
-
-    val isEmpty: Boolean get() = iLen == 0
 
     private fun pushVert(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, u: Float, v: Float): Int {
         if (vLen + 8 > verts.size) verts = verts.copyOf(verts.size * 2)
@@ -80,6 +80,28 @@ class WorldBatchBuilder {
         val d = pushVert(x3, y3, z3, nx, ny, nz, u3, v3)
         pushIndex(a); pushIndex(b); pushIndex(c)
         pushIndex(a); pushIndex(c); pushIndex(d)
+    }
+
+    /** Тонкая стальная балка или трос между точками (x0,y0,z0) и (x1,y1,z1) толщиной r. */
+    fun cable(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, r: Float = 0.08f) {
+        val dx = x1 - x0; val dz = z1 - z0
+        val hLen = max(0.01f, sqrt(dx * dx + dz * dz))
+        val px = -dz / hLen * r
+        val pz = dx / hLen * r
+        quadUv(
+            x0 - px, y0, z0 - pz, 0f, 0f,
+            x0 + px, y0, z0 + pz, 1f, 0f,
+            x1 + px, y1, z1 + pz, 1f, 1f,
+            x1 - px, y1, z1 - pz, 0f, 1f,
+            0f, 1f, 0f
+        )
+        quadUv(
+            x0, y0 - r, z0, 0f, 0f,
+            x0, y0 + r, z0, 1f, 0f,
+            x1, y1 + r, z1, 1f, 1f,
+            x1, y1 - r, z1, 0f, 1f,
+            -dz / hLen, 0f, dx / hLen
+        )
     }
 
     fun boxWorldUv(
@@ -224,17 +246,18 @@ class WorldBatchBuilder {
         )
     }
 
-    fun buildBatch(matType: WorldMaterialType): WorldMeshBatch? {
+    fun buildBatch(matType: WorldMaterialType, isDetailOnly: Boolean = false): WorldMeshBatch? {
         if (iLen == 0) return null
         val mesh = IndexedMesh(verts.copyOf(vLen), indices.copyOf(iLen))
-        return WorldMeshBatch(matType, mesh, Aabb(mnX, mnY, mnZ, mxX, mxY, mxZ))
+        return WorldMeshBatch(matType, mesh, Aabb(mnX, mnY, mnZ, mxX, mxY, mxZ), isDetailOnly)
     }
 }
 
 class WorldMeshBatch(
     val materialType: WorldMaterialType,
     val mesh: IndexedMesh,
-    val aabb: Aabb
+    val aabb: Aabb,
+    val isDetailOnly: Boolean = false
 )
 
 class WorldChunk(
@@ -250,7 +273,8 @@ class WorldChunk(
 class CityWorld(
     val chunks: List<WorldChunk>,
     val groundMesh: IndexedMesh,
-    val neonLights: List<WorldNeonLight>
+    val streetLamps: List<WorldPointLight>,
+    val neonLights: List<WorldPointLight>
 ) {
     fun release() {
         for (i in 0 until chunks.size) chunks[i].release()
@@ -259,250 +283,405 @@ class CityWorld(
 }
 
 object CityBuilder {
-    private const val NUM_CHUNKS = 16
+    private const val NUM_CHUNKS = 32
 
     fun build(t: Track): CityWorld {
-        val chunkBuilders = Array(NUM_CHUNKS) {
-            Array(WorldMaterialType.values().size) { WorldBatchBuilder() }
-        }
-        val neonLights = ArrayList<WorldNeonLight>(128)
+        val matCount = WorldMaterialType.values().size
+        val mainBuilders = Array(NUM_CHUNKS) { Array(matCount) { WorldBatchBuilder() } }
+        val detailBuilders = Array(NUM_CHUNKS) { Array(matCount) { WorldBatchBuilder() } }
 
-        fun batch(chunkIdx: Int, mat: WorldMaterialType): WorldBatchBuilder =
-            chunkBuilders[((chunkIdx % NUM_CHUNKS) + NUM_CHUNKS) % NUM_CHUNKS][mat.id]
+        val streetLamps = ArrayList<WorldPointLight>(256)
+        val neonLights = ArrayList<WorldPointLight>(160)
+
+        fun mainB(ch: Int, mat: WorldMaterialType): WorldBatchBuilder =
+            mainBuilders[((ch % NUM_CHUNKS) + NUM_CHUNKS) % NUM_CHUNKS][mat.id]
+
+        fun detB(ch: Int, mat: WorldMaterialType): WorldBatchBuilder =
+            detailBuilders[((ch % NUM_CHUNKS) + NUM_CHUNKS) % NUM_CHUNKS][mat.id]
 
         val segsPerChunk = t.n / NUM_CHUNKS
-        val w = t.half
 
-        val cumDist = FloatArray(t.n + 1)
-        for (i in 0 until t.n) {
-            val j = (i + 1) % t.n
-            val segLen = sqrt((t.cx[j] - t.cx[i]) * (t.cx[j] - t.cx[i]) + (t.cz[j] - t.cz[i]) * (t.cz[j] - t.cz[i]))
-            cumDist[i + 1] = cumDist[i] + segLen
-        }
+        // Точки установки арок, эстакад и дорожных знаков (не конфликтуют с мостом, тоннелями и шпильками!)
+        val gantrySet = setOf(88, 175, 255, 330, 465, 638, 760, 845, 938)
+        val overpassSet = setOf(128, 218, 295, 650, 742, 815, 922)
+        val speedSignSet = setOf(10, 150, 315, 355, 515, 668, 730, 860)
 
-        val overpassSet = setOf(40, 100, 160, 220, 280, 340, 400, 455)
-
-        // === 1. ШИРОКАЯ 4-ПОЛОСНАЯ МАГИСТРАЛЬ SHUTOKU, БАРЬЕРЫ, ФОНАРИ, АРКИ И ЭСТАКАДЫ ===
+        // === 1. ПЕРЕМЕННО-ШИРИННАЯ ДОРОГА, ВАНТОВЫЙ МОСТ, 2 ТОННЕЛЯ, АРКИ, ЗНАКИ И ЭСТАКАДЫ ===
         for (i in 0 until t.n) {
             val ch = (i / segsPerChunk).coerceIn(0, NUM_CHUNKS - 1)
             val j = (i + 1) % t.n
             val li = t.lx(i); val lzi = t.lz(i)
             val lj = t.lx(j); val lzj = t.lz(j)
+            val w0 = t.halfWidth[i]
+            val w1 = t.halfWidth[j]
 
-            val roadB = batch(ch, WorldMaterialType.ROAD)
-            val concB = batch(ch, WorldMaterialType.CONCRETE)
-            val emiB = batch(ch, WorldMaterialType.EMISSIVE_FIXTURE)
-            val gantryB = batch(ch, WorldMaterialType.GANTRY_SIGN)
+            val roadB = mainB(ch, WorldMaterialType.ROAD)
+            val concB = mainB(ch, WorldMaterialType.CONCRETE)
+            val tunB = mainB(ch, WorldMaterialType.TUNNEL_WALL)
+            val emiB = mainB(ch, WorldMaterialType.EMISSIVE_FIXTURE)
+            val gantryB = mainB(ch, WorldMaterialType.GANTRY_SIGN)
+            val concDet = detB(ch, WorldMaterialType.CONCRETE)
 
-            val v0 = cumDist[i] / 24.0f
-            val v1 = cumDist[i + 1] / 24.0f
+            // 1.1 Полотно асфальта с плавно меняющейся шириной (100% синхронизация с физикой!)
+            val v0 = t.cumDist[i] / 24.0f
+            val v1 = t.cumDist[i + 1] / 24.0f
             roadB.quadUv(
-                t.cx[i] - li * w, 0f, t.cz[i] - lzi * w, 0f, v0,
-                t.cx[i] + li * w, 0f, t.cz[i] + lzi * w, 1f, v0,
-                t.cx[j] + lj * w, 0f, t.cz[j] + lzj * w, 1f, v1,
-                t.cx[j] - lj * w, 0f, t.cz[j] - lzj * w, 0f, v1,
+                t.cx[i] - li * w0, 0f, t.cz[i] - lzi * w0, 0f, v0,
+                t.cx[i] + li * w0, 0f, t.cz[i] + lzi * w0, 1f, v0,
+                t.cx[j] + lj * w1, 0f, t.cz[j] + lzj * w1, 1f, v1,
+                t.cx[j] - lj * w1, 0f, t.cz[j] - lzj * w1, 0f, v1,
                 0f, 1f, 0f
             )
 
+            // Стартовая линия на сегменте 0
             if (i == 0) {
                 emiB.quadUv(
-                    t.cx[0] - li * (w - 0.6f), 0.028f, t.cz[0] - lzi * (w - 0.6f), 0.25f, 0.5f,
-                    t.cx[0] + li * (w - 0.6f), 0.028f, t.cz[0] + lzi * (w - 0.6f), 0.25f, 0.5f,
-                    t.cx[1] + lj * (w - 0.6f), 0.028f, t.cz[1] + lzj * (w - 0.6f), 0.25f, 0.5f,
-                    t.cx[1] - lj * (w - 0.6f), 0.028f, t.cz[1] - lzj * (w - 0.6f), 0.25f, 0.5f,
+                    t.cx[0] - li * (w0 - 0.6f), 0.028f, t.cz[0] - lzi * (w0 - 0.6f), 0.25f, 0.5f,
+                    t.cx[0] + li * (w0 - 0.6f), 0.028f, t.cz[0] + lzi * (w0 - 0.6f), 0.25f, 0.5f,
+                    t.cx[1] + lj * (w1 - 0.6f), 0.028f, t.cz[1] + lzj * (w1 - 0.6f), 0.25f, 0.5f,
+                    t.cx[1] - lj * (w1 - 0.6f), 0.028f, t.cz[1] - lzj * (w1 - 0.6f), 0.25f, 0.5f,
                     0f, 1f, 0f
                 )
             }
 
-            // Профилированные бетонные отбойники Jersey + верхний стальной поручень
-            val bU0 = cumDist[i] / 8.0f
-            val bU1 = cumDist[i + 1] / 8.0f
+            // 1.2 Профилированные бетонные отбойники Jersey точно по halfWidth[i]..halfWidth[j]
+            val bU0 = t.cumDist[i] / 8.0f
+            val bU1 = t.cumDist[i + 1] / 8.0f
             for (side in floatArrayOf(-1f, 1f)) {
                 val nInX = -li * side; val nInZ = -lzi * side
-                val oBase = side * (w + 0.05f)
-                val oMid = side * (w + 0.30f)
-                val oTop = side * (w + 0.42f)
-                val oOut = side * (w + 1.05f)
+                val oBase0 = side * (w0 + 0.04f); val oBase1 = side * (w1 + 0.04f)
+                val oMid0 = side * (w0 + 0.28f);  val oMid1 = side * (w1 + 0.28f)
+                val oTop0 = side * (w0 + 0.42f);  val oTop1 = side * (w1 + 0.42f)
+                val oOut0 = side * (w0 + 1.05f);  val oOut1 = side * (w1 + 1.05f)
+
                 concB.quadUv(
-                    t.cx[i] + li * oBase, 0f, t.cz[i] + lzi * oBase, bU0, 1.0f,
-                    t.cx[j] + lj * oBase, 0f, t.cz[j] + lzj * oBase, bU1, 1.0f,
-                    t.cx[j] + lj * oMid, 0.32f, t.cz[j] + lzj * oMid, bU1, 0.65f,
-                    t.cx[i] + li * oMid, 0.32f, t.cz[i] + lzi * oMid, bU0, 0.65f,
+                    t.cx[i] + li * oBase0, 0f, t.cz[i] + lzi * oBase0, bU0, 1.0f,
+                    t.cx[j] + lj * oBase1, 0f, t.cz[j] + lzj * oBase1, bU1, 1.0f,
+                    t.cx[j] + lj * oMid1, 0.32f, t.cz[j] + lzj * oMid1, bU1, 0.65f,
+                    t.cx[i] + li * oMid0, 0.32f, t.cz[i] + lzi * oMid0, bU0, 0.65f,
                     nInX * 0.8f, 0.6f, nInZ * 0.8f
                 )
                 concB.quadUv(
-                    t.cx[i] + li * oMid, 0.32f, t.cz[i] + lzi * oMid, bU0, 0.65f,
-                    t.cx[j] + lj * oMid, 0.32f, t.cz[j] + lzj * oMid, bU1, 0.65f,
-                    t.cx[j] + lj * oTop, 1.12f, t.cz[j] + lzj * oTop, bU1, 0.0f,
-                    t.cx[i] + li * oTop, 1.12f, t.cz[i] + lzi * oTop, bU0, 0.0f,
+                    t.cx[i] + li * oMid0, 0.32f, t.cz[i] + lzi * oMid0, bU0, 0.65f,
+                    t.cx[j] + lj * oMid1, 0.32f, t.cz[j] + lzj * oMid1, bU1, 0.65f,
+                    t.cx[j] + lj * oTop1, 1.12f, t.cz[j] + lzj * oTop1, bU1, 0.0f,
+                    t.cx[i] + li * oTop0, 1.12f, t.cz[i] + lzi * oTop0, bU0, 0.0f,
                     nInX, 0.12f, nInZ
                 )
                 concB.quadUv(
-                    t.cx[i] + li * oTop, 1.12f, t.cz[i] + lzi * oTop, bU0, 0.0f,
-                    t.cx[j] + lj * oTop, 1.12f, t.cz[j] + lzj * oTop, bU1, 0.0f,
-                    t.cx[j] + lj * oOut, 1.12f, t.cz[j] + lzj * oOut, bU1, 0.25f,
-                    t.cx[i] + li * oOut, 1.12f, t.cz[i] + lzi * oOut, bU0, 0.25f,
+                    t.cx[i] + li * oTop0, 1.12f, t.cz[i] + lzi * oTop0, bU0, 0.0f,
+                    t.cx[j] + lj * oTop1, 1.12f, t.cz[j] + lzj * oTop1, bU1, 0.0f,
+                    t.cx[j] + lj * oOut1, 1.12f, t.cz[j] + lzj * oOut1, bU1, 0.25f,
+                    t.cx[i] + li * oOut0, 1.12f, t.cz[i] + lzi * oOut0, bU0, 0.25f,
                     0f, 1f, 0f
                 )
-                val oRail = side * (w + 0.62f)
-                concB.quadUv(
-                    t.cx[i] + li * oRail, 1.32f, t.cz[i] + lzi * oRail, bU0, 0.4f,
-                    t.cx[j] + lj * oRail, 1.32f, t.cz[j] + lzj * oRail, bU1, 0.4f,
-                    t.cx[j] + lj * oRail, 1.50f, t.cz[j] + lzj * oRail, bU1, 0.2f,
-                    t.cx[i] + li * oRail, 1.50f, t.cz[i] + lzi * oRail, bU0, 0.2f,
-                    nInX, 0f, nInZ
-                )
+                if (!t.isTunnel[i]) {
+                    val oRail0 = side * (w0 + 0.62f); val oRail1 = side * (w1 + 0.62f)
+                    concB.quadUv(
+                        t.cx[i] + li * oRail0, 1.32f, t.cz[i] + lzi * oRail0, bU0, 0.4f,
+                        t.cx[j] + lj * oRail1, 1.32f, t.cz[j] + lzj * oRail1, bU1, 0.4f,
+                        t.cx[j] + lj * oRail1, 1.50f, t.cz[j] + lzj * oRail1, bU1, 0.2f,
+                        t.cx[i] + li * oRail0, 1.50f, t.cz[i] + lzi * oRail0, bU0, 0.2f,
+                        nInX, 0f, nInZ
+                    )
+                }
             }
 
-            // Шумозащитные экраны и шевроны поворота на внешних дугах
-            val prevI = (i + t.n - 2) % t.n
-            val nextI = (i + 2) % t.n
+            // 1.3 ТОННЕЛИ SHUTOKU C1 (Секция C: 678..712 и 870..896)
+            if (t.isTunnel[i]) {
+                val ceilY = 7.4f
+                val chamfY = 5.6f
+                for (side in floatArrayOf(-1f, 1f)) {
+                    val nInX = -li * side; val nInZ = -lzi * side
+                    val wallO0 = side * (w0 + 0.72f); val wallO1 = side * (w1 + 0.72f)
+                    val topO0 = side * (w0 - 1.15f);  val topO1 = side * (w1 - 1.15f)
+                    // Нижняя вертикальная стена с облицовкой плиткой (1.10..5.60м)
+                    tunB.quadUv(
+                        t.cx[i] + li * wallO0, 1.10f, t.cz[i] + lzi * wallO0, bU0, 1.0f,
+                        t.cx[j] + lj * wallO1, 1.10f, t.cz[j] + lzj * wallO1, bU1, 1.0f,
+                        t.cx[j] + lj * wallO1, chamfY, t.cz[j] + lzj * wallO1, bU1, 0.35f,
+                        t.cx[i] + li * wallO0, chamfY, t.cz[i] + lzi * wallO0, bU0, 0.35f,
+                        nInX, 0f, nInZ
+                    )
+                    // Скос свода тоннеля (5.60..7.40м)
+                    tunB.quadUv(
+                        t.cx[i] + li * wallO0, chamfY, t.cz[i] + lzi * wallO0, bU0, 0.35f,
+                        t.cx[j] + lj * wallO1, chamfY, t.cz[j] + lzj * wallO1, bU1, 0.35f,
+                        t.cx[j] + lj * topO1, ceilY, t.cz[j] + lzj * topO1, bU1, 0.0f,
+                        t.cx[i] + li * topO0, ceilY, t.cz[i] + lzi * topO0, bU0, 0.0f,
+                        nInX * 0.7f, -0.7f, nInZ * 0.7f
+                    )
+                    // Наружная стена и кровля тоннеля (чтобы снаружи выглядел как монолитное сооружение)
+                    val extO0 = side * (w0 + 1.9f); val extO1 = side * (w1 + 1.9f)
+                    concB.quadUv(
+                        t.cx[i] + li * extO0, 0f, t.cz[i] + lzi * extO0, bU0, 1f,
+                        t.cx[j] + lj * extO1, 0f, t.cz[j] + lzj * extO1, bU1, 1f,
+                        t.cx[j] + lj * extO1, ceilY + 1.2f, t.cz[j] + lzj * extO1, bU1, 0f,
+                        t.cx[i] + li * extO0, ceilY + 1.2f, t.cz[i] + lzi * extO0, bU0, 0f,
+                        -nInX, 0f, -nInZ
+                    )
+                }
+                // Потолок тоннеля и верхняя бетонная плита
+                tunB.quadUv(
+                    t.cx[i] - li * (w0 - 1.15f), ceilY, t.cz[i] - lzi * (w0 - 1.15f), bU0, 0.0f,
+                    t.cx[i] + li * (w0 - 1.15f), ceilY, t.cz[i] + lzi * (w0 - 1.15f), bU0, 0.4f,
+                    t.cx[j] + lj * (w1 - 1.15f), ceilY, t.cz[j] + lzj * (w1 - 1.15f), bU1, 0.4f,
+                    t.cx[j] - lj * (w1 - 1.15f), ceilY, t.cz[j] - lzj * (w1 - 1.15f), bU1, 0.0f,
+                    0f, -1f, 0f
+                )
+                concB.quadUv(
+                    t.cx[i] - li * (w0 + 1.9f), ceilY + 1.2f, t.cz[i] - lzi * (w0 + 1.9f), bU0, 0f,
+                    t.cx[i] + li * (w0 + 1.9f), ceilY + 1.2f, t.cz[i] + lzi * (w0 + 1.9f), bU0, 1f,
+                    t.cx[j] + lj * (w1 + 1.9f), ceilY + 1.2f, t.cz[j] + lzj * (w1 + 1.9f), bU1, 1f,
+                    t.cx[j] - lj * (w1 + 1.9f), ceilY + 1.2f, t.cz[j] - lzj * (w1 + 1.9f), bU1, 0f,
+                    0f, 1f, 0f
+                )
+                // Потолочные LED-ленты тоннеля (каждые 3 сегмента) + источник света
+                if (i % 3 == 0) {
+                    val yawSeg = atan2(t.tx[i], t.tz[i])
+                    for (off in floatArrayOf(-3.2f, 3.2f)) {
+                        val lxT = t.cx[i] + li * off
+                        val lzT = t.cz[i] + lzi * off
+                        emiB.emissiveBox(lxT, ceilY - 0.14f, lzT, 0.42f, 0.10f, 2.2f, 0.05f, yawSeg)
+                    }
+                    if (i % 6 == 0) {
+                        streetLamps.add(WorldPointLight(t.cx[i], ceilY - 0.6f, t.cz[i], 1.0f, 0.84f, 0.56f))
+                    }
+                }
+                // Входной портал тоннеля со знаком "TUNNEL HEADLIGHTS ON" (слот 6 атласа)
+                if (!t.isTunnel[(i + t.n - 1) % t.n]) {
+                    val yawSeg = atan2(t.tx[i], t.tz[i])
+                    concB.rotatedBox(t.cx[i], ceilY + 1.6f, t.cz[i], (w0 + 2.4f) * 2f, 2.2f, 1.6f, yawSeg)
+                    addRoadSignFace(gantryB, t.cx[i] - t.tx[i] * 0.9f, ceilY + 1.55f, t.cz[i] - t.tz[i] * 0.9f, li, lzi, -t.tx[i], -t.tz[i], 4.2f, 1.5f, 6)
+                }
+            }
+
+            // 1.4 ВАНТОВЫЙ МОСТ (Секция A: сегменты 12..62)
+            if (t.isBridge[i]) {
+                val yawSeg = atan2(t.tx[i], t.tz[i])
+                // Боковые стальные балки пролётного строения под полотном
+                for (side in floatArrayOf(-1f, 1f)) {
+                    val gx = t.cx[i] + li * side * (w0 + 1.25f)
+                    val gz = t.cz[i] + lzi * side * (w0 + 1.25f)
+                    if (i % 4 == 0) {
+                        concB.rotatedBox(gx, 1.6f, gz, 0.36f, 2.2f, 0.36f, yawSeg)
+                        emiB.emissiveBox(gx, 2.55f, gz, 0.18f, 0.18f, 0.42f, 0.65f, yawSeg)
+                    }
+                }
+                // Два 48-метровых H-образных стальных пилона с диагональными вантами (сегменты 25 и 49)
+                if (i == 25 || i == 49) {
+                    val pH = 46f
+                    val pOff = w0 + 2.2f
+                    val pLeftX = t.cx[i] + li * pOff; val pLeftZ = t.cz[i] + lzi * pOff
+                    val pRightX = t.cx[i] - li * pOff; val pRightZ = t.cz[i] - lzi * pOff
+                    concB.rotatedBox(pLeftX, pH * 0.5f, pLeftZ, 1.8f, pH, 2.2f, yawSeg)
+                    concB.rotatedBox(pRightX, pH * 0.5f, pRightZ, 1.8f, pH, 2.2f, yawSeg)
+                    // Поперечные ригели H-пилона
+                    concB.rotatedBox(t.cx[i], 14.5f, t.cz[i], pOff * 2f + 1.6f, 1.8f, 1.8f, yawSeg)
+                    concB.rotatedBox(t.cx[i], 34.0f, t.cz[i], pOff * 2f + 1.6f, 1.6f, 1.6f, yawSeg)
+                    concB.rotatedBox(t.cx[i], pH - 1.2f, t.cz[i], pOff * 2f + 1.6f, 1.4f, 1.4f, yawSeg)
+                    // Авиационные маячки на вершинах пилонов
+                    val bcn = mainB(ch, WorldMaterialType.AVIATION_BEACON)
+                    bcn.emissiveBox(pLeftX, pH + 0.8f, pLeftZ, 0.8f, 0.8f, 0.8f, 0.85f)
+                    bcn.emissiveBox(pRightX, pH + 0.8f, pRightZ, 0.8f, 0.8f, 0.8f, 0.85f)
+                    // 8 пар диагональных стальных вант вперёд и назад от пилона
+                    for (side in floatArrayOf(-1f, 1f)) {
+                        val topX = t.cx[i] + li * side * pOff
+                        val topZ = t.cz[i] + lzi * side * pOff
+                        for (k in 1..6) {
+                            val anchorY = pH - 2.0f - (k - 1) * 3.8f
+                            for (dir in intArrayOf(-1, 1)) {
+                                val segTarget = (i + dir * k * 2).coerceIn(12, 62)
+                                val ax = t.cx[segTarget] + t.lx(segTarget) * side * (t.halfWidth[segTarget] + 1.25f)
+                                val az = t.cz[segTarget] + t.lz(segTarget) * side * (t.halfWidth[segTarget] + 1.25f)
+                                concB.cable(topX, anchorY, topZ, ax, 1.5f, az, 0.11f)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1.5 Шумозащитные экраны и знаки крутого поворота на внешних дугах
+            val prevI = (i + t.n - 3) % t.n
+            val nextI = (i + 3) % t.n
             val curv = t.tx[prevI] * t.tz[nextI] - t.tz[prevI] * t.tx[nextI]
-            if (abs(curv) > 0.075f) {
+            if (!t.isTunnel[i] && !t.isBridge[i] && abs(curv) > 0.085f) {
                 val outerSide = if (curv > 0f) -1f else 1f
-                val oWall = outerSide * (w + 0.92f)
+                val oWall0 = outerSide * (w0 + 0.92f)
+                val oWall1 = outerSide * (w1 + 0.92f)
                 val nInX = -li * outerSide; val nInZ = -lzi * outerSide
                 concB.quadUv(
-                    t.cx[i] + li * oWall, 1.15f, t.cz[i] + lzi * oWall, bU0, 1.0f,
-                    t.cx[j] + lj * oWall, 1.15f, t.cz[j] + lzj * oWall, bU1, 1.0f,
-                    t.cx[j] + lj * oWall, 3.65f, t.cz[j] + lzj * oWall, bU1, 0.0f,
-                    t.cx[i] + li * oWall, 3.65f, t.cz[i] + lzi * oWall, bU0, 0.0f,
+                    t.cx[i] + li * oWall0, 1.15f, t.cz[i] + lzi * oWall0, bU0, 1.0f,
+                    t.cx[j] + lj * oWall1, 1.15f, t.cz[j] + lzj * oWall1, bU1, 1.0f,
+                    t.cx[j] + lj * oWall1, 3.40f, t.cz[j] + lzj * oWall1, bU1, 0.0f,
+                    t.cx[i] + li * oWall0, 3.40f, t.cz[i] + lzi * oWall0, bU0, 0.0f,
                     nInX, 0f, nInZ
                 )
-                if (i % 4 == 0) {
-                    val yawSeg = atan2(t.tx[i], t.tz[i])
-                    val chX = t.cx[i] + li * outerSide * (w + 0.55f)
-                    val chZ = t.cz[i] + lzi * outerSide * (w + 0.55f)
-                    emiB.emissiveBox(chX, 1.85f, chZ, 0.14f, 0.65f, 0.95f, 0.45f, yawSeg)
+                // Жёлто-чёрные знаки резкого поворота на внешних дугах (слот 7 атласа)
+                if (i % 5 == 0) {
+                    val chX = t.cx[i] + li * outerSide * (w0 + 0.56f)
+                    val chZ = t.cz[i] + lzi * outerSide * (w0 + 0.56f)
+                    addRoadSignFace(gantryB, chX, 2.05f, chZ, t.tx[i] * outerSide, t.tz[i] * outerSide, nInX, nInZ, 1.15f, 0.72f, 7)
                 }
             }
 
-            // Катафоты вдоль отбойников
-            if (i % 5 == 0) {
+            // 1.6 Катафоты вдоль отбойников
+            if (i % 6 == 0) {
                 val yawSeg = atan2(t.tx[i], t.tz[i])
-                val rx = t.cx[i] + li * (w + 0.34f)
-                val rz = t.cz[i] + lzi * (w + 0.34f)
-                emiB.emissiveBox(rx, 0.92f, rz, 0.12f, 0.14f, 0.22f, 0.45f, yawSeg)
-                val lx2 = t.cx[i] - li * (w + 0.34f)
-                val lz2 = t.cz[i] - lzi * (w + 0.34f)
-                emiB.emissiveBox(lx2, 0.92f, lz2, 0.12f, 0.14f, 0.22f, 0.25f, yawSeg)
+                val rx = t.cx[i] + li * (w0 + 0.34f); val rz = t.cz[i] + lzi * (w0 + 0.34f)
+                emiB.emissiveBox(rx, 0.92f, rz, 0.11f, 0.13f, 0.20f, 0.45f, yawSeg)
+                val lx2 = t.cx[i] - li * (w0 + 0.34f); val lz2 = t.cz[i] - lzi * (w0 + 0.34f)
+                emiB.emissiveBox(lx2, 0.92f, lz2, 0.11f, 0.13f, 0.20f, 0.25f, yawSeg)
             }
 
-            // Высокие консольные фонари магистрали
-            if (i % 12 == 0) {
+            // 1.7 Уличные фонари магистрали (вне тоннелей, каждые 14 сегментов)
+            if (!t.isTunnel[i] && i % 14 == 0) {
                 val yawSeg = atan2(t.tx[i], t.tz[i])
-                val side = if ((i / 12) % 2 == 0) 1f else -1f
-                val poleX = t.cx[i] + li * side * (w + 1.05f)
-                val poleZ = t.cz[i] + lzi * side * (w + 1.05f)
-                concB.rotatedBox(poleX, 0.6f, poleZ, 0.46f, 1.2f, 0.46f, yawSeg)
-                concB.rotatedBox(poleX, 4.9f, poleZ, 0.22f, 8.2f, 0.22f, yawSeg)
-                val armMidX = t.cx[i] + li * side * (w - 0.55f)
-                val armMidZ = t.cz[i] + lzi * side * (w - 0.55f)
-                concB.rotatedBox(armMidX, 8.95f, armMidZ, 3.4f, 0.18f, 0.18f, yawSeg)
-                val lampX = t.cx[i] + li * side * (w - 1.9f)
-                val lampZ = t.cz[i] + lzi * side * (w - 1.9f)
-                concB.rotatedBox(lampX, 8.92f, lampZ, 1.4f, 0.16f, 0.48f, yawSeg)
-                emiB.emissiveBox(lampX, 8.80f, lampZ, 1.25f, 0.10f, 0.38f, 0.05f, yawSeg)
+                val side = if ((i / 14) % 2 == 0) 1f else -1f
+                val poleX = t.cx[i] + li * side * (w0 + 1.05f)
+                val poleZ = t.cz[i] + lzi * side * (w0 + 1.05f)
+                concB.rotatedBox(poleX, 0.6f, poleZ, 0.44f, 1.2f, 0.44f, yawSeg)
+                concB.rotatedBox(poleX, 4.9f, poleZ, 0.20f, 8.2f, 0.20f, yawSeg)
+                val armMidX = t.cx[i] + li * side * (w0 - 0.55f)
+                val armMidZ = t.cz[i] + lzi * side * (w0 - 0.55f)
+                concB.rotatedBox(armMidX, 8.95f, armMidZ, 3.2f, 0.17f, 0.17f, yawSeg)
+                val lampX = t.cx[i] + li * side * (w0 - 1.85f)
+                val lampZ = t.cz[i] + lzi * side * (w0 - 1.85f)
+                concB.rotatedBox(lampX, 8.92f, lampZ, 1.35f, 0.16f, 0.44f, yawSeg)
+                emiB.emissiveBox(lampX, 8.80f, lampZ, 1.15f, 0.09f, 0.34f, 0.05f, yawSeg)
+                streetLamps.add(WorldPointLight(lampX, 8.4f, lampZ, 1.0f, 0.77f, 0.46f))
             }
 
-            // Стальные ферменные арки Shutoku с двуязычными указателями
-            if (i % 60 == 20) {
+            // 1.8 Японские дорожные знаки скорости (80 на магистрали A, 60 в секциях B/C)
+            if (!t.isTunnel[i] && i in speedSignSet) {
                 val yawSeg = atan2(t.tx[i], t.tz[i])
-                val p1x = t.cx[i] + li * (w + 1.35f)
-                val p1z = t.cz[i] + lzi * (w + 1.35f)
-                val p2x = t.cx[i] - li * (w + 1.35f)
-                val p2z = t.cz[i] - lzi * (w + 1.35f)
+                val side = -1f
+                val sx = t.cx[i] + li * side * (w0 + 1.15f)
+                val sz = t.cz[i] + lzi * side * (w0 + 1.15f)
+                concDet.rotatedBox(sx, 2.2f, sz, 0.16f, 4.4f, 0.16f, yawSeg)
+                val slot = if (t.section[i] == 0) 4 else 5
+                addRoadSignFace(gantryB, sx - t.tx[i] * 0.12f, 4.0f, sz - t.tz[i] * 0.12f, li, lzi, -t.tx[i], -t.tz[i], 1.15f, 1.15f, slot)
+            }
 
-                concB.rotatedBox(p1x, 4.3f, p1z, 0.55f, 8.6f, 0.75f, yawSeg)
-                concB.rotatedBox(p2x, 4.3f, p2z, 0.55f, 8.6f, 0.75f, yawSeg)
-                val spanW = (w + 1.35f) * 2f
-                concB.rotatedBox(t.cx[i], 7.45f, t.cz[i], spanW, 0.32f, 0.42f, yawSeg)
-                concB.rotatedBox(t.cx[i], 8.55f, t.cz[i], spanW, 0.32f, 0.42f, yawSeg)
-                for (kx in -4..4) {
-                    val off = kx * 2.6f
-                    val sx = t.cx[i] + li * off
-                    val sz = t.cz[i] + lzi * off
-                    concB.rotatedBox(sx, 8.0f, sz, 0.16f, 1.1f, 0.16f, yawSeg)
+            // 1.9 Стальные ферменные арки Shutoku с читаемыми тёмно-изумрудными указателями (БЕЗ пересвета!)
+            if (!t.isTunnel[i] && i in gantrySet) {
+                val yawSeg = atan2(t.tx[i], t.tz[i])
+                val p1x = t.cx[i] + li * (w0 + 1.35f); val p1z = t.cz[i] + lzi * (w0 + 1.35f)
+                val p2x = t.cx[i] - li * (w0 + 1.35f); val p2z = t.cz[i] - lzi * (w0 + 1.35f)
+
+                concB.rotatedBox(p1x, 4.3f, p1z, 0.52f, 8.6f, 0.70f, yawSeg)
+                concB.rotatedBox(p2x, 4.3f, p2z, 0.52f, 8.6f, 0.70f, yawSeg)
+                val spanW = (w0 + 1.35f) * 2f
+                concB.rotatedBox(t.cx[i], 7.45f, t.cz[i], spanW, 0.30f, 0.38f, yawSeg)
+                concB.rotatedBox(t.cx[i], 8.55f, t.cz[i], spanW, 0.30f, 0.38f, yawSeg)
+                for (kx in -3..3) {
+                    val off = kx * (w0 * 0.28f)
+                    concB.rotatedBox(t.cx[i] + li * off, 8.0f, t.cz[i] + lzi * off, 0.15f, 1.1f, 0.15f, yawSeg)
                 }
 
-                val signPairIdx = (i / 60) % 2
+                val pairIdx = (i / 80) % 2
                 for (slot in 0 until 2) {
-                    val signOff = if (slot == 0) -5.2f else 5.2f
-                    val atlasIdx = (signPairIdx * 2 + slot) % 4
-                    val au0 = (atlasIdx % 2) * 0.5f
-                    val av0 = (atlasIdx / 2) * 0.5f
-                    val au1 = au0 + 0.5f
-                    val av1 = av0 + 0.5f
-
+                    val signOff = if (slot == 0) -(w0 * 0.44f) else (w0 * 0.44f)
+                    val atlasIdx = (pairIdx * 2 + slot) % 4
                     val sx = t.cx[i] + li * signOff
                     val sz = t.cz[i] + lzi * signOff
-                    val halfSW = 3.65f
-                    val signY0 = 5.95f
-                    val signY1 = 8.45f
-
+                    val halfSW = min(3.45f, w0 * 0.34f)
+                    val signY0 = 5.95f; val signY1 = 8.40f
                     concB.rotatedBox(
-                        sx + t.tx[i] * 0.25f, (signY0 + signY1) * 0.5f, sz + t.tz[i] * 0.25f,
-                        halfSW * 2f + 0.15f, 2.55f, 0.18f, yawSeg
+                        sx + t.tx[i] * 0.22f, (signY0 + signY1) * 0.5f, sz + t.tz[i] * 0.22f,
+                        halfSW * 2f + 0.14f, 2.50f, 0.16f, yawSeg
                     )
-                    val sLeftX = sx + li * halfSW; val sLeftZ = sz + lzi * halfSW
-                    val sRightX = sx - li * halfSW; val sRightZ = sz - lzi * halfSW
-                    val faceOffX = -t.tx[i] * 0.08f; val faceOffZ = -t.tz[i] * 0.08f
-                    gantryB.quadUv(
-                        sLeftX + faceOffX, signY0, sLeftZ + faceOffZ, au0, av1,
-                        sRightX + faceOffX, signY0, sRightZ + faceOffZ, au1, av1,
-                        sRightX + faceOffX, signY1, sRightZ + faceOffZ, au1, av0,
-                        sLeftX + faceOffX, signY1, sLeftZ + faceOffZ, au0, av0,
-                        -t.tx[i], 0f, -t.tz[i]
+                    addRoadSignFace(
+                        gantryB,
+                        sx - t.tx[i] * 0.08f, (signY0 + signY1) * 0.5f, sz - t.tz[i] * 0.08f,
+                        li, lzi, -t.tx[i], -t.tz[i], halfSW, (signY1 - signY0) * 0.5f, atlasIdx
                     )
-                    emiB.emissiveBox(sx - t.tx[i] * 0.55f, signY1 + 0.25f, sz - t.tz[i] * 0.55f, 4.8f, 0.12f, 0.16f, 0.25f, yawSeg)
+                    // Аккуратный тёмный козырёк подсветки (без слепящей белой полосы в bloom!)
+                    concDet.rotatedBox(sx - t.tx[i] * 0.48f, signY1 + 0.18f, sz - t.tz[i] * 0.48f, halfSW * 1.4f, 0.10f, 0.22f, yawSeg)
                 }
             }
 
-            // Поперечные надземные эстакады и мосты над нашей трассой
-            if (i in overpassSet) {
+            // 1.10 Поперечные многоуровневые эстакады над трассой (клиренс 8.5м, опоры вынесены за отбойники)
+            if (!t.isTunnel[i] && !t.isBridge[i] && i in overpassSet) {
                 val baseYaw = atan2(t.tx[i], t.tz[i])
-                val skew = if (i % 80 == 0) 0.26f else -0.22f
+                val skew = if (i % 2 == 0) 0.24f else -0.22f
                 val bridgeYaw = baseYaw + skew
-                val bridgeSpan = 74f
-                val deckY = 9.4f
+                val bridgeSpan = 82f
+                val deckY = 9.5f
                 concB.rotatedBox(t.cx[i], deckY, t.cz[i], bridgeSpan, 1.9f, 11.5f, bridgeYaw, uvScale = 0.09f)
                 concB.rotatedBox(t.cx[i] - t.tx[i] * 5.4f, deckY + 1.45f, t.cz[i] - t.tz[i] * 5.4f, bridgeSpan, 1.05f, 0.55f, bridgeYaw)
                 concB.rotatedBox(t.cx[i] + t.tx[i] * 5.4f, deckY + 1.45f, t.cz[i] + t.tz[i] * 5.4f, bridgeSpan, 1.05f, 0.55f, bridgeYaw)
 
-                val pierOff = w + 4.8f
+                val pierOff = w0 + 4.8f
                 val bx = cos(bridgeYaw); val bz = -sin(bridgeYaw)
                 for (side in floatArrayOf(-1f, 1f)) {
                     val px = t.cx[i] + bx * side * pierOff
                     val pz = t.cz[i] + bz * side * pierOff
                     concB.rotatedBox(px, 4.3f, pz, 2.2f, 8.6f, 2.6f, bridgeYaw)
-                    concB.rotatedBox(px, 8.2f, pz, 3.6f, 1.0f, 8.8f, bridgeYaw)
-                    val farPx = t.cx[i] + bx * side * (pierOff + 19f)
-                    val farPz = t.cz[i] + bz * side * (pierOff + 19f)
+                    concB.rotatedBox(px, 8.3f, pz, 3.6f, 1.0f, 8.8f, bridgeYaw)
+                    val farPx = t.cx[i] + bx * side * (pierOff + 21f)
+                    val farPz = t.cz[i] + bz * side * (pierOff + 21f)
                     concB.rotatedBox(farPx, 4.3f, farPz, 2.0f, 8.6f, 2.2f, bridgeYaw)
                 }
-                emiB.emissiveBox(t.cx[i] - t.tx[i] * 5.8f, deckY - 0.85f, t.cz[i] - t.tz[i] * 5.8f, 18.0f, 0.16f, 0.18f, 0.45f, bridgeYaw)
-                for (kLamp in floatArrayOf(-18f, 0f, 18f)) {
-                    val lxUp = t.cx[i] + bx * kLamp
-                    val lzUp = t.cz[i] + bz * kLamp
-                    concB.rotatedBox(lxUp, deckY + 4.2f, lzUp, 0.22f, 5.2f, 0.22f, bridgeYaw)
-                    emiB.emissiveBox(lxUp, deckY + 6.7f, lzUp, 1.2f, 0.18f, 0.45f, 0.05f, bridgeYaw)
+                for (kLamp in floatArrayOf(-20f, 0f, 20f)) {
+                    val lxUp = t.cx[i] + bx * kLamp; val lzUp = t.cz[i] + bz * kLamp
+                    concDet.rotatedBox(lxUp, deckY + 4.2f, lzUp, 0.20f, 5.2f, 0.20f, bridgeYaw)
+                    emiB.emissiveBox(lxUp, deckY + 6.7f, lzUp, 1.1f, 0.14f, 0.38f, 0.05f, bridgeYaw)
+                }
+            }
+
+            // 1.11 Параллельные верхние эстакады-развязки вдоль скоростной Секции A (эффект многоуровневого Shutoku!)
+            if (i in 150..240 && i % 3 == 0) {
+                val rampOff = -(w0 + 18.5f)
+                val rx0 = t.cx[i] + li * rampOff; val rz0 = t.cz[i] + lzi * rampOff
+                val yawSeg = atan2(t.tx[i], t.tz[i])
+                val deckY = 12.2f
+                concDet.rotatedBox(rx0, deckY, rz0, 10.5f, 1.5f, 12.0f, yawSeg, uvScale = 0.08f)
+                if (i % 12 == 0) {
+                    concDet.rotatedBox(rx0, deckY * 0.5f, rz0, 2.0f, deckY, 2.2f, yawSeg)
+                    emiB.emissiveBox(rx0, deckY + 4.8f, rz0, 0.4f, 0.14f, 1.1f, 0.05f, yawSeg)
                 }
             }
         }
 
-        // === 2. РАЗНООБРАЗНАЯ 3D-АРХИТЕКТУРА НОЧНОГО ТОКИО ===
+        // === 2. ЗНАКОВАЯ ТОКИЙСКАЯ БАШНЯ НА ГОРИЗОНТЕ (ориентир в центре карты) ===
+        run {
+            val txTower = 190f; val tzTower = 175f
+            val chT = (t.nearest(txTower, tzTower) / segsPerChunk).coerceIn(0, NUM_CHUNKS - 1)
+            val cB = mainB(chT, WorldMaterialType.CONCRETE)
+            val eB = mainB(chT, WorldMaterialType.EMISSIVE_FIXTURE)
+            val bB = mainB(chT, WorldMaterialType.AVIATION_BEACON)
+            // 4 наклонных стальных ноги до смотровой площадки (y = 110м)
+            val baseSpread = 22f; val midSpread = 8f
+            for (sx in floatArrayOf(-1f, 1f)) {
+                for (sz in floatArrayOf(-1f, 1f)) {
+                    cB.cable(txTower + sx * baseSpread, 0f, tzTower + sz * baseSpread, txTower + sx * midSpread, 110f, tzTower + sz * midSpread, 1.6f)
+                    cB.cable(txTower + sx * midSpread, 110f, tzTower + sz * midSpread, txTower + sx * 2.5f, 210f, tzTower + sz * 2.5f, 1.1f)
+                }
+            }
+            // Нижняя и верхняя смотровые площадки с янтарной подсветкой (в стиле Tokyo Tower)
+            cB.boxWorldUv(txTower, 110f, tzTower, 22f, 8f, 22f, 0.12f)
+            eB.emissiveBox(txTower, 110f, tzTower, 22.8f, 2.2f, 22.8f, 0.45f)
+            cB.boxWorldUv(txTower, 208f, tzTower, 11f, 6f, 11f, 0.12f)
+            eB.emissiveBox(txTower, 208f, tzTower, 11.6f, 1.6f, 11.6f, 0.45f)
+            // Высокий шпиль с маячком
+            cB.boxWorldUv(txTower, 245f, tzTower, 1.4f, 68f, 1.4f, 0.1f)
+            bB.emissiveBox(txTower, 281f, tzTower, 1.8f, 1.8f, 1.8f, 0.85f)
+        }
+
+        // === 3. 420+ РАЗНООБРАЗНЫХ 3D-ЗДАНИЙ ТОКИО (8 АРХЕТИПОВ, 5 ФАСАДОВ, НЕТ ПОВТОРЯЮЩИХСЯ КОРОБОК) ===
         val neonPalette = arrayOf(
-            floatArrayOf(1.0f, 0.16f, 0.48f),
-            floatArrayOf(0.14f, 0.84f, 1.0f),
-            floatArrayOf(1.0f, 0.62f, 0.14f),
-            floatArrayOf(0.76f, 0.24f, 1.0f),
-            floatArrayOf(0.18f, 0.96f, 0.62f)
+            floatArrayOf(1.0f, 0.22f, 0.44f), // тёплый токийский красный/розовый
+            floatArrayOf(0.16f, 0.78f, 1.0f), // чистый циан
+            floatArrayOf(1.0f, 0.64f, 0.18f), // тёплый янтарь
+            floatArrayOf(0.20f, 0.92f, 0.60f),// изумруд
+            floatArrayOf(0.95f, 0.82f, 0.45f) // золотой
         )
 
-        val rnd = Random(2026)
+        val rnd = Random(2027)
         var placed = 0
         var tries = 0
-        while (placed < 320 && tries < 5200) {
+        while (placed < 430 && tries < 7500) {
             tries++
             val x: Float
             val z: Float
@@ -511,85 +690,113 @@ object CityBuilder {
             if (nearRoad) {
                 refSeg = rnd.nextInt(t.n)
                 val side = if (rnd.nextBoolean()) 1f else -1f
-                val off = w + 18f + rnd.nextFloat() * 78f
+                val off = t.halfWidth[refSeg] + 18f + rnd.nextFloat() * 72f
                 x = t.cx[refSeg] + t.lx(refSeg) * side * off
                 z = t.cz[refSeg] + t.lz(refSeg) * side * off
             } else {
-                x = (rnd.nextFloat() * 2f - 1f) * 920f
-                z = (rnd.nextFloat() * 2f - 1f) * 920f
+                x = -520f + rnd.nextFloat() * 1450f
+                z = -580f + rnd.nextFloat() * 1320f
                 refSeg = t.nearest(x, z)
             }
 
+            // Находим точную ближайшую точку трассы и проверяем безопасный зазор (чтобы ничего не залезло на шпильки/мост!)
+            var nearestSeg = refSeg
+            var nearestDist2 = Float.MAX_VALUE
+            for (k in 0 until t.n step 2) {
+                val dx = x - t.cx[k]
+                val dz = z - t.cz[k]
+                val d2 = dx * dx + dz * dz
+                if (d2 < nearestDist2) {
+                    nearestDist2 = d2
+                    nearestSeg = k
+                }
+            }
+            val secType = t.section[nearestSeg]
+
+            // 8 разных архитектурных архетипов, адаптированных под характер секции A / B / C!
+            val roll = rnd.nextFloat()
             val archetype = when {
-                !nearRoad && rnd.nextFloat() < 0.22f -> 5
-                rnd.nextFloat() < 0.28f -> 0
-                rnd.nextFloat() < 0.52f -> 1
-                rnd.nextFloat() < 0.74f -> 2
-                rnd.nextFloat() < 0.90f -> 3
-                else -> 4
+                !nearRoad && roll < 0.18f -> 5              // знаковая высотная башня горизонта
+                secType == 0 && roll < 0.40f -> 0           // Синдзюку стеклянный небоскрёб
+                secType == 0 && roll < 0.65f -> 6           // хай-тек башня Роппонги / Гинза
+                secType == 1 && roll < 0.34f -> 7           // плотная городская застройка Showa / Izakaya
+                secType == 1 && roll < 0.60f -> 2           // японский жилой Mansion с балконами
+                roll < 0.24f -> 0
+                roll < 0.44f -> 1                           // коммерческая башня Сибуи с 3D вывесками
+                roll < 0.58f -> 2
+                roll < 0.72f -> 3                           // широкий ТЦ с крышным билбордом
+                roll < 0.84f -> 4                           // узкий pencil-building с вертикальным неоном
+                roll < 0.94f -> 6                           // хай-тек башня со скошенной крышей и небесным мостом
+                else -> 7
             }
 
             val bw: Float
             val bd: Float
             val bh: Float
             when (archetype) {
-                0 -> { bw = 18f + rnd.nextFloat() * 18f; bd = 18f + rnd.nextFloat() * 18f; bh = 55f + rnd.nextFloat() * 105f }
-                1 -> { bw = 14f + rnd.nextFloat() * 14f; bd = 14f + rnd.nextFloat() * 14f; bh = 28f + rnd.nextFloat() * 54f }
-                2 -> { bw = 15f + rnd.nextFloat() * 16f; bd = 12f + rnd.nextFloat() * 12f; bh = 24f + rnd.nextFloat() * 44f }
-                3 -> { bw = 24f + rnd.nextFloat() * 18f; bd = 16f + rnd.nextFloat() * 14f; bh = 16f + rnd.nextFloat() * 24f }
-                4 -> { bw = 8.5f + rnd.nextFloat() * 4.5f; bd = 9.5f + rnd.nextFloat() * 5.0f; bh = 26f + rnd.nextFloat() * 38f }
-                else -> { bw = 22f + rnd.nextFloat() * 14f; bd = 22f + rnd.nextFloat() * 14f; bh = 115f + rnd.nextFloat() * 85f }
+                0 -> { bw = 18f + rnd.nextFloat() * 18f; bd = 18f + rnd.nextFloat() * 18f; bh = 58f + rnd.nextFloat() * 110f }
+                1 -> { bw = 14f + rnd.nextFloat() * 14f; bd = 14f + rnd.nextFloat() * 14f; bh = 30f + rnd.nextFloat() * 52f }
+                2 -> { bw = 15f + rnd.nextFloat() * 15f; bd = 12f + rnd.nextFloat() * 11f; bh = 24f + rnd.nextFloat() * 44f }
+                3 -> { bw = 22f + rnd.nextFloat() * 16f; bd = 15f + rnd.nextFloat() * 13f; bh = 16f + rnd.nextFloat() * 24f }
+                4 -> { bw = 8.5f + rnd.nextFloat() * 4.5f; bd = 9.5f + rnd.nextFloat() * 5.0f; bh = 28f + rnd.nextFloat() * 38f }
+                5 -> { bw = 22f + rnd.nextFloat() * 14f; bd = 22f + rnd.nextFloat() * 14f; bh = 115f + rnd.nextFloat() * 88f }
+                6 -> { bw = 16f + rnd.nextFloat() * 14f; bd = 15f + rnd.nextFloat() * 14f; bh = 46f + rnd.nextFloat() * 76f }
+                else -> { bw = 12f + rnd.nextFloat() * 12f; bd = 11f + rnd.nextFloat() * 10f; bh = 14f + rnd.nextFloat() * 22f }
             }
 
-            val need = w + 10.5f + 0.78f * max(bw, bd)
-            var ok = true
-            var nearestTrackSeg = refSeg
-            var nearestDist2 = Float.MAX_VALUE
-            for (k in 0 until t.n step 2) {
-                val dx = x - t.cx[k]
-                val dz = z - t.cz[k]
-                val d2 = dx * dx + dz * dz
-                if (d2 < need * need) { ok = false; break }
-                if (d2 < nearestDist2) { nearestDist2 = d2; nearestTrackSeg = k }
+            // Строгая проверка зазора до ВСЕХ сегментов трассы (учитывает переменную ширину + запас на вывески!)
+            val minSafeDist = t.halfWidth[nearestSeg] + 11.5f + 0.78f * max(bw, bd)
+            if (nearestDist2 < minSafeDist * minSafeDist) continue
+            // Дополнительная проверка по соседним сегментам (избегаем нахлёста на соседнюю ветку шпильки)
+            var clearAll = true
+            for (k in 0 until t.n step 4) {
+                val dx = x - t.cx[k]; val dz = z - t.cz[k]
+                val req = t.halfWidth[k] + 10.5f + 0.75f * max(bw, bd)
+                if (dx * dx + dz * dz < req * req) { clearAll = false; break }
             }
-            if (!ok) continue
+            if (!clearAll) continue
 
-            val ch = (nearestTrackSeg / segsPerChunk).coerceIn(0, NUM_CHUNKS - 1)
-            val concB = batch(ch, WorldMaterialType.CONCRETE)
-            val neonB = batch(ch, WorldMaterialType.NEON_SIGN)
-            val emiB = batch(ch, WorldMaterialType.EMISSIVE_FIXTURE)
-            val beaconB = batch(ch, WorldMaterialType.AVIATION_BEACON)
+            val ch = (nearestSeg / segsPerChunk).coerceIn(0, NUM_CHUNKS - 1)
+            val concB = mainB(ch, WorldMaterialType.CONCRETE)
+            val concDet = detB(ch, WorldMaterialType.CONCRETE)
+            val neonB = mainB(ch, WorldMaterialType.NEON_SIGN)
+            val emiB = mainB(ch, WorldMaterialType.EMISSIVE_FIXTURE)
+            val beaconB = mainB(ch, WorldMaterialType.AVIATION_BEACON)
 
             val facadeMat = when (archetype) {
                 0, 5 -> WorldMaterialType.GLASS_TOWER
                 1, 3, 4 -> WorldMaterialType.COMMERCIAL_TOWER
-                else -> WorldMaterialType.RESIDENTIAL_TOWER
+                2 -> WorldMaterialType.RESIDENTIAL_TOWER
+                6 -> WorldMaterialType.TECH_TOWER
+                else -> WorldMaterialType.SHOWA_BLOCK
             }
-            val bodyB = batch(ch, facadeMat)
+            val bodyB = mainB(ch, facadeMat)
 
-            val uvOffX = rnd.nextFloat()
-            val uvOffY = rnd.nextFloat()
+            val uvOffX = rnd.nextFloat() * 4f
+            val uvOffY = rnd.nextFloat() * 4f
             val uvScale = when (facadeMat) {
-                WorldMaterialType.GLASS_TOWER -> 0.032f
-                WorldMaterialType.COMMERCIAL_TOWER -> 0.042f
-                else -> 0.046f
+                WorldMaterialType.GLASS_TOWER -> 0.030f
+                WorldMaterialType.TECH_TOWER -> 0.034f
+                WorldMaterialType.COMMERCIAL_TOWER -> 0.040f
+                WorldMaterialType.RESIDENTIAL_TOWER -> 0.044f
+                else -> 0.052f
             }
 
-            val toRoadX = t.cx[nearestTrackSeg] - x
-            val toRoadZ = t.cz[nearestTrackSeg] - z
+            val toRoadX = t.cx[nearestSeg] - x
+            val toRoadZ = t.cz[nearestSeg] - z
             val toRoadLen = max(0.01f, sqrt(toRoadX * toRoadX + toRoadZ * toRoadZ))
             val dirRX = toRoadX / toRoadLen
             val dirRZ = toRoadZ / toRoadLen
             val faceRoadYaw = atan2(dirRX, dirRZ)
-            val isFrontRow = toRoadLen < 72f
+            val isFrontRow = toRoadLen < 68f
 
             var topY = bh
             var topW = bw
             var topD = bd
 
-            // Нижний стилобат и карниз
-            val podH = 6.5f + rnd.nextFloat() * 4.5f
-            if (archetype != 4) {
+            // Нижний стилобат с выступающим карнизом
+            val podH = 6.0f + rnd.nextFloat() * 4.5f
+            if (archetype != 4 && archetype != 7) {
                 bodyB.boxWorldUv(x, podH * 0.5f, z, bw * 1.12f, podH, bd * 1.12f, uvScale, uvOffX, uvOffY)
                 concB.boxWorldUv(x, podH + 0.4f, z, bw * 1.16f, 0.8f, bd * 1.16f, 0.12f)
             }
@@ -599,20 +806,23 @@ object CityBuilder {
 
             when (archetype) {
                 0 -> {
+                    // Стеклянный небоскрёб Синдзюку: угловые структурные пилоны + асимметричный верхний ярус + светящаяся корона
                     for (sx in floatArrayOf(-1f, 1f)) {
                         for (sz in floatArrayOf(-1f, 1f)) {
-                            concB.boxWorldUv(x + sx * bw * 0.5f, bh * 0.5f, z + sz * bd * 0.5f, 1.2f, bh, 1.2f, 0.1f)
+                            concB.boxWorldUv(x + sx * bw * 0.5f, bh * 0.5f, z + sz * bd * 0.5f, 1.3f, bh, 1.3f, 0.10f)
                         }
                     }
-                    concB.boxWorldUv(x, bh * 0.45f, z, bw + 0.9f, 1.1f, bd + 0.9f, 0.1f)
-                    val tier1H = 16f + rnd.nextFloat() * 24f
-                    topW = bw * 0.72f; topD = bd * 0.72f
-                    bodyB.boxWorldUv(x, bh + tier1H * 0.5f, z, topW, tier1H, topD, uvScale, uvOffX + 0.2f, uvOffY)
+                    concB.boxWorldUv(x, bh * 0.48f, z, bw + 1.0f, 1.2f, bd + 1.0f, 0.10f)
+                    val tier1H = 18f + rnd.nextFloat() * 26f
+                    topW = bw * 0.70f; topD = bd * 0.70f
+                    val shiftX = (rnd.nextFloat() - 0.5f) * (bw - topW) * 0.6f
+                    bodyB.boxWorldUv(x + shiftX, bh + tier1H * 0.5f, z, topW, tier1H, topD, uvScale, uvOffX + 0.3f, uvOffY)
                     topY = bh + tier1H
-                    val crownCol = if (rnd.nextBoolean()) 0.65f else 0.85f
-                    emiB.emissiveBox(x, topY + 0.9f, z, topW * 0.98f, 0.65f, topD * 0.98f, crownCol)
+                    val crownCol = if (rnd.nextBoolean()) 0.65f else 0.45f
+                    emiB.emissiveBox(x + shiftX, topY + 0.9f, z, topW * 0.98f, 0.55f, topD * 0.98f, crownCol)
                 }
                 1 -> {
+                    // Коммерческая башня Сибуи: межэтажные плиты + вертикальные 3D неоновые вывески на кронштейнах
                     val ledges = (bh / 14f).toInt().coerceIn(2, 5)
                     for (l in 1..ledges) {
                         val ly = bh * l.toFloat() / (ledges + 1)
@@ -621,98 +831,127 @@ object CityBuilder {
                     val signCount = if (isFrontRow) 2 + rnd.nextInt(2) else 1
                     for (sc in 0 until signCount) {
                         val signIdx = 8 + rnd.nextInt(8)
-                        val sH = 8.5f + rnd.nextFloat() * 9.5f
-                        val sW = 2.3f + rnd.nextFloat() * 1.2f
-                        val sy = podH + 6f + rnd.nextFloat() * max(2f, bh - podH - sH - 3f)
-                        val sideJitter = (sc - 0.5f) * (bw * 0.35f)
+                        val sH = 8.0f + rnd.nextFloat() * 9.0f
+                        val sW = 2.2f + rnd.nextFloat() * 1.1f
+                        val sy = podH + 5.5f + rnd.nextFloat() * max(2f, bh - podH - sH - 3f)
+                        val sideJitter = (sc - 0.5f) * (bw * 0.34f)
                         val perpX = -dirRZ; val perpZ = dirRX
-                        val distOut = max(bw, bd) * 0.54f + 1.6f
+                        val distOut = max(bw, bd) * 0.54f + 1.5f
                         val sx = x + dirRX * distOut + perpX * sideJitter
                         val sz = z + dirRZ * distOut + perpZ * sideJitter
-                        concB.rotatedBox(sx - dirRX * 1.0f, sy + sH * 0.3f, sz - dirRZ * 1.0f, 0.25f, 0.25f, 2.2f, faceRoadYaw)
-                        concB.rotatedBox(sx - dirRX * 1.0f, sy - sH * 0.3f, sz - dirRZ * 1.0f, 0.25f, 0.25f, 2.2f, faceRoadYaw)
-                        addNeonSignBox(neonB, sx, sy, sz, sW, sH, 0.45f, faceRoadYaw, signIdx)
+                        concDet.rotatedBox(sx - dirRX * 0.95f, sy + sH * 0.3f, sz - dirRZ * 0.95f, 0.24f, 0.24f, 2.0f, faceRoadYaw)
+                        concDet.rotatedBox(sx - dirRX * 0.95f, sy - sH * 0.3f, sz - dirRZ * 0.95f, 0.24f, 0.24f, 2.0f, faceRoadYaw)
+                        addNeonSignBox(neonB, sx, sy, sz, sW, sH, 0.44f, faceRoadYaw, signIdx)
                         if (isFrontRow && sc == 0) {
                             val nc = neonPalette[signIdx % neonPalette.size]
-                            neonLights.add(WorldNeonLight(sx + dirRX * 1.5f, sy.coerceAtMost(24f), sz + dirRZ * 1.5f, nc[0], nc[1], nc[2]))
+                            neonLights.add(WorldPointLight(sx + dirRX * 1.5f, sy.coerceAtMost(22f), sz + dirRZ * 1.5f, nc[0], nc[1], nc[2]))
                         }
                     }
                 }
                 2 -> {
+                    // Японский жилой дом (Mansion): вынесенная лестничная шахта + 3D плиты балконов + бак на крыше
                     val shaftW = bw * 0.28f; val shaftD = bd * 0.36f
-                    concB.boxWorldUv(x + bw * 0.5f + shaftW * 0.4f, (bh + 4f) * 0.5f, z, shaftW, bh + 4f, shaftD, 0.1f)
-                    for (l in 1..3) {
-                        val ly = bh * l * 0.25f
-                        concB.boxWorldUv(x, ly, z, bw + 1.3f, 0.45f, bd + 1.3f, 0.14f)
+                    concB.boxWorldUv(x + bw * 0.5f + shaftW * 0.4f, (bh + 4f) * 0.5f, z, shaftW, bh + 4f, shaftD, 0.10f)
+                    val floors = (bh / 6.5f).toInt().coerceIn(3, 7)
+                    for (l in 1..floors) {
+                        val ly = bh * l.toFloat() / (floors + 1)
+                        concDet.boxWorldUv(x, ly, z, bw + 1.4f, 0.38f, bd + 1.4f, 0.14f)
                     }
-                    concB.boxWorldUv(x - bw * 0.22f, bh + 2.6f, z + bd * 0.18f, 3.8f, 4.2f, 3.8f, 0.15f)
+                    concDet.boxWorldUv(x - bw * 0.22f, bh + 2.5f, z + bd * 0.18f, 3.6f, 4.0f, 3.6f, 0.15f)
                 }
                 3 -> {
+                    // Широкий ТЦ с вертикальными пилястрами, карнизом и крышным рекламным щитом на ферме
                     for (f in -2..2) {
                         concB.boxWorldUv(x + f * (bw * 0.2f), bh * 0.5f, z + bd * 0.52f, 0.8f, bh, 0.9f, 0.12f)
                         concB.boxWorldUv(x + f * (bw * 0.2f), bh * 0.5f, z - bd * 0.52f, 0.8f, bh, 0.9f, 0.12f)
                     }
-                    emiB.emissiveBox(x, bh + 0.5f, z, bw * 1.02f, 0.55f, bd * 1.02f, if (rnd.nextBoolean()) 0.65f else 0.45f)
+                    emiB.emissiveBox(x, bh + 0.5f, z, bw * 1.02f, 0.50f, bd * 1.02f, if (rnd.nextBoolean()) 0.65f else 0.45f)
                     val signIdx = rnd.nextInt(8)
-                    val bbW = min(bw, 20f) * 0.88f
-                    val bbH = 8.5f + rnd.nextFloat() * 4.5f
+                    val bbW = min(bw, 19f) * 0.88f
+                    val bbH = 8.0f + rnd.nextFloat() * 4.5f
                     val bbY = bh + 2.5f + bbH * 0.5f
-                    concB.rotatedBox(x - dirRZ * bbW * 0.35f, bh + 2.4f, z + dirRX * bbW * 0.35f, 0.5f, 4.8f, 0.5f, faceRoadYaw)
-                    concB.rotatedBox(x + dirRZ * bbW * 0.35f, bh + 2.4f, z - dirRX * bbW * 0.35f, 0.5f, 4.8f, 0.5f, faceRoadYaw)
-                    addNeonSignBox(neonB, x, bbY, z, bbW, bbH, 0.7f, faceRoadYaw, signIdx)
+                    concDet.rotatedBox(x - dirRZ * bbW * 0.35f, bh + 2.4f, z + dirRX * bbW * 0.35f, 0.5f, 4.8f, 0.5f, faceRoadYaw)
+                    concDet.rotatedBox(x + dirRZ * bbW * 0.35f, bh + 2.4f, z - dirRX * bbW * 0.35f, 0.5f, 4.8f, 0.5f, faceRoadYaw)
+                    addNeonSignBox(neonB, x, bbY, z, bbW, bbH, 0.68f, faceRoadYaw, signIdx)
                     if (isFrontRow) {
                         val nc = neonPalette[signIdx % neonPalette.size]
-                        neonLights.add(WorldNeonLight(x + dirRX * 5f, bbY.coerceAtMost(28f), z + dirRZ * 5f, nc[0], nc[1], nc[2]))
+                        neonLights.add(WorldPointLight(x + dirRX * 5f, bbY.coerceAtMost(26f), z + dirRZ * 5f, nc[0], nc[1], nc[2]))
                     }
                 }
                 4 -> {
+                    // Узкий токийский pencil-building с вертикальной вывеской и выносным каркасом
                     val signIdx = 8 + rnd.nextInt(8)
                     val sH = bh * 0.62f
                     val sx = x + dirRX * (max(bw, bd) * 0.56f + 1.0f)
                     val sz = z + dirRZ * (max(bw, bd) * 0.56f + 1.0f)
-                    addNeonSignBox(neonB, sx, bh * 0.56f, sz, 2.5f, sH, 0.5f, faceRoadYaw, signIdx)
-                    emiB.emissiveBox(x, bh + 1.0f, z, bw * 0.92f, 0.5f, bd * 0.92f, 0.85f)
+                    addNeonSignBox(neonB, sx, bh * 0.56f, sz, 2.4f, sH, 0.48f, faceRoadYaw, signIdx)
+                    emiB.emissiveBox(x, bh + 0.9f, z, bw * 0.92f, 0.45f, bd * 0.92f, 0.85f)
                     if (isFrontRow) {
                         val nc = neonPalette[signIdx % neonPalette.size]
-                        neonLights.add(WorldNeonLight(sx + dirRX * 1.5f, (bh * 0.45f).coerceAtMost(24f), sz + dirRZ * 1.5f, nc[0], nc[1], nc[2]))
+                        neonLights.add(WorldPointLight(sx + dirRX * 1.5f, (bh * 0.45f).coerceAtMost(22f), sz + dirRZ * 1.5f, nc[0], nc[1], nc[2]))
                     }
                 }
-                else -> {
-                    val t1H = 26f + rnd.nextFloat() * 24f
+                5 -> {
+                    // Знаковая 3-ярусная башня горизонта с подсветкой вертикальных рёбер
+                    val t1H = 26f + rnd.nextFloat() * 22f
                     val t1W = bw * 0.72f; val t1D = bd * 0.72f
                     bodyB.boxWorldUv(x, bh + t1H * 0.5f, z, t1W, t1H, t1D, uvScale, uvOffX, uvOffY)
                     val t2H = 18f + rnd.nextFloat() * 18f
                     topW = bw * 0.46f; topD = bd * 0.46f
-                    bodyB.boxWorldUv(x, bh + t1H + t2H * 0.5f, z, topW, t2H, topD, uvScale, uvOffX + 0.3f, uvOffY)
+                    bodyB.boxWorldUv(x, bh + t1H + t2H * 0.5f, z, topW, t2H, topD, uvScale, uvOffX + 0.4f, uvOffY)
                     topY = bh + t1H + t2H
-                    emiB.emissiveBox(x, topY * 0.5f, z + topD * 0.52f, 0.55f, topY * 0.92f, 0.55f, 0.65f)
-                    emiB.emissiveBox(x, topY * 0.5f, z - topD * 0.52f, 0.55f, topY * 0.92f, 0.55f, 0.65f)
-                    emiB.emissiveBox(x, topY + 0.9f, z, topW * 1.02f, 0.8f, topD * 1.02f, 0.85f)
+                    emiB.emissiveBox(x, topY * 0.5f, z + topD * 0.52f, 0.50f, topY * 0.92f, 0.50f, 0.65f)
+                    emiB.emissiveBox(x, topY * 0.5f, z - topD * 0.52f, 0.50f, topY * 0.92f, 0.50f, 0.65f)
+                    emiB.emissiveBox(x, topY + 0.9f, z, topW * 1.02f, 0.75f, topD * 1.02f, 0.85f)
+                }
+                6 -> {
+                    // Хай-тек башня Роппонги / Гинза: боковое крыло + ребристые жалюзи + вертолётная площадка
+                    val wingH = bh * 0.62f
+                    val wingW = bw * 0.55f; val wingD = bd * 0.68f
+                    bodyB.boxWorldUv(x + bw * 0.55f, wingH * 0.5f, z, wingW, wingH, wingD, uvScale, uvOffX + 0.6f, uvOffY)
+                    concB.boxWorldUv(x + bw * 0.55f, wingH + 0.5f, z, wingW + 0.6f, 1.0f, wingD + 0.6f, 0.12f)
+                    // Светящиеся акцентные полосы на крыше (вертолётная площадка / карниз)
+                    emiB.emissiveBox(x, bh + 1.2f, z, topW * 0.85f, 0.35f, topD * 0.85f, 0.25f)
+                }
+                else -> {
+                    // Плотный городской квартал Showa / Izakaya: козырёк первого этажа + вывеска над входом + блоки AC
+                    val awningX = x + dirRX * (max(bw, bd) * 0.52f + 0.9f)
+                    val awningZ = z + dirRZ * (max(bw, bd) * 0.52f + 0.9f)
+                    concDet.rotatedBox(awningX, 4.2f, awningZ, min(bw, bd) * 0.85f, 0.35f, 2.2f, faceRoadYaw)
+                    val signIdx = rnd.nextInt(8)
+                    addNeonSignBox(neonB, awningX, 6.2f, awningZ, min(bw, bd) * 0.72f, 2.6f, 0.4f, faceRoadYaw, signIdx)
+                    if (isFrontRow && rnd.nextFloat() < 0.65f) {
+                        val nc = neonPalette[signIdx % neonPalette.size]
+                        neonLights.add(WorldPointLight(awningX + dirRX * 2f, 6.2f, awningZ + dirRZ * 2f, nc[0], nc[1], nc[2]))
+                    }
                 }
             }
 
-            // Парапет, технический пентхаус и шпиль с маячком
-            concB.boxWorldUv(x, topY + 0.75f, z, topW + 0.5f, 1.5f, topD + 0.5f, 0.14f)
+            // Крышное оборудование: парапет, пентхаус, чиллеры / вентиляционные блоки и шпиль
+            concB.boxWorldUv(x, topY + 0.72f, z, topW + 0.5f, 1.45f, topD + 0.5f, 0.14f)
             val pentW = topW * 0.42f; val pentD = topD * 0.42f
-            val pentH = 3.0f + rnd.nextFloat() * 3.8f
-            concB.boxWorldUv(x + topW * 0.12f, topY + pentH * 0.5f, z - topD * 0.1f, pentW, pentH, pentD, 0.14f)
+            val pentH = 3.0f + rnd.nextFloat() * 3.6f
+            concDet.boxWorldUv(x + topW * 0.12f, topY + pentH * 0.5f, z - topD * 0.1f, pentW, pentH, pentD, 0.14f)
+            // Дополнительные блоки кондиционеров / чиллеров на крыше (детальный слой LOD)
+            concDet.boxWorldUv(x - topW * 0.22f, topY + 1.6f, z + topD * 0.2f, topW * 0.22f, 1.8f, topD * 0.18f, 0.16f)
 
-            if (topY > 62f) {
+            if (topY > 64f) {
                 val spireH = 14f + rnd.nextFloat() * 24f
-                concB.boxWorldUv(x, topY + spireH * 0.5f, z, 0.55f, spireH, 0.55f, 0.15f)
-                beaconB.emissiveBox(x, topY + spireH + 0.7f, z, 1.1f, 1.1f, 1.1f, 0.85f)
+                concDet.boxWorldUv(x, topY + spireH * 0.5f, z, 0.52f, spireH, 0.52f, 0.15f)
+                beaconB.emissiveBox(x, topY + spireH + 0.7f, z, 1.05f, 1.05f, 1.05f, 0.85f)
             }
 
             placed++
         }
 
+        // Собираем 32 пространственных сектора с AABB для Frustum Culling
         val chunks = ArrayList<WorldChunk>(NUM_CHUNKS)
         for (ch in 0 until NUM_CHUNKS) {
-            val batches = ArrayList<WorldMeshBatch>(WorldMaterialType.values().size)
+            val batches = ArrayList<WorldMeshBatch>(matCount * 2)
             var mnX = Float.POSITIVE_INFINITY; var mnY = Float.POSITIVE_INFINITY; var mnZ = Float.POSITIVE_INFINITY
             var mxX = Float.NEGATIVE_INFINITY; var mxY = Float.NEGATIVE_INFINITY; var mxZ = Float.NEGATIVE_INFINITY
-            for (mat in WorldMaterialType.values()) {
-                val built = chunkBuilders[ch][mat.id].buildBatch(mat)
+
+            fun addBuilt(built: WorldMeshBatch?) {
                 if (built != null) {
                     batches.add(built)
                     if (built.aabb.minX < mnX) mnX = built.aabb.minX
@@ -723,11 +962,17 @@ object CityBuilder {
                     if (built.aabb.maxZ > mxZ) mxZ = built.aabb.maxZ
                 }
             }
+
+            for (mat in WorldMaterialType.values()) {
+                addBuilt(mainBuilders[ch][mat.id].buildBatch(mat, isDetailOnly = false))
+                addBuilt(detailBuilders[ch][mat.id].buildBatch(mat, isDetailOnly = true))
+            }
             if (batches.isNotEmpty()) {
                 chunks.add(WorldChunk(ch, batches, Aabb(mnX, mnY, mnZ, mxX, mxY, mxZ)))
             }
         }
 
+        // Тёмная городская подложка
         val groundBuilder = WorldBatchBuilder()
         groundBuilder.quadUv(
             -3200f, -0.18f, -3200f, 0f, 0f,
@@ -738,7 +983,7 @@ object CityBuilder {
         )
         val groundMesh = groundBuilder.buildBatch(WorldMaterialType.CONCRETE)!!.mesh
 
-        return CityWorld(chunks, groundMesh, neonLights)
+        return CityWorld(chunks, groundMesh, streetLamps, neonLights)
     }
 
     private fun addNeonSignBox(
@@ -756,6 +1001,32 @@ object CityBuilder {
         builder.rotatedBox(
             cx, cy, cz, w, h, depth, yawRad,
             atlasU0 = u0, atlasV0 = v0, atlasU1 = u1, atlasV1 = v1
+        )
+    }
+
+    /** Лицевая панель из 2x4 атласа gantrySignAtlas (слоты 0..7). */
+    private fun addRoadSignFace(
+        builder: WorldBatchBuilder,
+        cx: Float, cy: Float, cz: Float,
+        rightX: Float, rightZ: Float,
+        nx: Float, nz: Float,
+        halfW: Float, halfH: Float,
+        slotIndex: Int
+    ) {
+        val idx = ((slotIndex % 8) + 8) % 8
+        val au0 = (idx % 2) * 0.5f + 0.004f
+        val av0 = (idx / 2) * 0.25f + 0.004f
+        val au1 = au0 + 0.492f
+        val av1 = av0 + 0.242f
+
+        val lx = cx + rightX * halfW; val lz = cz + rightZ * halfW
+        val rx = cx - rightX * halfW; val rz = cz - rightZ * halfW
+        builder.quadUv(
+            lx, cy - halfH, lz, au0, av1,
+            rx, cy - halfH, rz, au1, av1,
+            rx, cy + halfH, rz, au1, av0,
+            lx, cy + halfH, lz, au0, av0,
+            nx, 0f, nz
         )
     }
 }

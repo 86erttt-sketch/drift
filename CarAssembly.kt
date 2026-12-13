@@ -34,7 +34,7 @@ class CarAssembly private constructor(
 ) {
     val wheelMounts: List<WheelMountSpec> = wheelRigs.map { it.mountSpec }
 
-    fun syncFromPhysics(vehicle: VehiclePhysics, braking: Boolean, headlightsOn: Boolean = true) {
+    fun syncFromPhysics(vehicle: VehiclePhysics, braking: Boolean, reversing: Boolean = false, headlightsOn: Boolean = true) {
         // 1. Кузов напрямую из 6-DOF физического солвера
         rootNode.setPosition(vehicle.x, vehicle.y, vehicle.z)
         rootNode.setRotationDeg(
@@ -59,15 +59,20 @@ class CarAssembly private constructor(
             rig.spinNode.setRotationDeg(spinDeg, 0f, 0f)
         }
 
-        // 3. Динамическая оптика (откалибрована под HDR Bloom и ночную сцену)
-        val headLevel = if (headlightsOn) 2.45f else 0.0f
-        setGroupEmissive(headlightsGroup, headLevel, 0.94f, 0.97f, 1.0f)
+        // 3. Динамическая оптика (откалибрована под контролируемый HDR Bloom и ночную сцену)
+        val headLevel = if (headlightsOn) 2.60f else 0.0f
+        setGroupEmissive(headlightsGroup, headLevel, 0.92f, 0.96f, 1.0f)
 
-        val tailLevel = if (headlightsOn) 1.05f else 0.0f
-        setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.06f, 0.03f)
+        if (reversing) {
+            // Белый свет заднего хода в сочетании с габаритами
+            setGroupEmissive(taillightsGroup, 1.65f, 0.96f, 0.88f, 0.82f)
+        } else {
+            val tailLevel = if (headlightsOn) 1.15f else 0.0f
+            setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.05f, 0.025f)
+        }
 
-        val brakeLevel = if (braking) 3.10f else 0.42f
-        setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.035f, 0.015f)
+        val brakeLevel = if (braking) 3.35f else 0.42f
+        setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.03f, 0.015f)
 
         // 4. Обновляем мировые матрицы иерархии (без аллокаций)
         rootNode.updateWorldMatrices(null, false)
@@ -311,9 +316,9 @@ class CarAssembly private constructor(
             // Точная настройка материалов S15 под ночное освещение
             when {
                 lower.contains("mm_ext") -> {
-                    // Кузов Active Red: глубокий металлик + двойной глянцевый лак (clearcoat)
-                    mat.metallic = 0.38f
-                    mat.roughness = 0.16f
+                    // Кузов Active Red: глубокий японский металлик + зеркальный clearcoat лак
+                    mat.metallic = 0.44f
+                    mat.roughness = 0.15f
                     mat.clearcoat = 1.0f
                     mat.ignoreTextureAlpha = true
                 }

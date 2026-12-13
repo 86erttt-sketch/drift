@@ -28,12 +28,13 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private val driftEffects = DriftEffects()
 
     private var cityTextures: CityTextures? = null
+    private var activeTexTier = -1
     private var cityWorld: CityWorld? = null
     private var carAssembly: CarAssembly? = null
     private var loadError: String? = null
     private var skyVao = 0
 
-    // Шейдер мира (текстурированный мокрый асфальт, фасады Токио, неоновые вывески, указатели)
+    // Шейдер мира (реалистичный асфальт без фиолетовых пятен, читаемые указатели, 5 фасадов с рандомизацией)
     private var worldProg = 0
     private var wVP = 0
     private var wCam = 0
@@ -43,7 +44,11 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private var wAux = 0
     private var wWetEnabled = 0
     private var wHdr = 0
+    private var wTunnelFactor = 0
+    private var wLampCount = 0
+    private var wNeonCount = 0
     private var wLamps = 0
+    private var wLampCols = 0
     private var wNeonPos = 0
     private var wNeonCol = 0
     private var wHeadL = 0
@@ -51,13 +56,19 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private var wHeadDir = 0
     private var wTailPos = 0
     private var wBrake = 0
+    private var wReverse = 0
 
-    // Шейдер GLB-модели Nissan Silvia S15 (GGX PBR + Clearcoat + динамические отражения города и неона)
+    // Шейдер Nissan Silvia S15 (двухслойный GGX PBR + Clearcoat + процедурный Tokyo IBL)
     private var modelProg = 0
     private var mVP = 0
     private var mModel = 0
     private var mCam = 0
+    private var mLampCount = 0
+    private var mNeonCount = 0
+    private var mQualityTier = 0
+    private var mTunnelFactor = 0
     private var mLamps = 0
+    private var mLampCols = 0
     private var mNeonPos = 0
     private var mNeonCol = 0
     private var mTex = 0
@@ -73,7 +84,7 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private var mEmissive = 0
     private var mHdr = 0
 
-    // Шейдер процедурного ночного неба
+    // Шейдер ночного неба Токио (нейтральная полночная палитра без фиолетового перекоса)
     private var skyProg = 0
     private var uSkyFwd = 0
     private var uSkyRight = 0
@@ -86,9 +97,12 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private val proj = FloatArray(16)
     private val view = FloatArray(16)
     private val vp = FloatArray(16)
-    private val lampBuf = FloatArray(18)      // 6 ближайших фонарей * 3
-    private val neonPosBuf = FloatArray(6)    // 2 ближайших неоновых источника * 3
-    private val neonColBuf = FloatArray(6)    // 2 цвета неона * 3
+    private val lampPosBuf = FloatArray(24)   // до 8 ближайших фонарей/LED тоннеля * 3
+    private val lampColBuf = FloatArray(24)   // до 8 цветов фонарей * 3
+    private val neonPosBuf = FloatArray(12)   // до 4 ближайших неонов * 3
+    private val neonColBuf = FloatArray(12)   // до 4 цветов неонов * 3
+    private val pickIdx = IntArray(8)
+    private val pickDist = FloatArray(8)
 
     private var surfaceW = 1
     private var surfaceH = 1
@@ -103,7 +117,7 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     fun pauseSound() = sound.stop()
     fun resumeSound() = sound.start()
 
-    // === 1. ШЕЙДЕР НОЧНОГО НЕБА (ЛУНА, ЗВЕЗДЫ, ОБЛАКА, ГОРОДСКОЕ ЗАРЕВО ТОКИО) ===
+    // === 1. ШЕЙДЕР НОЧНОГО НЕБА (НАТУРАЛЬНЫЙ НОЧНОЙ ТОКИО: ГЛУБОКИЙ ИНДИГО + ТЁПЛОЕ НАТРИЕВОЕ ЗАРЕВО) ===
     private val skyVS = """#version 300 es
 layout(location = 0) in vec2 aPos;
 out vec2 vNdc;
@@ -157,20 +171,21 @@ void main() {
     vec3 dir = normalize(uFwd + uRight * (vNdc.x * uAspect * uTanFov) + uUp * (vNdc.y * uTanFov));
     float y = clamp(dir.y, 0.0, 1.0);
 
-    vec3 zenith = vec3(0.006, 0.012, 0.036);
-    vec3 midSky = vec3(0.020, 0.030, 0.072);
-    vec3 horizon = vec3(0.068, 0.048, 0.098);
-    vec3 cityGlow = vec3(0.16, 0.078, 0.095);
+    // Реалистичное ночное небо Токио: тёмный сине-графитовый зенит + холодный горизонт + лёгкое тёплое зарево города
+    vec3 zenith = vec3(0.005, 0.011, 0.028);
+    vec3 midSky = vec3(0.014, 0.024, 0.052);
+    vec3 horizon = vec3(0.024, 0.032, 0.052);
+    vec3 cityGlow = vec3(0.085, 0.058, 0.038);
 
-    vec3 col = mix(horizon, midSky, pow(y, 0.44));
+    vec3 col = mix(horizon, midSky, pow(y, 0.45));
     col = mix(col, zenith, smoothstep(0.18, 0.85, y));
-    col += cityGlow * exp(-y * 8.5) * 0.65;
+    col += cityGlow * exp(-y * 9.0) * 0.58;
 
     vec3 moonDir = normalize(vec3(-0.32, 0.36, 0.87));
     float mDot = max(dot(dir, moonDir), 0.0);
     float moonDisc = smoothstep(0.9986, 0.9993, mDot);
-    float moonHalo = pow(mDot, 18.0) * 0.16 + pow(mDot, 140.0) * 0.38;
-    col += vec3(0.72, 0.84, 1.0) * moonHalo + vec3(1.35, 1.40, 1.50) * moonDisc;
+    float moonHalo = pow(mDot, 20.0) * 0.14 + pow(mDot, 150.0) * 0.34;
+    col += vec3(0.72, 0.84, 1.0) * moonHalo + vec3(1.25, 1.32, 1.42) * moonDisc;
 
     if (y > 0.06) {
         vec2 starUv = dir.xz / (y + 0.35) * 85.0;
@@ -181,18 +196,18 @@ void main() {
             float d = length(sFrac);
             float twinkle = 0.72 + 0.28 * sin(uTime * (2.0 + rnd * 4.0) + rnd * 50.0);
             float star = smoothstep(0.22, 0.0, d) * twinkle * smoothstep(0.06, 0.28, y);
-            vec3 sCol = (rnd > 0.985) ? vec3(0.75, 0.88, 1.0) : vec3(1.0, 0.94, 0.82);
-            col += sCol * star * 0.95;
+            vec3 sCol = (rnd > 0.985) ? vec3(0.75, 0.88, 1.0) : vec3(1.0, 0.95, 0.84);
+            col += sCol * star * 0.90;
         }
     }
 
     if (y > 0.02) {
         vec2 cUv = dir.xz / (y + 0.16) * 0.65 + vec2(uTime * 0.008, uTime * 0.004);
         float cl = fbm(cUv * 2.2);
-        float cloudMask = smoothstep(0.46, 0.78, cl) * smoothstep(0.02, 0.18, y);
-        vec3 cloudCol = mix(vec3(0.045, 0.045, 0.088), vec3(0.15, 0.16, 0.26), pow(mDot, 4.0));
-        cloudCol += vec3(0.11, 0.055, 0.065) * exp(-y * 4.2);
-        col = mix(col, cloudCol, cloudMask * 0.62);
+        float cloudMask = smoothstep(0.47, 0.78, cl) * smoothstep(0.02, 0.18, y);
+        vec3 cloudCol = mix(vec3(0.028, 0.034, 0.054), vec3(0.11, 0.13, 0.20), pow(mDot, 4.0));
+        cloudCol += vec3(0.075, 0.052, 0.036) * exp(-y * 4.5);
+        col = mix(col, cloudCol, cloudMask * 0.58);
     }
 
     if (uHdr < 0.5) {
@@ -203,7 +218,7 @@ void main() {
 }
 """
 
-    // === 2. ШЕЙДЕР ТЕКСТУРИРОВАННОГО ГОРОДА И МОКРОЙ ДОРОГИ SHUTOKU ===
+    // === 2. ШЕЙДЕР ГОРОДА И РЕАЛИСТИЧНОГО АСФАЛЬТА (ФИКС ФИОЛЕТОВЫХ ПЯТЕН, ЗНАКОВ И ПОВТОРОВ ФАСАДОВ) ===
     private val worldVS = """#version 300 es
 uniform mat4 uVP;
 layout(location = 0) in vec3 aPos;
@@ -233,24 +248,35 @@ uniform sampler2D uAlbedo;
 uniform sampler2D uAux;
 uniform float uWetEnabled;
 uniform float uHdr;
+uniform float uTunnelFactor;
 
-uniform vec3 uLamps[6];
-uniform vec3 uNeonPos[2];
-uniform vec3 uNeonCol[2];
+uniform int uLampCount;
+uniform int uNeonCount;
+uniform vec3 uLamps[8];
+uniform vec3 uLampCols[8];
+uniform vec3 uNeonPos[4];
+uniform vec3 uNeonCol[4];
 uniform vec3 uHeadL;
 uniform vec3 uHeadR;
 uniform vec3 uHeadDir;
 uniform vec3 uTailPos;
 uniform float uBrake;
+uniform float uReverse;
 
 out vec4 outColor;
 
+float hash21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.53);
+    return fract(p.x * p.y);
+}
+
 vec3 decodeFixtureColor(float codeU) {
-    if (codeU < 0.15) return vec3(1.0, 0.78, 0.42);   // тёплый уличный фонарь
+    if (codeU < 0.15) return vec3(1.0, 0.80, 0.48);   // тёплый уличный фонарь / тоннельный LED
     if (codeU < 0.35) return vec3(0.92, 0.96, 1.0);   // белый LED / катафот
-    if (codeU < 0.55) return vec3(1.0, 0.48, 0.08);   // янтарный шеврон / катафот
-    if (codeU < 0.75) return vec3(0.14, 0.85, 1.0);   // неоновый циан
-    return vec3(1.0, 0.14, 0.42);                     // токийский малиновый / маячок
+    if (codeU < 0.55) return vec3(1.0, 0.54, 0.12);   // янтарный катафот / Tokyo Tower
+    if (codeU < 0.75) return vec3(0.16, 0.84, 1.0);   // неоновый циан
+    return vec3(1.0, 0.18, 0.38);                     // токийский красный неон
 }
 
 float headlightBeam(vec3 worldPos, vec3 n, vec3 headPos, vec3 headDir) {
@@ -259,8 +285,8 @@ float headlightBeam(vec3 worldPos, vec3 n, vec3 headPos, vec3 headDir) {
     vec3 dir = toP / max(dist, 0.001);
     float dCos = dot(dir, headDir);
     float core = smoothstep(0.91, 0.985, dCos) * 1.45;
-    float spill = smoothstep(0.76, 0.93, dCos) * 0.55;
-    float att = clamp(1.0 - dist / 88.0, 0.0, 1.0);
+    float spill = smoothstep(0.76, 0.93, dCos) * 0.58;
+    float att = clamp(1.0 - dist / 92.0, 0.0, 1.0);
     att = att * att;
     return (core + spill) * att * max(dot(n, -dir), 0.0);
 }
@@ -272,163 +298,202 @@ void main() {
     vec3 baseCol = vec3(0.1);
     vec3 emiCol = vec3(0.0);
     float specPow = 24.0;
-    float specStr = 0.25;
+    float specStr = 0.22;
     float wetness = 0.0;
 
     if (uMatType == 0) {
-        // МОКРЫЙ ТЕКСТУРИРОВАННЫЙ АСФАЛЬТ SHUTOKU
+        // РЕАЛИСТИЧНЫЙ НОЧНОЙ АСФАЛЬТ SHUTOKU (без фиолетовых пятен и эффекта зеркала по всей дороге!)
         vec3 albTex = texture(uAlbedo, vUv).rgb;
-        baseCol = pow(max(albTex, vec3(0.0)), vec3(2.0));
+        baseCol = pow(max(albTex, vec3(0.0)), vec3(2.05));
 
-        // Карта влажности, микронеровностей и шероховатости в мировых координатах (без повторения узора)
-        vec2 wetUv = vWorld.xz * 0.022;
+        // Многомасштабная карта локальной влажности и микрорельефа
+        vec2 wetUv = vWorld.xz * 0.017;
         vec3 wetSample = texture(uAux, wetUv).rgb;
-        wetness = wetSample.r * uWetEnabled;
+        float wetDetail = texture(uAux, vWorld.xz * 0.053 + vec2(0.37, 0.71)).r;
+        // Внутри тоннелей дорога суше, снаружи — локальные влажные пятна (~22% площади)
+        wetness = clamp(wetSample.r * (0.65 + 0.55 * wetDetail) - 0.12, 0.0, 0.82) * uWetEnabled * (1.0 - uTunnelFactor * 0.65);
+
         float bumpC = wetSample.g;
-        float bumpX = texture(uAux, wetUv + vec2(0.004, 0.0)).g;
-        float bumpZ = texture(uAux, wetUv + vec2(0.0, 0.004)).g;
-        // Лёгкое возмущение нормали асфальта (меньше на зеркальных лужах, сильнее на сухом зерне)
-        float bumpAmt = mix(0.22, 0.03, wetness);
+        float bumpX = texture(uAux, wetUv + vec2(0.003, 0.0)).g;
+        float bumpZ = texture(uAux, wetUv + vec2(0.0, 0.003)).g;
+        float bumpAmt = mix(0.26, 0.04, wetness);
         n = normalize(vec3((bumpC - bumpX) * bumpAmt, 1.0, (bumpC - bumpZ) * bumpAmt));
 
-        // Мокрые участки темнее по альбедо, но резко отражают свет и город
-        baseCol *= mix(1.0, 0.52, wetness);
-        specPow = mix(18.0, 145.0, wetness);
-        specStr = mix(0.24, 2.20, wetness);
+        // Влажные участки слегка темнее по альбедо и отражают источники света (но НЕ фиолетовым пятном!)
+        baseCol *= mix(1.0, 0.64, wetness);
+        float rough = mix(wetSample.b, 0.18, wetness * 0.7);
+        specPow = mix(115.0, 14.0, rough);
+        specStr = mix(1.55, 0.18, rough);
     } else if (uMatType == 1) {
-        // БЕТОН ОТБОЙНИКОВ, ЭСТАКАД, ОПОР И КАРКАСОВ
+        // БЕТОН ОТБОЙНИКОВ, ЭСТАКАД, ОПОР И МОСТА
         vec3 albTex = texture(uAlbedo, vUv).rgb;
-        baseCol = pow(max(albTex, vec3(0.0)), vec3(2.0)) * 0.72;
+        baseCol = pow(max(albTex, vec3(0.0)), vec3(2.0)) * 0.74;
         specPow = 18.0;
-        specStr = 0.18;
-    } else if (uMatType == 2 || uMatType == 3 || uMatType == 4) {
-        // 3 АРХИТЕКТУРНЫХ ФАСАДА ТОКИО (ALBEDO + ОТДЕЛЬНАЯ EMISSIVE КАРТА ОКОН)
+        specStr = 0.16;
+    } else if (uMatType == 2) {
+        // ОБЛИЦОВАННЫЕ ПЛИТКОЙ СТЕНЫ ТОННЕЛЕЙ SHUTOKU C1
+        vec3 albTex = texture(uAlbedo, vUv).rgb;
+        baseCol = pow(max(albTex, vec3(0.0)), vec3(1.95)) * 0.85;
+        specPow = 36.0;
+        specStr = 0.34;
+    } else if (uMatType >= 3 && uMatType <= 7) {
+        // 5 АРХИТЕКТУРНЫХ ФАСАДОВ ТОКИО + МИРОВАЯ РАНДОМИЗАЦИЯ ЗДАНИЙ И ОКОН (НЕТ КЛОНОВ!)
         vec3 albTex = texture(uAlbedo, vUv).rgb;
         baseCol = pow(max(albTex, vec3(0.0)), vec3(2.0));
+
+        // Уникальный сид на каждое здание + этаж (убирает ощущение повторения фасадов!)
+        vec2 bldCell = floor(vWorld.xz * 0.045);
+        float bldSeed = hash21(bldCell);
+        vec3 bldTint = mix(vec3(0.84, 0.88, 0.96), vec3(1.12, 1.05, 0.96), bldSeed);
+        baseCol *= bldTint;
+
         if (abs(n.y) < 0.55) {
             vec3 winEmi = texture(uAux, vUv).rgb;
-            vec3 winLin = pow(max(winEmi, vec3(0.0)), vec3(1.8));
-            // Разная интенсивность по этажам и блокам в мировых координатах
-            float blockMod = 0.78 + 0.38 * sin(vWorld.x * 0.09 + vWorld.z * 0.07 + floor(vWorld.y * 0.14));
-            emiCol = winLin * blockMod * (uMatType == 2 ? 1.55 : 1.35);
+            vec3 winLin = pow(max(winEmi, vec3(0.0)), vec3(1.85));
 
-            // Отражение ночного неба в тёмных стёклах небоскрёбов
-            if (uMatType == 2) {
-                float fres = pow(1.0 - max(dot(n, viewDir), 0.0), 2.6);
-                vec3 skyRefl = mix(vec3(0.03, 0.045, 0.10), vec3(0.14, 0.08, 0.16), fres);
-                baseCol = mix(baseCol, skyRefl, 0.58);
-                specPow = 72.0;
-                specStr = 1.15;
+            // Индивидуальная модуляция освещённости по этажам и офисным секциям в мировых координатах
+            float floorIdx = floor(vWorld.y * 0.27);
+            float winCol = floor((abs(n.x) > 0.5 ? vWorld.z : vWorld.x) * 0.32);
+            float winRnd = hash21(vec2(winCol + bldSeed * 31.0, floorIdx + bldSeed * 17.0));
+            float floorRnd = hash21(vec2(bldSeed * 53.0, floorIdx));
+            // Случайный тёмный технический этаж
+            float techFloorMask = step(0.10, floorRnd);
+            float winActive = smoothstep(0.18, 0.42, winRnd) * techFloorMask;
+            float brightness = 0.55 + 0.70 * hash21(vec2(winCol * 1.3, floorIdx * 2.1 + bldSeed * 9.0));
+
+            // Разнообразие цветовой температуры между зданиями (тёплый / нейтральный / холодный LED)
+            vec3 tempShift = mix(vec3(1.08, 0.96, 0.82), vec3(0.86, 0.98, 1.12), fract(bldSeed * 7.3));
+            float facadeBoost = (uMatType == 3 || uMatType == 6) ? 1.28 : 1.15;
+            emiCol = winLin * tempShift * winActive * brightness * facadeBoost;
+
+            if (uMatType == 3 || uMatType == 6) {
+                float fres = pow(1.0 - max(dot(n, viewDir), 0.0), 2.8);
+                vec3 skyRefl = mix(vec3(0.018, 0.028, 0.056), vec3(0.068, 0.075, 0.098), fres);
+                baseCol = mix(baseCol, skyRefl, 0.52);
+                specPow = 76.0;
+                specStr = 1.05;
             } else {
-                specPow = 32.0;
-                specStr = 0.35;
+                specPow = 28.0;
+                specStr = 0.28;
             }
         } else {
-            // Крыша здания тёмная бетонная
-            baseCol = vec3(0.045, 0.048, 0.058);
-            specStr = 0.12;
+            baseCol = vec3(0.042, 0.045, 0.052);
+            specStr = 0.10;
         }
-    } else if (uMatType == 5) {
-        // НЕОНОВЫЕ ВЫВЕСКИ НА ЯПОНСКОМ И АНГЛИЙСКОМ (ЯРКИЙ BLOOM-АКЦЕНТ)
-        vec3 signTex = texture(uAlbedo, vUv).rgb;
-        vec3 linSign = pow(max(signTex, vec3(0.0)), vec3(1.65));
-        baseCol = linSign * 0.35;
-        emiCol = linSign * 2.15;
-        specStr = 0.25;
-    } else if (uMatType == 6) {
-        // ДОРОЖНЫЕ УКАЗАТЕЛИ SHUTOKU C1 (С ПОДСВЕТКОЙ СВЕРХУ)
-        vec3 signTex = texture(uAlbedo, vUv).rgb;
-        vec3 linSign = pow(max(signTex, vec3(0.0)), vec3(1.8));
-        baseCol = linSign * 0.75;
-        emiCol = linSign * 0.92;
-        specStr = 0.35;
-    } else if (uMatType == 7) {
-        // УЛИЧНЫЕ ФОНАРИ, КАТАФОТЫ, ШЕВРОНЫ, НЕОНОВЫЕ КАРНИЗЫ
-        vec3 fc = decodeFixtureColor(vUv.x);
-        baseCol = fc * 0.3;
-        emiCol = fc * 2.55;
     } else if (uMatType == 8) {
-        // МИГАЮЩИЕ АВИАЦИОННЫЕ МАЯЧКИ НА НЕБОСКРЁБАХ
+        // НЕОНОВЫЕ ВЫВЕСКИ НА ЯПОНСКОМ И АНГЛИЙСКОМ (контролируемое свечение — текст остаётся читаемым!)
+        vec3 signTex = texture(uAlbedo, vUv).rgb;
+        vec3 linSign = pow(max(signTex, vec3(0.0)), vec3(1.75));
+        baseCol = linSign * 0.28;
+        emiCol = linSign * 1.55;
+        specStr = 0.20;
+    } else if (uMatType == 9) {
+        // ЗЕЛЁНЫЕ ДОРОЖНЫЕ УКАЗАТЕЛИ SHUTOKU И ЗНАКИ (ФИКС ПЕРЕСВЕТА: строго ниже порога bloom!)
+        vec3 signTex = texture(uAlbedo, vUv).rgb;
+        vec3 linSign = pow(max(signTex, vec3(0.0)), vec3(1.9));
+        baseCol = linSign * 0.46;
+        emiCol = linSign * 0.26;
+        specPow = 24.0;
+        specStr = 0.16;
+    } else if (uMatType == 10) {
+        // УЛИЧНЫЕ ФОНАРИ, ТОННЕЛЬНЫЕ LED, КАТАФОТЫ, КОРОНЫ БАШЕН
+        vec3 fc = decodeFixtureColor(vUv.x);
+        baseCol = fc * 0.25;
+        emiCol = fc * 2.25;
+    } else if (uMatType == 11) {
+        // МИГАЮЩИЕ АВИАЦИОННЫЕ МАЯЧКИ
         float pulse = 0.25 + 0.75 * pow(0.5 + 0.5 * sin(uTime * 3.1 + vWorld.x * 0.07 + vWorld.z * 0.05), 4.0);
         baseCol = vec3(0.3, 0.02, 0.02);
-        emiCol = vec3(2.8, 0.12, 0.08) * pulse;
+        emiCol = vec3(2.6, 0.10, 0.06) * pulse;
     }
 
-    // Ночной эмбиент + лунный свет
+    // Ночной эмбиент + лунный свет (приглушается внутри тоннелей!)
+    float openSky = 1.0 - uTunnelFactor * 0.72;
     float hemi = 0.5 + 0.5 * n.y;
-    vec3 amb = mix(vec3(0.030, 0.034, 0.056), vec3(0.078, 0.092, 0.158), hemi);
+    vec3 amb = mix(vec3(0.026, 0.030, 0.044), vec3(0.062, 0.076, 0.125), hemi) * openSky;
+    amb += vec3(0.032, 0.028, 0.022) * uTunnelFactor; // мягкий тёплый отсвет стен тоннеля
     vec3 moon = normalize(vec3(-0.32, 0.36, 0.87));
-    float dif = max(dot(n, moon), 0.0) * 0.20;
-    vec3 light = amb + vec3(0.65, 0.78, 1.0) * dif;
+    float dif = max(dot(n, moon), 0.0) * 0.20 * openSky;
+    vec3 light = amb + vec3(0.68, 0.80, 1.0) * dif;
     vec3 specTotal = vec3(0.0);
 
-    // 6 ближайших уличных фонарей магистрали
-    vec3 lampCol = vec3(1.0, 0.75, 0.40);
-    for (int i = 0; i < 6; i++) {
+    // 4 / 6 / 8 ближайших фонарей магистрали и потолочных LED тоннеля
+    for (int i = 0; i < 8; i++) {
+        if (i >= uLampCount) break;
         vec3 toL = uLamps[i] - vWorld;
         float d2 = dot(toL, toL);
-        float att = 1.0 / (1.0 + d2 * 0.0058);
+        float att = 1.0 / (1.0 + d2 * 0.0062);
         vec3 lDir = toL * inversesqrt(max(d2, 0.01));
         float ndl = max(dot(n, lDir), 0.0);
-        light += lampCol * ndl * att * 1.15;
+        vec3 lCol = uLampCols[i];
+        light += lCol * ndl * att * 1.18;
 
         vec3 hDir = normalize(lDir + viewDir);
         float sp = pow(max(dot(n, hDir), 0.0), specPow);
-        specTotal += lampCol * sp * att * specStr * 0.95;
+        specTotal += lCol * sp * att * specStr * 0.90;
 
-        // Вытянутые влажные дорожки отражения фонарей на мокром асфальте
-        if (uMatType == 0 && wetness > 0.15) {
-            vec3 hWet = normalize(lDir + viewDir * vec3(1.0, 0.32, 1.0));
-            float streak = pow(max(dot(n, hWet), 0.0), 42.0);
-            specTotal += lampCol * streak * att * wetness * 0.65;
+        // Реалистичные вытянутые дорожки отражения тёплых фонарей на влажных участках дороги
+        if (uMatType == 0 && wetness > 0.10) {
+            vec3 hWet = normalize(lDir + viewDir * vec3(1.0, 0.34, 1.0));
+            float streak = pow(max(dot(n, hWet), 0.0), 48.0);
+            specTotal += lCol * streak * att * wetness * 0.58;
         }
     }
 
-    // 2 ближайших цветных неоновых вывески (отбрасывают цветной неон на мокрый асфальт и стены!)
-    for (int i = 0; i < 2; i++) {
+    // 0 / 2 / 4 ближайших неоновых вывески (аккуратный локальный отсвет без фиолетовых пятен!)
+    for (int i = 0; i < 4; i++) {
+        if (i >= uNeonCount) break;
         vec3 toN = uNeonPos[i] - vWorld;
         float d2 = dot(toN, toN);
-        float att = 1.0 / (1.0 + d2 * 0.0018);
+        float att = 1.0 / (1.0 + d2 * 0.0055);
         vec3 nDir = toN * inversesqrt(max(d2, 0.01));
         float ndl = max(dot(n, nDir), 0.0);
-        light += uNeonCol[i] * ndl * att * 0.42;
-        if (uMatType == 0 && wetness > 0.15) {
+        light += uNeonCol[i] * ndl * att * 0.24;
+        if (uMatType == 0 && wetness > 0.12) {
             vec3 hN = normalize(nDir + viewDir * vec3(1.0, 0.45, 1.0));
-            float spN = pow(max(dot(n, hN), 0.0), 28.0);
-            specTotal += uNeonCol[i] * spN * att * wetness * 1.15;
+            float spN = pow(max(dot(n, hN), 0.0), 46.0);
+            specTotal += uNeonCol[i] * spN * att * wetness * 0.52;
         }
     }
 
-    // Отражение ночного неба и зарева на лужах асфальта
-    if (uMatType == 0 && wetness > 0.15) {
-        float fres = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0);
-        vec3 skyPuddle = mix(vec3(0.03, 0.04, 0.09), vec3(0.16, 0.085, 0.14), fres);
-        specTotal += skyPuddle * wetness * (0.35 + 0.65 * fres);
+    // Нейтральное отражение ночного неба на локальных влажных участках асфальта (0% фиолетового!)
+    if (uMatType == 0 && wetness > 0.10) {
+        float fres = pow(1.0 - max(dot(n, viewDir), 0.0), 3.4);
+        vec3 skyPuddle = mix(vec3(0.014, 0.022, 0.038), vec3(0.042, 0.048, 0.064), fres) * openSky;
+        specTotal += skyPuddle * wetness * (0.25 + 0.75 * fres);
     }
 
-    // Две передние фары Silvia S15 (левая и правая)
+    // Две передние ксеноновые фары Silvia S15
     float headSum = headlightBeam(vWorld, n, uHeadL, uHeadDir) + headlightBeam(vWorld, n, uHeadR, uHeadDir);
-    light += headSum * vec3(0.94, 0.97, 1.0) * 2.4;
+    light += headSum * vec3(0.94, 0.97, 1.0) * 2.45;
+    if (uMatType == 0 && wetness > 0.12 && headSum > 0.01) {
+        specTotal += vec3(0.88, 0.94, 1.0) * headSum * wetness * 0.22;
+    }
 
-    // Красный свет задних фонарей и стоп-сигналов на мокрой дороге
+    // Задние фонари, стоп-сигналы и белый свет заднего хода на асфальте
     vec3 toT = uTailPos - vWorld;
     float dt2 = dot(toT, toT);
     float tailAtt = 1.0 / (1.0 + dt2 * 0.14);
     float tailBoost = mix(0.85, 2.35, uBrake);
+    vec3 tailCol = mix(vec3(1.0, 0.045, 0.025), vec3(0.95, 0.92, 0.86), uReverse * 0.75);
     vec3 tailDir = toT * inversesqrt(max(dt2, 0.01));
-    light += vec3(1.0, 0.045, 0.03) * max(dot(n, tailDir), 0.0) * tailAtt * tailBoost;
-    if (uMatType == 0 && wetness > 0.12) {
+    light += tailCol * max(dot(n, tailDir), 0.0) * tailAtt * tailBoost;
+    if (uMatType == 0 && wetness > 0.10) {
         vec3 hT = normalize(tailDir + viewDir);
-        float spT = pow(max(dot(n, hT), 0.0), 32.0);
-        specTotal += vec3(1.0, 0.06, 0.04) * spT * tailAtt * tailBoost * wetness * 1.6;
+        float spT = pow(max(dot(n, hT), 0.0), 38.0);
+        specTotal += tailCol * spT * tailAtt * tailBoost * wetness * 1.15;
     }
 
+    // Ограничиваем итоговую яркость зелёных дорожных указателей, чтобы текст всегда оставался чётким
     vec3 col = baseCol * light + specTotal + emiCol;
+    if (uMatType == 9) {
+        col = min(col, vec3(0.76));
+    }
 
-    // Атмосферная дымка, плавно сливающаяся с ночным горизонтом
-    vec3 horizonFog = vec3(0.068, 0.048, 0.098);
+    // Реалистичная ночная дымка горизонта (глубокий сине-графитовый, без фиолетового!)
+    vec3 horizonFog = vec3(0.024, 0.032, 0.052);
     float fogD = length(vWorld - uCam);
-    float f = 1.0 - exp(-fogD * 0.0044);
+    float f = 1.0 - exp(-fogD * 0.0038);
     col = mix(col, horizonFog, clamp(f, 0.0, 1.0));
 
     if (uHdr < 0.5) {
@@ -439,7 +504,7 @@ void main() {
 }
 """
 
-    // === 3. ШЕЙДЕР NISSAN SILVIA S15 (GGX PBR + ДВОЙНОЙ ЛАК CLEARCOAT + ОТРАЖЕНИЯ НОЧНОГО ТОКИО) ===
+    // === 3. ШЕЙДЕР NISSAN SILVIA S15 (ДВУХСЛОЙНЫЙ GGX PBR + CLEARCOAT + TOKYO NIGHT IBL) ===
     private val modelVS = """#version 300 es
 uniform mat4 uVP;
 uniform mat4 uModel;
@@ -478,37 +543,58 @@ uniform vec3 uEmissive;
 uniform float uHdr;
 
 uniform vec3 uCam;
-uniform vec3 uLamps[6];
-uniform vec3 uNeonPos[2];
-uniform vec3 uNeonCol[2];
+uniform int uLampCount;
+uniform int uNeonCount;
+uniform int uQualityTier;
+uniform float uTunnelFactor;
+uniform vec3 uLamps[8];
+uniform vec3 uLampCols[8];
+uniform vec3 uNeonPos[4];
+uniform vec3 uNeonCol[4];
 
 out vec4 outColor;
 
-// Упрощённая GGX нормальная функция распределения (чёткие реалистичные блики на кузове и дисках)
 float ggxD(float ndh, float rough) {
-    float a = max(rough * rough, 0.02);
+    float a = max(rough * rough, 0.015);
     float a2 = a * a;
     float d = ndh * ndh * (a2 - 1.0) + 1.0;
     return a2 / (3.14159 * d * d + 0.0001);
 }
 
-// Процедурная ночная среда Токио для отражений на кузове, стёклах и дисках
-vec3 sampleTokyoEnv(vec3 refl, vec3 worldPos) {
+// Детализированная карта отражений ночного Токио для кузова, стёкол и дисков Silvia S15
+vec3 sampleTokyoIBL(vec3 refl, vec3 worldPos, int tier, float tunnelFac) {
     float ry = refl.y;
-    vec3 skyZen = vec3(0.018, 0.032, 0.085);
-    vec3 skyHor = vec3(0.16, 0.10, 0.19);
-    vec3 ground = vec3(0.035, 0.035, 0.048);
-    vec3 env = (ry >= 0.0) ? mix(skyHor, skyZen, pow(ry, 0.48)) : mix(skyHor * 0.65, ground, clamp(-ry * 3.0, 0.0, 1.0));
+    vec3 skyZen = vec3(0.014, 0.026, 0.068);
+    vec3 skyHor = vec3(0.085, 0.082, 0.115);
+    vec3 ground = vec3(0.025, 0.027, 0.034);
+    vec3 env = (ry >= 0.0) ? mix(skyHor, skyZen, pow(ry, 0.45)) : mix(skyHor * 0.55, ground, clamp(-ry * 3.5, 0.0, 1.0));
 
-    // Отражение силуэта городских огней вдоль горизонта
-    float horizonBand = exp(-abs(ry - 0.05) * 14.0);
-    float cityPattern = 0.5 + 0.5 * sin(atan(refl.z, refl.x + 0.0001) * 18.0 + worldPos.x * 0.03);
-    env += vec3(0.28, 0.14, 0.22) * horizonBand * (0.4 + 0.6 * cityPattern);
+    if (tier == 0) return env;
 
-    // Отражение пролетающих верхних полос фонарей магистрали вдоль крыши и капота
-    float overhead = smoothstep(0.35, 0.92, ry);
-    float streak = pow(0.5 + 0.5 * sin((worldPos.x * 0.12 + worldPos.z * 0.12) + refl.x * 3.0), 10.0);
-    env += vec3(1.0, 0.78, 0.46) * overhead * streak * 0.42;
+    // 1. Силуэт ночного мегаполиса и огней окон по линии горизонта на бортах автомобиля
+    float az = atan(refl.z, refl.x + 0.0001);
+    float skylineH = 0.08 + 0.07 * sin(az * 7.0) + 0.05 * cos(az * 17.0 + 1.3);
+    float inSkyline = smoothstep(skylineH + 0.04, skylineH - 0.02, ry) * smoothstep(-0.04, 0.02, ry);
+    float winGrid = pow(0.5 + 0.5 * sin(az * 54.0 + worldPos.x * 0.04), 4.0) *
+                    pow(0.5 + 0.5 * sin(ry * 95.0), 2.0);
+    vec3 cityWinCol = mix(vec3(0.95, 0.72, 0.38), vec3(0.62, 0.84, 1.0), 0.5 + 0.5 * sin(az * 11.0));
+    env += cityWinCol * inSkyline * (0.14 + 0.48 * winGrid) * (1.0 - tunnelFac * 0.8);
+
+    // 2. Скользящие полосы верхних фонарей магистрали и тоннельных LED на капоте, крыше и стёклах
+    float overhead = smoothstep(0.28, 0.90, ry);
+    float lampFreq = mix(0.11, 0.28, tunnelFac);
+    float streak1 = pow(0.5 + 0.5 * sin((worldPos.x * lampFreq + worldPos.z * lampFreq) + refl.x * 2.6), 14.0);
+    float streak2 = pow(0.5 + 0.5 * cos((worldPos.z * lampFreq * 0.8 - worldPos.x * lampFreq * 0.8) + refl.z * 2.4), 16.0);
+    float stripStrength = (tier >= 3) ? 0.88 : 0.60;
+    env += vec3(1.0, 0.82, 0.52) * overhead * (streak1 + streak2 * 0.55) * stripStrength;
+
+    // 3. Дополнительные боковые цветные акценты города на HIGH / ULTRA
+    if (tier >= 2) {
+        float sideBand = exp(-abs(ry - 0.10) * 18.0);
+        float accent = pow(0.5 + 0.5 * sin(az * 9.0 + worldPos.z * 0.03), 8.0);
+        vec3 sideCol = mix(vec3(0.18, 0.78, 1.0), vec3(1.0, 0.34, 0.46), 0.5 + 0.5 * cos(az * 5.0));
+        env += sideCol * sideBand * accent * 0.35 * (1.0 - tunnelFac * 0.7);
+    }
     return env;
 }
 
@@ -521,84 +607,89 @@ void main() {
     float alpha = (uIgnoreTexAlpha > 0.5) ? uOpacity : (tex.a * uOpacity);
     if (uAlphaMode == 1 && alpha < uAlphaCutoff) discard;
 
-    vec3 albedo = uBaseColor * pow(max(tex.rgb, vec3(0.0)), vec3(2.0));
+    vec3 albedo = uBaseColor * pow(max(tex.rgb, vec3(0.0)), vec3(1.92));
     float rough = clamp(uRoughness, 0.05, 0.95);
     float ndv = max(dot(n, viewDir), 0.001);
 
-    // Schlick Fresnel с базовым F0 для диэлектрика (0.04) и металла (albedo)
+    // Schlick Fresnel для базы (металл/диэлектрик) и отдельного слоя лака (clearcoat)
     vec3 f0 = mix(vec3(0.04), albedo, uMetallic);
-    float fresPow = pow(1.0 - ndv, 4.0);
+    float fresPow = pow(1.0 - ndv, 4.2);
     vec3 fresnel = f0 + (vec3(1.0) - f0) * fresPow;
 
-    // Ночной эмбиент + лунный свет
+    float openSky = 1.0 - uTunnelFactor * 0.65;
     float hemi = 0.5 + 0.5 * n.y;
-    vec3 amb = mix(vec3(0.052, 0.058, 0.088), vec3(0.14, 0.165, 0.26), hemi);
+    vec3 amb = mix(vec3(0.055, 0.060, 0.082), vec3(0.145, 0.168, 0.245), hemi) * openSky;
+    amb += vec3(0.065, 0.056, 0.044) * uTunnelFactor;
     vec3 moon = normalize(vec3(-0.32, 0.36, 0.87));
-    float dif = max(dot(n, moon), 0.0) * 0.30;
-    vec3 diffLight = amb + vec3(0.70, 0.82, 1.0) * dif;
+    float dif = max(dot(n, moon), 0.0) * 0.30 * openSky;
+    vec3 diffLight = amb + vec3(0.72, 0.84, 1.0) * dif;
     vec3 specTotal = vec3(0.0);
 
-    // Отражение окружения ночного Токио на краске, лаке, стекле и дисках
+    // Отражения окружающей среды Токио (усиливаются на HIGH/ULTRA)
     vec3 refl = reflect(-viewDir, n);
-    vec3 envCol = sampleTokyoEnv(refl, vWorld);
+    vec3 envCol = sampleTokyoIBL(refl, vWorld, uQualityTier, uTunnelFactor);
     float envRoughAtt = 1.0 - rough * 0.72;
-    specTotal += envCol * fresnel * envRoughAtt * (0.55 + 0.85 * uMetallic);
+    specTotal += envCol * fresnel * envRoughAtt * (0.68 + 0.95 * uMetallic);
+
     if (uClearcoat > 0.05) {
-        float ccFres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
-        specTotal += envCol * ccFres * uClearcoat * 1.15;
+        float ccFres = 0.045 + 0.955 * pow(1.0 - ndv, 4.8);
+        float ccGain = (uQualityTier >= 3) ? 1.55 : 1.25;
+        specTotal += envCol * ccFres * uClearcoat * ccGain;
     }
 
-    // 6 ближайших уличных фонарей магистрали (GGX + Clearcoat блики)
-    vec3 lampCol = vec3(1.0, 0.77, 0.44);
-    for (int i = 0; i < 6; i++) {
+    // 4 / 6 / 8 ближайших фонарей магистрали и тоннельных LED (двухлепестковый GGX + Clearcoat)
+    for (int i = 0; i < 8; i++) {
+        if (i >= uLampCount) break;
         vec3 toL = uLamps[i] - vWorld;
         float d2 = dot(toL, toL);
-        float att = 1.0 / (1.0 + d2 * 0.0050);
+        float att = 1.0 / (1.0 + d2 * 0.0048);
         vec3 lDir = toL * inversesqrt(max(d2, 0.01));
         float ndl = max(dot(n, lDir), 0.0);
-        diffLight += lampCol * ndl * att * 1.25;
+        vec3 lCol = uLampCols[i];
+        diffLight += lCol * ndl * att * 1.28;
 
         if (ndl > 0.0) {
             vec3 hDir = normalize(lDir + viewDir);
             float ndh = max(dot(n, hDir), 0.0);
             float dTerm = ggxD(ndh, rough);
-            specTotal += lampCol * fresnel * dTerm * ndl * att * 0.28;
+            specTotal += lCol * fresnel * dTerm * ndl * att * 0.30;
 
             if (uClearcoat > 0.05) {
-                float dCc = ggxD(ndh, 0.08);
-                specTotal += lampCol * dCc * ndl * att * uClearcoat * 0.14;
+                float dCc = ggxD(ndh, 0.065);
+                specTotal += lCol * dCc * ndl * att * uClearcoat * 0.16;
             }
         }
     }
 
-    // 2 ближайших неоновых вывески (дают живые цветные рефлексы на лаке Silvia!)
-    for (int i = 0; i < 2; i++) {
+    // 0 / 2 / 4 ближайших неоновых вывески (цветные рефлексы на кузове, стёклах и дисках)
+    for (int i = 0; i < 4; i++) {
+        if (i >= uNeonCount) break;
         vec3 toN = uNeonPos[i] - vWorld;
         float d2 = dot(toN, toN);
-        float att = 1.0 / (1.0 + d2 * 0.0018);
+        float att = 1.0 / (1.0 + d2 * 0.0024);
         vec3 nDir = toN * inversesqrt(max(d2, 0.01));
         float ndl = max(dot(n, nDir), 0.0);
-        diffLight += uNeonCol[i] * ndl * att * 0.55;
+        diffLight += uNeonCol[i] * ndl * att * 0.45;
         if (ndl > 0.0) {
             vec3 hN = normalize(nDir + viewDir);
-            float dN = ggxD(max(dot(n, hN), 0.0), max(rough, 0.14));
-            specTotal += uNeonCol[i] * (fresnel + vec3(0.08 * uClearcoat)) * dN * ndl * att * 0.22;
+            float dN = ggxD(max(dot(n, hN), 0.0), max(rough, 0.13));
+            specTotal += uNeonCol[i] * (fresnel + vec3(0.09 * uClearcoat)) * dN * ndl * att * 0.24;
         }
     }
 
-    vec3 diffusePart = albedo * (1.0 - uMetallic * 0.72) * diffLight;
+    vec3 diffusePart = albedo * (1.0 - uMetallic * 0.70) * diffLight;
     vec3 col = diffusePart + specTotal + uEmissive;
 
-    vec3 horizonFog = vec3(0.068, 0.048, 0.098);
+    vec3 horizonFog = vec3(0.024, 0.032, 0.052);
     float fogD = length(vWorld - uCam);
-    float f = 1.0 - exp(-fogD * 0.0044);
+    float f = 1.0 - exp(-fogD * 0.0038);
     col = mix(col, horizonFog, clamp(f, 0.0, 1.0));
 
     if (uHdr < 0.5) {
         col = col / (col + vec3(0.8));
         col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
     }
-    float finalAlpha = (uAlphaMode == 2) ? clamp(alpha + fresPow * 0.42, 0.20, 0.94) : 1.0;
+    float finalAlpha = (uAlphaMode == 2) ? clamp(alpha + fresPow * 0.46, 0.22, 0.94) : 1.0;
     outColor = vec4(col, finalAlpha);
 }
 """
@@ -625,11 +716,11 @@ void main() {
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        GLES30.glClearColor(0.02f, 0.024f, 0.048f, 1f)
+        GLES30.glClearColor(0.015f, 0.020f, 0.036f, 1f)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
 
-        // 1. Шейдер неба
+        // 1. Небо
         skyProg = linkProgram(skyVS, skyFS)
         uSkyFwd = GLES30.glGetUniformLocation(skyProg, "uFwd")
         uSkyRight = GLES30.glGetUniformLocation(skyProg, "uRight")
@@ -654,7 +745,7 @@ void main() {
         GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 8, 0)
         GLES30.glBindVertexArray(0)
 
-        // 2. Шейдер города и мокрой дороги
+        // 2. Город и дорога
         worldProg = linkProgram(worldVS, worldFS)
         wVP = GLES30.glGetUniformLocation(worldProg, "uVP")
         wCam = GLES30.glGetUniformLocation(worldProg, "uCam")
@@ -664,7 +755,11 @@ void main() {
         wAux = GLES30.glGetUniformLocation(worldProg, "uAux")
         wWetEnabled = GLES30.glGetUniformLocation(worldProg, "uWetEnabled")
         wHdr = GLES30.glGetUniformLocation(worldProg, "uHdr")
+        wTunnelFactor = GLES30.glGetUniformLocation(worldProg, "uTunnelFactor")
+        wLampCount = GLES30.glGetUniformLocation(worldProg, "uLampCount")
+        wNeonCount = GLES30.glGetUniformLocation(worldProg, "uNeonCount")
         wLamps = GLES30.glGetUniformLocation(worldProg, "uLamps")
+        wLampCols = GLES30.glGetUniformLocation(worldProg, "uLampCols")
         wNeonPos = GLES30.glGetUniformLocation(worldProg, "uNeonPos")
         wNeonCol = GLES30.glGetUniformLocation(worldProg, "uNeonCol")
         wHeadL = GLES30.glGetUniformLocation(worldProg, "uHeadL")
@@ -672,13 +767,19 @@ void main() {
         wHeadDir = GLES30.glGetUniformLocation(worldProg, "uHeadDir")
         wTailPos = GLES30.glGetUniformLocation(worldProg, "uTailPos")
         wBrake = GLES30.glGetUniformLocation(worldProg, "uBrake")
+        wReverse = GLES30.glGetUniformLocation(worldProg, "uReverse")
 
-        // 3. Шейдер GLB-модели Nissan Silvia S15
+        // 3. Модель Nissan Silvia S15
         modelProg = linkProgram(modelVS, modelFS)
         mVP = GLES30.glGetUniformLocation(modelProg, "uVP")
         mModel = GLES30.glGetUniformLocation(modelProg, "uModel")
         mCam = GLES30.glGetUniformLocation(modelProg, "uCam")
+        mLampCount = GLES30.glGetUniformLocation(modelProg, "uLampCount")
+        mNeonCount = GLES30.glGetUniformLocation(modelProg, "uNeonCount")
+        mQualityTier = GLES30.glGetUniformLocation(modelProg, "uQualityTier")
+        mTunnelFactor = GLES30.glGetUniformLocation(modelProg, "uTunnelFactor")
         mLamps = GLES30.glGetUniformLocation(modelProg, "uLamps")
+        mLampCols = GLES30.glGetUniformLocation(modelProg, "uLampCols")
         mNeonPos = GLES30.glGetUniformLocation(modelProg, "uNeonPos")
         mNeonCol = GLES30.glGetUniformLocation(modelProg, "uNeonCol")
         mTex = GLES30.glGetUniformLocation(modelProg, "uTex")
@@ -694,13 +795,13 @@ void main() {
         mEmissive = GLES30.glGetUniformLocation(modelProg, "uEmissive")
         mHdr = GLES30.glGetUniformLocation(modelProg, "uHdr")
 
-        // 4. Постобработка и эффекты дрифта
         postProcessor.init(::linkProgram)
         driftEffects.init(::linkProgram)
 
-        // 5. Текстуры, чанковый ночной Токио и загрузка Silvia S15 GLB
         texManager.init()
-        cityTextures = CityTextures(texManager)
+        val initTier = GraphicsSettings.quality.texResolutionTier
+        cityTextures = CityTextures(texManager, initTier)
+        activeTexTier = initTier
 
         cityWorld?.release()
         cityWorld = CityBuilder.build(track)
@@ -726,7 +827,7 @@ void main() {
         surfaceH = max(1, height)
         GLES30.glViewport(0, 0, surfaceW, surfaceH)
         aspect = surfaceW.toFloat() / surfaceH.toFloat()
-        postProcessor.resize(surfaceW, surfaceH)
+        postProcessor.resize(surfaceW, surfaceH, GraphicsSettings.quality.bloomHalfRes)
     }
 
     private fun fmt(t: Float): String {
@@ -735,44 +836,44 @@ void main() {
         return String.format(Locale.US, "%d:%04.1f", m, s)
     }
 
-    private fun updateNearestLights() {
-        // 6 ближайших уличных фонарей магистрали
-        val base = (car.nearestIdx / 12) * 12
-        val offsets = intArrayOf(-24, -12, 0, 12, 24, 36)
-        for (k in 0 until 6) {
-            val idx = ((base + offsets[k]) % track.n + track.n) % track.n
-            val side = if ((idx / 12) % 2 == 0) 1f else -1f
-            lampBuf[k * 3] = track.cx[idx] + track.lx(idx) * side * (track.half - 1.9f)
-            lampBuf[k * 3 + 1] = 8.4f
-            lampBuf[k * 3 + 2] = track.cz[idx] + track.lz(idx) * side * (track.half - 1.9f)
+    private fun selectNearestLights(
+        source: List<WorldPointLight>,
+        count: Int,
+        outPos: FloatArray,
+        outCol: FloatArray
+    ) {
+        if (count <= 0 || source.isEmpty()) return
+        for (k in 0 until count) {
+            pickIdx[k] = -1
+            pickDist[k] = Float.MAX_VALUE
         }
-
-        // 2 ближайших неоновых вывески для динамических цветных отражений на мокром асфальте и кузове
-        val lights = cityWorld?.neonLights
-        if (lights == null || lights.isEmpty()) return
-        var best0 = -1; var d0 = Float.MAX_VALUE
-        var best1 = -1; var d1 = Float.MAX_VALUE
         val px = car.x; val pz = car.z
-        for (i in 0 until lights.size) {
-            val nl = lights[i]
-            val dx = nl.x - px; val dz = nl.z - pz
+        for (i in 0 until source.size) {
+            val l = source[i]
+            val dx = l.x - px; val dz = l.z - pz
             val d2 = dx * dx + dz * dz
-            if (d2 < d0) {
-                d1 = d0; best1 = best0
-                d0 = d2; best0 = i
-            } else if (d2 < d1) {
-                d1 = d2; best1 = i
+            if (d2 >= pickDist[count - 1]) continue
+            var slot = count - 1
+            while (slot > 0 && d2 < pickDist[slot - 1]) {
+                pickDist[slot] = pickDist[slot - 1]
+                pickIdx[slot] = pickIdx[slot - 1]
+                slot--
             }
+            pickDist[slot] = d2
+            pickIdx[slot] = i
         }
-        val picks = intArrayOf(best0, if (best1 >= 0) best1 else best0)
-        for (k in 0 until 2) {
-            val idx = picks[k]
-            if (idx >= 0) {
-                val nl = lights[idx]
-                neonPosBuf[k * 3] = nl.x; neonPosBuf[k * 3 + 1] = nl.y; neonPosBuf[k * 3 + 2] = nl.z
-                neonColBuf[k * 3] = nl.r; neonColBuf[k * 3 + 1] = nl.g; neonColBuf[k * 3 + 2] = nl.b
-            }
+        for (k in 0 until count) {
+            val idx = if (pickIdx[k] >= 0) pickIdx[k] else 0
+            val l = source[idx]
+            outPos[k * 3] = l.x; outPos[k * 3 + 1] = l.y; outPos[k * 3 + 2] = l.z
+            outCol[k * 3] = l.r; outCol[k * 3 + 1] = l.g; outCol[k * 3 + 2] = l.b
         }
+    }
+
+    private fun updateNearestLights(quality: QualityLevel) {
+        val world = cityWorld ?: return
+        selectNearestLights(world.streetLamps, quality.activeLamps, lampPosBuf, lampColBuf)
+        selectNearestLights(world.neonLights, quality.activeNeons, neonPosBuf, neonColBuf)
     }
 
     private fun bindWorldMaterial(matType: WorldMaterialType, ct: CityTextures) {
@@ -782,9 +883,12 @@ void main() {
         when (matType) {
             WorldMaterialType.ROAD -> { albTex = ct.roadAlbedo; auxTex = ct.roadWetBump }
             WorldMaterialType.CONCRETE -> { albTex = ct.concreteAlbedo; auxTex = texManager.blackTexId }
+            WorldMaterialType.TUNNEL_WALL -> { albTex = ct.tunnelWallAlbedo; auxTex = texManager.blackTexId }
             WorldMaterialType.GLASS_TOWER -> { albTex = ct.glassFacadeAlbedo; auxTex = ct.glassFacadeEmissive }
             WorldMaterialType.COMMERCIAL_TOWER -> { albTex = ct.commercialFacadeAlbedo; auxTex = ct.commercialFacadeEmissive }
             WorldMaterialType.RESIDENTIAL_TOWER -> { albTex = ct.residentialFacadeAlbedo; auxTex = ct.residentialFacadeEmissive }
+            WorldMaterialType.TECH_TOWER -> { albTex = ct.techFacadeAlbedo; auxTex = ct.techFacadeEmissive }
+            WorldMaterialType.SHOWA_BLOCK -> { albTex = ct.showaFacadeAlbedo; auxTex = ct.showaFacadeEmissive }
             WorldMaterialType.NEON_SIGN -> { albTex = ct.neonSignAtlas; auxTex = texManager.blackTexId }
             WorldMaterialType.GANTRY_SIGN -> { albTex = ct.gantrySignAtlas; auxTex = texManager.blackTexId }
             else -> { albTex = texManager.whiteTexId; auxTex = texManager.blackTexId }
@@ -795,7 +899,15 @@ void main() {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, auxTex)
     }
 
-    private fun drawWorld(world: CityWorld, ct: CityTextures, quality: QualityLevel, usePost: Boolean, ex: Float, ey: Float, ez: Float, elapsed: Float) {
+    private fun drawWorld(
+        world: CityWorld,
+        ct: CityTextures,
+        quality: QualityLevel,
+        usePost: Boolean,
+        tunnelFac: Float,
+        ex: Float, ey: Float, ez: Float,
+        elapsed: Float
+    ) {
         val fx = sin(car.h)
         val fz = cos(car.h)
         val lx = fz
@@ -809,11 +921,14 @@ void main() {
         GLES30.glUniform1i(wAux, 1)
         GLES30.glUniform1f(wWetEnabled, if (quality.wetReflections) 1f else 0f)
         GLES30.glUniform1f(wHdr, if (usePost) 1f else 0f)
-        GLES30.glUniform3fv(wLamps, 6, lampBuf, 0)
-        GLES30.glUniform3fv(wNeonPos, 2, neonPosBuf, 0)
-        GLES30.glUniform3fv(wNeonCol, 2, neonColBuf, 0)
+        GLES30.glUniform1f(wTunnelFactor, tunnelFac)
+        GLES30.glUniform1i(wLampCount, quality.activeLamps)
+        GLES30.glUniform1i(wNeonCount, quality.activeNeons)
+        GLES30.glUniform3fv(wLamps, 8, lampPosBuf, 0)
+        GLES30.glUniform3fv(wLampCols, 8, lampColBuf, 0)
+        GLES30.glUniform3fv(wNeonPos, 4, neonPosBuf, 0)
+        GLES30.glUniform3fv(wNeonCol, 4, neonColBuf, 0)
 
-        // Точные мировые координаты левой и правой фар Silvia S15
         val headY = 0.59f + car.y
         GLES30.glUniform3f(wHeadL, car.x + fx * 2.05f + lx * 0.56f, headY, car.z + fz * 2.05f + lz * 0.56f)
         GLES30.glUniform3f(wHeadR, car.x + fx * 2.05f - lx * 0.56f, headY, car.z + fz * 2.05f - lz * 0.56f)
@@ -822,23 +937,24 @@ void main() {
 
         GLES30.glUniform3f(wTailPos, car.x - fx * 2.25f, 0.72f + car.y, car.z - fz * 2.25f)
         GLES30.glUniform1f(wBrake, if (car.isBraking) 1f else 0f)
+        GLES30.glUniform1f(wReverse, if (car.isReversing) 1f else 0f)
 
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glDepthMask(true)
 
-        // 1. Тёмная городская подложка
         bindWorldMaterial(WorldMaterialType.CONCRETE, ct)
         world.groundMesh.draw()
 
-        // 2. Сектора города с Frustum Culling (пропускаем невидимые сектора и батчи!)
         var lastMatId = -1
+        val drawDet = quality.drawDetailProps
         for (ci in 0 until world.chunks.size) {
             val chunk = world.chunks[ci]
             if (!frustum.isAabbVisible(chunk.aabb)) continue
             val batches = chunk.batches
             for (bi in 0 until batches.size) {
                 val b = batches[bi]
+                if (b.isDetailOnly && !drawDet) continue
                 if (!frustum.isAabbVisible(b.aabb)) continue
                 if (b.materialType.id != lastMatId) {
                     bindWorldMaterial(b.materialType, ct)
@@ -921,6 +1037,16 @@ void main() {
 
         val quality = GraphicsSettings.quality
 
+        // Живое переключение разрешения текстур и bloom-буфера при смене профиля LOW / MED / HIGH / ULTRA
+        if (quality.texResolutionTier != activeTexTier) {
+            cityTextures?.release()
+            cityTextures = CityTextures(texManager, quality.texResolutionTier)
+            activeTexTier = quality.texResolutionTier
+        }
+        if (quality.bloomEnabled) {
+            postProcessor.resize(surfaceW, surfaceH, quality.bloomHalfRes)
+        }
+
         if (Input.reset) {
             car.reset()
             driftEffects.reset()
@@ -935,19 +1061,16 @@ void main() {
             rem -= s
         }
 
-        // Обновление визуальных эффектов дрифта строго от реальных параметров колёс
         driftEffects.update(dt, car.physics, quality)
 
-        // Синхронизация звука и графа сцены Silvia S15
         sound.speed = car.speed
         sound.slip = car.slip
         sound.gas = Input.gas || car.reverseThrottle > 0.05f
         sound.engineRpm = car.rpm
         sound.gear = car.gear
 
-        carAssembly?.syncFromPhysics(car.physics, car.isBraking, headlightsOn = true)
+        carAssembly?.syncFromPhysics(car.physics, car.isBraking, car.isReversing, headlightsOn = true)
 
-        // Динамическая камера: сопровождение в дрифте + лёгкий сдвиг от бокового ускорения + ощущение скорости
         val targetH = if (car.forwardSpeed > 4.5f) {
             val velH = atan2(car.vx, car.vz)
             val diff = atan2(sin(velH - car.h), cos(velH - car.h))
@@ -961,7 +1084,7 @@ void main() {
 
         val speedNorm = ((car.speed - 22f) / 36f).coerceIn(0f, 1f)
         val speedShake = if (quality.speedFx && car.speed > 34f) {
-            sin(elapsed * 42f) * 0.014f * speedNorm
+            sin(elapsed * 42f) * 0.013f * speedNorm
         } else 0f
 
         val cfx = sin(camH)
@@ -969,16 +1092,16 @@ void main() {
         val clx = cfz
         val clz = -cfx
 
-        val camDist = 6.35f + speedNorm * 0.65f
+        val camDist = 6.30f + speedNorm * 0.65f
         val ex = car.x - cfx * camDist + clx * camLatOffset
-        val ey = 2.18f - speedNorm * 0.14f + speedShake
+        val ey = 2.15f - speedNorm * 0.14f + speedShake
         val ez = car.z - cfz * camDist + clz * camLatOffset
         val tx = car.x + cfx * 5.8f
         val ty = 0.96f + speedShake * 0.5f
         val tz = car.z + cfz * 5.8f
 
         val fov = 56f + min(car.speed * 0.28f, 18f)
-        Matrix.perspectiveM(proj, 0, fov, aspect, 0.35f, 950f)
+        Matrix.perspectiveM(proj, 0, fov, aspect, 0.35f, 980f)
         Matrix.setLookAtM(view, 0, ex, ey, ez, tx, ty, tz, 0f, 1f, 0f)
         Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
         frustum.extractFromVP(vp)
@@ -993,7 +1116,6 @@ void main() {
 
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
-        // Базис камеры (для неба и billboard-спрайтов дыма)
         var fwdX = tx - ex; var fwdY = ty - ey; var fwdZ = tz - ez
         val fLen = sqrt(fwdX * fwdX + fwdY * fwdY + fwdZ * fwdZ)
         fwdX /= fLen; fwdY /= fLen; fwdZ /= fLen
@@ -1004,7 +1126,7 @@ void main() {
         val uY = rZ * fwdX - rX * fwdZ
         val uZ = rX * fwdY
 
-        // 1. Процедурное ночное небо
+        // 1. Ночное небо Токио
         GLES30.glDepthMask(false)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glUseProgram(skyProg)
@@ -1019,14 +1141,15 @@ void main() {
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         GLES30.glDepthMask(true)
 
-        // 2. Город и мокрое шоссе Shutoku
-        updateNearestLights()
+        // 2. Город, мосты, тоннели и асфальт
+        updateNearestLights(quality)
+        val tunnelFac = car.tunnelFactor
         val ct = cityTextures
         val world = cityWorld
         if (world != null && ct != null) {
-            drawWorld(world, ct, quality, usePost, ex, ey, ez, elapsed)
+            drawWorld(world, ct, quality, usePost, tunnelFac, ex, ey, ez, elapsed)
 
-            // 3. Следы шин и мягкая контактная тень под Silvia S15
+            // 3. Следы шин и контактная тень под Silvia S15
             driftEffects.drawGroundOverlays(
                 vp = vp,
                 carX = car.x,
@@ -1038,15 +1161,20 @@ void main() {
             )
         }
 
-        // 4. Nissan Silvia Spec-R (непрозрачные детали + тонированные стёкла/линзы)
+        // 4. Nissan Silvia Spec-R (двухслойный GGX PBR + Clearcoat)
         val assembly = carAssembly
         if (assembly != null) {
             GLES30.glUseProgram(modelProg)
             GLES30.glUniformMatrix4fv(mVP, 1, false, vp, 0)
             GLES30.glUniform3f(mCam, ex, ey, ez)
-            GLES30.glUniform3fv(mLamps, 6, lampBuf, 0)
-            GLES30.glUniform3fv(mNeonPos, 2, neonPosBuf, 0)
-            GLES30.glUniform3fv(mNeonCol, 2, neonColBuf, 0)
+            GLES30.glUniform1i(mLampCount, quality.activeLamps)
+            GLES30.glUniform1i(mNeonCount, quality.activeNeons)
+            GLES30.glUniform1i(mQualityTier, quality.tierIndex)
+            GLES30.glUniform1f(mTunnelFactor, tunnelFac)
+            GLES30.glUniform3fv(mLamps, 8, lampPosBuf, 0)
+            GLES30.glUniform3fv(mLampCols, 8, lampColBuf, 0)
+            GLES30.glUniform3fv(mNeonPos, 4, neonPosBuf, 0)
+            GLES30.glUniform3fv(mNeonCol, 4, neonColBuf, 0)
             GLES30.glUniform1f(mHdr, if (usePost) 1f else 0f)
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
             GLES30.glUniform1i(mTex, 0)
@@ -1056,7 +1184,7 @@ void main() {
             GLES30.glBindVertexArray(0)
         }
 
-        // 5. Дым из-под колёс и дорожная взвесь (поверх непрозрачных и после машины)
+        // 5. Объёмный дым из-под колёс и дорожная взвесь
         if (ct != null && quality.driftParticles) {
             val cFx = sin(car.h); val cFz = cos(car.h)
             driftEffects.drawSmoke(
@@ -1072,10 +1200,14 @@ void main() {
             )
         }
 
-        // 6. Постобработка (Bloom + ACES Filmic + Speed FX)
+        // 6. Постобработка (контролируемый Bloom + ACES Filmic + Speed FX)
         if (usePost) {
             val speedFxAmt = if (quality.speedFx) ((car.speed - 32f) / 34f).coerceIn(0f, 1f) else 0f
-            postProcessor.endSceneAndPresent(bloomStrength = 0.56f, speedFx = speedFxAmt)
+            postProcessor.endSceneAndPresent(
+                bloomStrength = quality.bloomStrength,
+                bloomPasses = quality.bloomPasses,
+                speedFx = speedFxAmt
+            )
         }
 
         val err = loadError
@@ -1083,11 +1215,11 @@ void main() {
             err
         } else {
             val driftDeg = abs(car.driftAngleDeg).toInt()
-            val driftTag = if (driftDeg >= 10) "  УГОЛ ${driftDeg}°" else ""
+            val driftTag = if (driftDeg >= 10) "  ${driftDeg}°" else ""
             val gearStr = if (car.isReversing || car.gear == 0) "R" else "G${car.gear}"
             String.format(
-                Locale.US, "%3d km/h  %s%s   КРУГ %d   %s   ЛУЧШИЙ %s",
-                (car.speed * 3.6f).toInt(), gearStr, driftTag, car.lap,
+                Locale.US, "%3d km/h  %s%s  [СЕК %s]  КРУГ %d  %s  ЛУЧШИЙ %s",
+                (car.speed * 3.6f).toInt(), gearStr, driftTag, car.sectionCode, car.lap,
                 fmt(car.lapTime), if (car.best > 0f) fmt(car.best) else "--"
             )
         }

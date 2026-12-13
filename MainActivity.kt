@@ -101,7 +101,7 @@ class MainActivity : Activity() {
         }
 
         var fxBtnRef: TextView? = null
-        val fxBtn = makeBtn(GraphicsSettings.quality.label, 74, 44, Color.argb(130, 34, 48, 84)) { down ->
+        val fxBtn = makeBtn(GraphicsSettings.quality.label, 82, 44, Color.argb(130, 30, 48, 86)) { down ->
             if (down) {
                 val next = GraphicsSettings.cycleQuality()
                 fxBtnRef?.text = next.label

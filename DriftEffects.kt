@@ -12,19 +12,18 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Визуальные эффекты дрифта и контакта с дорогой (без вмешательства в физику):
- * - Дым из-под колёс (строго по реальному slipAngle/slipRatio из VehiclePhysics) с красным отблеском от стопов
- * - Следы шин на асфальте (кольцевой буфер лент под каждым скользящим колесом)
- * - Лёгкая водная/пылевая взвесь на высокой скорости
- * - Мягкая контактная тень под кузовом Silvia S15
+ * Визуальные эффекты дрифта без вмешательства в физику:
+ * - Объёмный дым из-под колёс (строго по реальному slipAngle / slipRatio в VehiclePhysics)
+ * - Устойчивые следы шин на асфальте (до 1000 сегментов на ULTRA)
+ * - Высокоскоростная дорожная взвесь и контактная тень под Silvia S15
  */
 class DriftEffects {
     companion object {
-        private const val MAX_PARTICLES = 220
+        private const val MAX_PARTICLES = 320
         private const val PARTICLE_VERTS = MAX_PARTICLES * 6
         private const val PARTICLE_FLOATS_PER_VERT = 9
 
-        private const val MAX_SKID_QUADS = 600
+        private const val MAX_SKID_QUADS = 1000
         private const val SKID_VERTS = MAX_SKID_QUADS * 6
         private const val SKID_FLOATS_PER_VERT = 7
     }
@@ -121,7 +120,7 @@ void main() {
     float d2 = dot(toT, toT);
     float tailGlow = 1.0 / (1.0 + d2 * 0.24);
     vec3 col = vCol.rgb * spr.rgb;
-    col += vec3(0.95, 0.07, 0.04) * tailGlow * mix(0.45, 1.15, uBrake);
+    col += vec3(0.95, 0.06, 0.03) * tailGlow * mix(0.42, 1.10, uBrake);
     if (uHdr < 0.5) {
         col = col / (col + vec3(0.8));
         col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
@@ -183,7 +182,7 @@ out vec4 outColor;
 void main() {
     float a = texture(uTex, vUv).a;
     if (a < 0.01) discard;
-    outColor = vec4(0.0, 0.0, 0.0, a * 0.78);
+    outColor = vec4(0.0, 0.0, 0.0, a * 0.80);
 }
 """
 
@@ -289,15 +288,17 @@ void main() {
             val drag = max(0f, 1f - dt * 1.85f)
             pVx[i] *= drag
             pVz[i] *= drag
-            pVy[i] += dt * (if (pTint[i] > 0.5f) 0.15f else 0.55f)
+            pVy[i] += dt * (if (pTint[i] > 0.5f) 0.14f else 0.52f)
             pX[i] += pVx[i] * dt
             pY[i] += pVy[i] * dt
             pZ[i] += pVz[i] * dt
         }
 
         val allowParticles = quality.driftParticles
-        val allowSkids = quality.skidMarks
+        val allowSkids = quality.skidMarks && quality.maxSkids > 0
         val capParticles = min(MAX_PARTICLES, quality.maxParticles)
+        val capSkids = min(MAX_SKID_QUADS, quality.maxSkids)
+        val ultraBoost = if (quality == QualityLevel.ULTRA) 1.35f else 1.0f
 
         for (i in 0 until 4) {
             val w = physics.wheels[i]
@@ -318,8 +319,8 @@ void main() {
                     val dz = wz - prevWheelZ[i]
                     val dist = sqrt(dx * dx + dz * dz)
                     if (dist in 0.12f..3.5f) {
-                        val alpha = (0.14f + slipIntensity * 0.44f).coerceIn(0.10f, 0.58f)
-                        pushSkidQuad(prevWheelX[i], prevWheelZ[i], wx, wz, dx / dist, dz / dist, 0.115f, alpha)
+                        val alpha = (0.16f + slipIntensity * 0.46f).coerceIn(0.10f, 0.62f)
+                        pushSkidQuad(prevWheelX[i], prevWheelZ[i], wx, wz, dx / dist, dz / dist, 0.12f, alpha, capSkids)
                         prevWheelX[i] = wx
                         prevWheelZ[i] = wz
                     } else if (dist > 3.5f) {
@@ -339,7 +340,7 @@ void main() {
             val isRear = !cfg.isSteerable
             val smokeTrigger = if (isRear) 0.12f else 0.48f
             if (slipIntensity > smokeTrigger) {
-                val rate = (if (isRear) 26f else 10f) * slipIntensity
+                val rate = (if (isRear) 26f else 10f) * slipIntensity * ultraBoost
                 spawnAccum[i] += dt * rate
                 while (spawnAccum[i] >= 1f) {
                     spawnAccum[i] -= 1f
@@ -349,18 +350,18 @@ void main() {
                         y = 0.14f + nextRand() * 0.06f,
                         z = wz + (nextRand() - 0.5f) * 0.18f,
                         vx = physics.vx * 0.16f + (nextRand() - 0.5f) * 1.1f,
-                        vy = 0.45f + nextRand() * 0.55f,
+                        vy = 0.44f + nextRand() * 0.55f,
                         vz = physics.vz * 0.16f + (nextRand() - 0.5f) * 1.1f,
-                        life = 0.75f + nextRand() * 0.65f,
+                        life = 0.80f + nextRand() * 0.70f,
                         size0 = 0.34f + slipIntensity * 0.22f,
-                        size1 = 1.45f + slipIntensity * 1.35f,
+                        size1 = 1.50f + slipIntensity * 1.45f,
                         alpha = (0.18f + slipIntensity * 0.36f).coerceIn(0.12f, 0.54f),
                         tint = 0f
                     )
                 }
-            } else if (isRear && w.grounded && speed > 28f && quality != QualityLevel.LOW) {
+            } else if (isRear && w.grounded && speed > 28f && quality.tierIndex >= 2) {
                 val sprayFactor = ((speed - 28f) / 28f).coerceIn(0f, 1f)
-                spawnAccum[i] += dt * (8f * sprayFactor)
+                spawnAccum[i] += dt * (8f * sprayFactor * ultraBoost)
                 while (spawnAccum[i] >= 1f) {
                     spawnAccum[i] -= 1f
                     spawnParticle(
@@ -369,12 +370,12 @@ void main() {
                         y = 0.10f,
                         z = wz + (nextRand() - 0.5f) * 0.22f,
                         vx = physics.vx * 0.28f + (nextRand() - 0.5f) * 0.7f,
-                        vy = 0.25f + nextRand() * 0.35f,
+                        vy = 0.22f + nextRand() * 0.32f,
                         vz = physics.vz * 0.28f + (nextRand() - 0.5f) * 0.7f,
-                        life = 0.32f + nextRand() * 0.22f,
+                        life = 0.30f + nextRand() * 0.22f,
                         size0 = 0.22f,
-                        size1 = 0.85f,
-                        alpha = 0.08f + sprayFactor * 0.09f,
+                        size1 = 0.82f,
+                        alpha = 0.07f + sprayFactor * 0.08f,
                         tint = 1f
                     )
                 }
@@ -404,13 +405,15 @@ void main() {
 
     private fun pushSkidQuad(
         x0: Float, z0: Float, x1: Float, z1: Float,
-        dx: Float, dz: Float, halfW: Float, alpha: Float
+        dx: Float, dz: Float, halfW: Float, alpha: Float, capSkids: Int
     ) {
+        if (capSkids <= 0) return
         val px = -dz * halfW
         val pz = dx * halfW
         val y = 0.020f
-        val base = skidHead * 6 * SKID_FLOATS_PER_VERT
-        val r = 0.02f; val g = 0.02f; val b = 0.025f
+        val slot = skidHead % capSkids
+        val base = slot * 6 * SKID_FLOATS_PER_VERT
+        val r = 0.018f; val g = 0.018f; val b = 0.020f
 
         var o = base
         fun v(vx: Float, vz: Float, a: Float) {
@@ -424,8 +427,8 @@ void main() {
         v(x1 + px, z1 + pz, alpha)
         v(x1 - px, z1 - pz, alpha)
 
-        skidHead = (skidHead + 1) % MAX_SKID_QUADS
-        if (skidCount < MAX_SKID_QUADS) skidCount++
+        skidHead = (slot + 1) % capSkids
+        if (skidCount < capSkids) skidCount++ else skidCount = capSkids
     }
 
     fun drawGroundOverlays(
@@ -495,9 +498,9 @@ void main() {
             val cx = pX[i]; val cy = pY[i]; val cz = pZ[i]
 
             val isSpray = pTint[i] > 0.5f
-            val cr = if (isSpray) 0.18f else 0.34f
-            val cg = if (isSpray) 0.20f else 0.36f
-            val cb = if (isSpray) 0.26f else 0.44f
+            val cr = if (isSpray) 0.16f else 0.30f
+            val cg = if (isSpray) 0.18f else 0.32f
+            val cb = if (isSpray) 0.22f else 0.38f
 
             fun v(px: Float, py: Float, pz: Float, u: Float, vv: Float) {
                 smokeData[o++] = px; smokeData[o++] = py; smokeData[o++] = pz

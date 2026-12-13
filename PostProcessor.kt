@@ -6,11 +6,11 @@ import java.nio.ByteOrder
 import kotlin.math.max
 
 /**
- * Конвейер постобработки OpenGL ES 3.0:
- * - Offscreen scene FBO (автоматически пробует HDR GL_RGBA16F, при отсутствии расширения падает на GL_RGBA8)
- * - 1/4-resolution Bright Pass Extract -> Separable Gaussian Blur -> Bloom Composite
- * - ACES Filmic Tone Mapping, ночная виньетка и лёгкое ощущение скорости
- * - Полностью отключаемый через GraphicsSettings
+ * Конвейер постобработки OpenGL ES 3.0 с поддержкой профилей HIGH и ULTRA:
+ * - HIGH: 1/4-res bloom FBO, 2 прохода Gaussian Blur
+ * - ULTRA: 1/2-res bloom FBO, 3 прохода Gaussian Blur (мягкий широкий ореол + чёткое ядро)
+ * - Откалиброванный порог яркости (1.12 HDR / 0.86 LDR), чтобы зелёные указатели и асфальт НЕ засвечивались
+ * - ACES Filmic Tone Mapping и лёгкий эффект высокой скорости по краям экрана
  */
 class PostProcessor {
     private var quadVao = 0
@@ -43,6 +43,7 @@ class PostProcessor {
     private var height = 0
     private var bloomW = 0
     private var bloomH = 0
+    private var currentHalfRes = false
 
     var ready: Boolean = false
         private set
@@ -66,9 +67,11 @@ uniform float uThreshold;
 out vec4 outColor;
 void main() {
     vec3 c = texture(uScene, vUv).rgb;
-    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    float soft = smoothstep(uThreshold * 0.72, uThreshold * 1.45, lum);
-    vec3 bright = c * soft * clamp((lum - uThreshold * 0.50) * 1.25, 0.0, 3.2);
+    float lum = max(max(c.r, c.g), c.b) * 0.45 + dot(c, vec3(0.2126, 0.7152, 0.0722)) * 0.55;
+    // Мягкое колено строго выше порога: указатели и окна не текут, светятся только фары, стопы, неон и фонари
+    float excess = max(lum - uThreshold, 0.0);
+    float contrib = excess / (excess + 0.55);
+    vec3 bright = c * contrib * min(excess * 1.4, 2.4);
     outColor = vec4(bright, 1.0);
 }
 """
@@ -113,14 +116,14 @@ void main() {
 
     vec3 sceneCol;
     if (uSpeedFx > 0.02) {
-        vec2 dir = fromCenter * (uSpeedFx * dist * 0.018);
+        vec2 dir = fromCenter * (uSpeedFx * dist * 0.016);
         vec3 s0 = texture(uScene, vUv).rgb;
         vec3 s1 = texture(uScene, vUv - dir).rgb;
         vec3 s2 = texture(uScene, vUv - dir * 2.0).rgb;
-        sceneCol = s0 * 0.56 + s1 * 0.28 + s2 * 0.16;
-        float chroma = uSpeedFx * dist * dist * 0.006;
-        sceneCol.r = mix(sceneCol.r, texture(uScene, vUv + fromCenter * chroma).r, 0.45);
-        sceneCol.b = mix(sceneCol.b, texture(uScene, vUv - fromCenter * chroma).b, 0.45);
+        sceneCol = s0 * 0.58 + s1 * 0.27 + s2 * 0.15;
+        float chroma = uSpeedFx * dist * dist * 0.0045;
+        sceneCol.r = mix(sceneCol.r, texture(uScene, vUv + fromCenter * chroma).r, 0.38);
+        sceneCol.b = mix(sceneCol.b, texture(uScene, vUv - fromCenter * chroma).b, 0.38);
     } else {
         sceneCol = texture(uScene, vUv).rgb;
     }
@@ -128,8 +131,8 @@ void main() {
     vec3 bloomCol = texture(uBloom, vUv).rgb;
     vec3 col = sceneCol + bloomCol * uBloomStr;
 
-    col = acesFilm(col * 1.06);
-    float vig = 1.0 - smoothstep(0.45, 0.98, dist) * (0.26 + uSpeedFx * 0.14);
+    col = acesFilm(col * 1.05);
+    float vig = 1.0 - smoothstep(0.48, 1.02, dist) * (0.22 + uSpeedFx * 0.12);
     col *= vig;
 
     col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
@@ -170,14 +173,16 @@ void main() {
         GLES30.glBindVertexArray(0)
     }
 
-    fun resize(w: Int, h: Int) {
+    fun resize(w: Int, h: Int, halfResBloom: Boolean = currentHalfRes) {
         if (w <= 0 || h <= 0) return
-        if (w == width && h == height && ready) return
+        if (w == width && h == height && halfResBloom == currentHalfRes && ready) return
         releaseTargets()
         width = w
         height = h
-        bloomW = max(64, w / 4)
-        bloomH = max(64, h / 4)
+        currentHalfRes = halfResBloom
+        val div = if (halfResBloom) 2 else 4
+        bloomW = max(64, w / div)
+        bloomH = max(64, h / div)
 
         val ext = GLES30.glGetString(GLES30.GL_EXTENSIONS) ?: ""
         val tryFloat = ext.contains("EXT_color_buffer_float") || ext.contains("EXT_color_buffer_half_float")
@@ -246,7 +251,7 @@ void main() {
         GLES30.glViewport(0, 0, width, height)
     }
 
-    fun endSceneAndPresent(bloomStrength: Float, speedFx: Float) {
+    fun endSceneAndPresent(bloomStrength: Float, bloomPasses: Int, speedFx: Float) {
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -258,16 +263,21 @@ void main() {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sceneColorTex)
         GLES30.glUniform1i(uBrightScene, 0)
-        GLES30.glUniform1f(uBrightThreshold, if (isHdrFbo) 0.92f else 0.68f)
+        GLES30.glUniform1f(uBrightThreshold, if (isHdrFbo) 1.12f else 0.86f)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
         GLES30.glUseProgram(blurProg)
         GLES30.glUniform1i(uBlurTex, 0)
         val invW = 1f / bloomW
         val invH = 1f / bloomH
+        val passes = bloomPasses.coerceIn(1, 3)
 
-        for (iter in 0 until 2) {
-            val spread = if (iter == 0) 1.0f else 1.85f
+        for (iter in 0 until passes) {
+            val spread = when (iter) {
+                0 -> 1.0f
+                1 -> 1.75f
+                else -> 2.65f
+            }
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboB)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexA)
             GLES30.glUniform2f(uBlurDir, invW * spread, 0f)

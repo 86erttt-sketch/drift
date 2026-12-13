@@ -4,16 +4,94 @@ import kotlin.math.sqrt
 
 enum class QualityLevel(
     val label: String,
+    val tierIndex: Int,
+    val texResolutionTier: Int,
     val bloomEnabled: Boolean,
+    val bloomHalfRes: Boolean,
+    val bloomPasses: Int,
+    val bloomStrength: Float,
     val wetReflections: Boolean,
+    val activeLamps: Int,
+    val activeNeons: Int,
+    val drawDetailProps: Boolean,
     val driftParticles: Boolean,
     val skidMarks: Boolean,
     val speedFx: Boolean,
-    val maxParticles: Int
+    val maxParticles: Int,
+    val maxSkids: Int
 ) {
-    HIGH("FX:HI", true, true, true, true, true, 220),
-    MEDIUM("FX:MD", false, true, true, true, true, 140),
-    LOW("FX:LO", false, false, true, false, false, 64)
+    LOW(
+        label = "LOW",
+        tierIndex = 0,
+        texResolutionTier = 0,
+        bloomEnabled = false,
+        bloomHalfRes = false,
+        bloomPasses = 0,
+        bloomStrength = 0f,
+        wetReflections = false,
+        activeLamps = 4,
+        activeNeons = 0,
+        drawDetailProps = false,
+        driftParticles = true,
+        skidMarks = false,
+        speedFx = false,
+        maxParticles = 64,
+        maxSkids = 0
+    ),
+    MEDIUM(
+        label = "MED",
+        tierIndex = 1,
+        texResolutionTier = 0,
+        bloomEnabled = false,
+        bloomHalfRes = false,
+        bloomPasses = 0,
+        bloomStrength = 0f,
+        wetReflections = true,
+        activeLamps = 4,
+        activeNeons = 2,
+        drawDetailProps = true,
+        driftParticles = true,
+        skidMarks = true,
+        speedFx = false,
+        maxParticles = 140,
+        maxSkids = 500
+    ),
+    HIGH(
+        label = "HIGH",
+        tierIndex = 2,
+        texResolutionTier = 1,
+        bloomEnabled = true,
+        bloomHalfRes = false,
+        bloomPasses = 2,
+        bloomStrength = 0.36f,
+        wetReflections = true,
+        activeLamps = 6,
+        activeNeons = 2,
+        drawDetailProps = true,
+        driftParticles = true,
+        skidMarks = true,
+        speedFx = true,
+        maxParticles = 220,
+        maxSkids = 750
+    ),
+    ULTRA(
+        label = "ULTRA",
+        tierIndex = 3,
+        texResolutionTier = 2,
+        bloomEnabled = true,
+        bloomHalfRes = true,
+        bloomPasses = 3,
+        bloomStrength = 0.44f,
+        wetReflections = true,
+        activeLamps = 8,
+        activeNeons = 4,
+        drawDetailProps = true,
+        driftParticles = true,
+        skidMarks = true,
+        speedFx = true,
+        maxParticles = 320,
+        maxSkids = 1000
+    )
 }
 
 object GraphicsSettings {
@@ -22,19 +100,16 @@ object GraphicsSettings {
 
     fun cycleQuality(): QualityLevel {
         val next = when (quality) {
-            QualityLevel.HIGH -> QualityLevel.MEDIUM
-            QualityLevel.MEDIUM -> QualityLevel.LOW
-            QualityLevel.LOW -> QualityLevel.HIGH
+            QualityLevel.LOW -> QualityLevel.MEDIUM
+            QualityLevel.MEDIUM -> QualityLevel.HIGH
+            QualityLevel.HIGH -> QualityLevel.ULTRA
+            QualityLevel.ULTRA -> QualityLevel.LOW
         }
         quality = next
         return next
     }
 }
 
-/**
- * 6-плоскостной Frustum Culler (метод Грибба-Хартманна) без аллокаций на кадре.
- * Позволяет отсекать невидимые сектора города и дороги до отправки draw calls в GPU.
- */
 class FrustumCuller {
     private val planes = FloatArray(24)
 
