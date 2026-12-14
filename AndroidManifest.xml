@@ -5,6 +5,7 @@
 
     <application
         android:allowBackup="false"
+        android:largeHeap="true"
         android:label="Shutoku Drift"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
         <activity

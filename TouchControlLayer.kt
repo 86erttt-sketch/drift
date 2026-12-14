@@ -173,8 +173,10 @@ class TouchControlLayer(
         val action = ev.actionMasked
         when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (width <= 0 || height <= 0) return true
                 updateButtonRects()
                 val idx = ev.actionIndex
+                if (idx !in 0 until ev.pointerCount) return true
                 val id = ev.getPointerId(idx)
                 val x = ev.getX(idx)
                 val y = ev.getY(idx)
@@ -266,6 +268,10 @@ class TouchControlLayer(
 
             MotionEvent.ACTION_POINTER_UP -> {
                 val idx = ev.actionIndex
+                if (idx !in 0 until ev.pointerCount) {
+                    recomputeDrivingInputs()
+                    return true
+                }
                 val id = ev.getPointerId(idx)
                 val slot = findSlotById(id)
                 if (slot >= 0) {

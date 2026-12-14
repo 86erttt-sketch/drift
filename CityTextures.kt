@@ -67,13 +67,19 @@ class CityTextures(
     val carShadowTex: Int
 
     private val ownedIds = ArrayList<Int>(28)
+    private var scratchPixels = IntArray(0)
+
+    private fun obtainScratch(count: Int): IntArray {
+        if (scratchPixels.size < count) scratchPixels = IntArray(count)
+        return scratchPixels
+    }
 
     init {
         val maxGpu = tex.maxTexSize
         val roadSz = min(maxGpu, when (resolutionTier) { 0 -> 512; 1 -> 1024; else -> 2048 })
         val auxSz = min(maxGpu, when (resolutionTier) { 0 -> 256; 1 -> 512; else -> 1024 })
         val concSz = min(maxGpu, when (resolutionTier) { 0 -> 256; 1 -> 512; else -> 1024 })
-        val facadeSz = min(maxGpu, when (resolutionTier) { 0 -> 512; else -> 1024 })
+        val facadeSz = min(maxGpu, 512)
         val signSz = min(maxGpu, when (resolutionTier) { 0 -> 512; else -> 1024 })
         val shSz = min(maxGpu, shadowTexSize.coerceIn(128, 512))
 
@@ -165,7 +171,7 @@ class CityTextures(
      */
     private fun buildRoadAlbedo(sz: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(sz * sz)
+        val pixels = obtainScratch(sz * sz)
         val rnd = Random(107)
         val laneCenters = floatArrayOf(0.15f, 0.38f, 0.62f, 0.85f)
 
@@ -298,7 +304,7 @@ class CityTextures(
      */
     private fun buildRoadWetMacro(sz: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(sz * sz)
+        val pixels = obtainScratch(sz * sz)
         for (y in 0 until sz) {
             val v = y.toFloat() / sz
             for (x in 0 until sz) {
@@ -350,7 +356,7 @@ class CityTextures(
         }
 
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(sz * sz)
+        val pixels = obtainScratch(sz * sz)
         val strength = 3.8f
         for (y in 0 until sz) {
             val ym = (y + sz - 1) % sz
@@ -385,7 +391,7 @@ class CityTextures(
      */
     private fun buildJerseyBarrierConcrete(sz: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(sz * sz)
+        val pixels = obtainScratch(sz * sz)
         val rnd = Random(419)
 
         for (y in 0 until sz) {
@@ -468,7 +474,7 @@ class CityTextures(
     /** Архитектурный бетон колонн, балконов, опор, мостов и эстакад (чистый нейтрально-холодный серый). */
     private fun buildArchConcrete(sz: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(sz * sz)
+        val pixels = obtainScratch(sz * sz)
         for (y in 0 until sz) {
             val v = y.toFloat() / sz
             for (x in 0 until sz) {
@@ -1200,7 +1206,7 @@ class CityTextures(
 
     private fun buildSmokeSprite(sz: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(sz * sz)
+        val pixels = obtainScratch(sz * sz)
         for (y in 0 until sz) {
             val v = y.toFloat() / (sz - 1f)
             val dy = v * 2f - 1f
@@ -1233,7 +1239,7 @@ class CityTextures(
 
     private fun buildCarShadowTexture(sz: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(sz * sz)
+        val pixels = obtainScratch(sz * sz)
         val wx = 0.63f; val wzF = 0.52f; val wzR = -0.525f
 
         for (y in 0 until sz) {

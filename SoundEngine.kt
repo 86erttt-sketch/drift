@@ -27,6 +27,7 @@ class SoundEngine {
     @Volatile private var running = false
     private var thread: Thread? = null
 
+    @Synchronized
     fun start() {
         if (running) return
         running = true
@@ -219,6 +220,7 @@ class SoundEngine {
         }
     }
 
+    @Synchronized
     fun stop() {
         running = false
         thread = null

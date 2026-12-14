@@ -121,8 +121,16 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private var aspect = 1.8f
     private var last = 0L
     private var startNs = 0L
+    private var glReady = false
+    private var frameCounter = 0
+    private var pendingLandmarkLoad = false
 
-    @Volatile var hud: String = ""
+    @Volatile var hud: String = "ЗАГРУЗКА SHUTOKU..."
+
+    fun reportExternalError(msg: String) {
+        if (loadError == null) loadError = msg
+        hud = loadError ?: msg
+    }
 
     fun pauseSound() = sound.stop()
     fun resumeSound() = sound.start()
@@ -931,6 +939,8 @@ void main() {
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        glReady = false
+        try {
         GLES30.glClearColor(0.015f, 0.020f, 0.034f, 1f)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -1042,15 +1052,19 @@ void main() {
             null
         }
 
-        landmarkProps.load(context.assets, texManager, track)
-        val builtWorld = cityWorld
-        if (builtWorld != null && landmarkProps.lanternLights.isNotEmpty()) {
-            (builtWorld.neonLights as? MutableList<WorldPointLight>)?.addAll(landmarkProps.lanternLights)
-        }
+        pendingLandmarkLoad = true
+        frameCounter = 0
+        glReady = true
 
         sound.start()
         startNs = System.nanoTime()
         last = startNs
+        } catch (t: Throwable) {
+            glReady = false
+            val msg = "INIT ERROR: ${t.javaClass.simpleName}: ${t.message}"
+            loadError = msg
+            hud = msg
+        }
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -1316,6 +1330,23 @@ void main() {
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        if (!glReady) {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glClearColor(0.02f, 0.03f, 0.06f, 1f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+            hud = loadError ?: "ЗАГРУЗКА..."
+            return
+        }
+        try {
+        frameCounter++
+        if (pendingLandmarkLoad && frameCounter >= 2) {
+            pendingLandmarkLoad = false
+            landmarkProps.load(context.assets, texManager, track)
+            val builtWorld = cityWorld
+            if (builtWorld != null && landmarkProps.lanternLights.isNotEmpty()) {
+                (builtWorld.neonLights as? MutableList<WorldPointLight>)?.addAll(landmarkProps.lanternLights)
+            }
+        }
         val now = System.nanoTime()
         val dt = min((now - last) / 1e9f, 0.05f)
         val elapsed = (now - startNs) / 1e9f
@@ -1506,6 +1537,11 @@ void main() {
                 (car.speed * 3.6f).toInt(), gearStr, driftTag, car.sectionCode, car.lap,
                 fmt(car.lapTime), if (car.best > 0f) fmt(car.best) else "--"
             )
+        }
+        } catch (t: Throwable) {
+            val msg = "RENDER ERROR: ${t.javaClass.simpleName}: ${t.message}"
+            loadError = msg
+            hud = msg
         }
     }
 }

@@ -40,7 +40,22 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUI()
 
+        val prefs = getSharedPreferences("shutoku_diag", MODE_PRIVATE)
+        val prevCrash = prefs.getString("last_crash", null)
+        if (prevCrash != null) {
+            prefs.edit().remove("last_crash").apply()
+        }
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            val msg = "${throwable.javaClass.simpleName}: ${throwable.message}"
+            prefs.edit().putString("last_crash", msg).commit()
+            prevHandler?.uncaughtException(thread, throwable)
+        }
+
         renderer = GameRenderer(this)
+        if (prevCrash != null) {
+            renderer.reportExternalError("PREV CRASH: $prevCrash")
+        }
 
         touchRoot = TouchControlLayer(this, renderer.orbitalCamera) { action ->
             when (action) {
