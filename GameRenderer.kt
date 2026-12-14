@@ -360,7 +360,7 @@ void main() {
         vec3 patchTint = mix(vec3(0.96, 0.99, 1.03), vec3(1.02, 1.00, 0.98), macroB.g);
         baseCol *= mix(patchTint * toneMod, vec3(1.0), paintMask * 0.80);
 
-        // После сильного дождя: выраженные лужи у краёв полотна и неоднородные влажные полосы по колее
+        // После дождя: локальные лужи у краёв полотна и неоднородные влажные участки по колее
         float curbEdge = 1.0 - smoothstep(0.03, 0.22, min(vUv.x, 1.0 - vUv.x));
         float puddlePatch = smoothstep(0.42, 0.78, macroA.r * 0.65 + macroB.r * 0.35);
         float rawWet = puddlePatch * 0.82 + curbEdge * 0.24 + macroB.g * 0.12 - 0.06;
@@ -1317,7 +1317,6 @@ void main() {
         if (!landmarkProps.loaded) return
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glDepthMask(true)
-        val tavernCtx = landmarkProps.getTavernContext()
         for (i in 0 until landmarkProps.instances.size) {
             val inst = landmarkProps.instances[i]
             if (!frustum.isAabbVisible(inst.worldAabb)) continue
@@ -1328,12 +1327,6 @@ void main() {
             for (pIdx in 0 until parts.size) {
                 val part = parts[pIdx]
                 drawLandmarkPart(part.mesh, part.material, inst.worldMatrix)
-            }
-            if (inst.placement.isTavernMain) {
-                for (cIdx in 0 until tavernCtx.size) {
-                    val cp = tavernCtx[cIdx]
-                    drawLandmarkPart(cp.mesh, cp.material, inst.worldMatrix)
-                }
             }
         }
         GLES30.glDisable(GLES30.GL_CULL_FACE)

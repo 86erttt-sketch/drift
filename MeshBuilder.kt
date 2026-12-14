@@ -379,6 +379,18 @@ object CityBuilder {
                     t.cx[i] + li * oOut0, 1.12f, t.cz[i] + lzi * oOut0, bU0, 0.25f,
                     0f, 1f, 0f
                 )
+                // Тротуар и бордюр вдоль городской улицы (вне моста и тоннеля)
+                if (!t.isBridge[i] && !t.isTunnel[i]) {
+                    val oSwIn0 = side * (w0 + 1.05f); val oSwIn1 = side * (w1 + 1.05f)
+                    val oSwOut0 = side * (w0 + 3.80f); val oSwOut1 = side * (w1 + 3.80f)
+                    concB.quadUv(
+                        t.cx[i] + li * oSwIn0, 0.16f, t.cz[i] + lzi * oSwIn0, bU0, 0.0f,
+                        t.cx[j] + lj * oSwIn1, 0.16f, t.cz[j] + lzj * oSwIn1, bU1, 0.0f,
+                        t.cx[j] + lj * oSwOut1, 0.16f, t.cz[j] + lzj * oSwOut1, bU1, 1.0f,
+                        t.cx[i] + li * oSwOut0, 0.16f, t.cz[i] + lzi * oSwOut0, bU0, 1.0f,
+                        0f, 1f, 0f
+                    )
+                }
                 if (!t.isTunnel[i]) {
                     val oRail0 = side * (w0 + 0.62f); val oRail1 = side * (w1 + 0.62f)
                     metalB.quadUv(

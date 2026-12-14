@@ -528,46 +528,8 @@ object TokyoArchitecture {
         val placedZ = FloatArray(400)
         val placedR = FloatArray(400)
 
-        val landmarkClearX = floatArrayOf(
-            t.cx[7] - t.lx(7) * 29.0f,
-            t.cx[748] - t.lx(748) * 28.0f,
-            t.cx[5] + t.lx(5) * 17.8f,
-            t.cx[10] + t.lx(10) * 17.6f,
-            t.cx[78] - t.lx(78) * 27.5f,
-            t.cx[96] + t.lx(96) * 17.2f,
-            t.cx[165] + t.lx(165) * 28.0f,
-            t.cx[235] - t.lx(235) * 17.6f,
-            t.cx[365] + t.lx(365) * 15.2f,
-            t.cx[425] - t.lx(425) * 15.0f,
-            t.cx[485] + t.lx(485) * 14.2f,
-            t.cx[535] - t.lx(535) * 15.4f,
-            t.cx[595] + t.lx(595) * 25.5f,
-            t.cx[630] - t.lx(630) * 15.2f,
-            t.cx[724] + t.lx(724) * 15.8f,
-            t.cx[795] - t.lx(795) * 16.5f,
-            t.cx[832] + t.lx(832) * 27.0f,
-            t.cx[918] + t.lx(918) * 16.8f
-        )
-        val landmarkClearZ = floatArrayOf(
-            t.cz[7] - t.lz(7) * 29.0f,
-            t.cz[748] - t.lz(748) * 28.0f,
-            t.cz[5] + t.lz(5) * 17.8f,
-            t.cz[10] + t.lz(10) * 17.6f,
-            t.cz[78] - t.lz(78) * 27.5f,
-            t.cz[96] + t.lz(96) * 17.2f,
-            t.cz[165] + t.lz(165) * 28.0f,
-            t.cz[235] - t.lz(235) * 17.6f,
-            t.cz[365] + t.lz(365) * 15.2f,
-            t.cz[425] - t.lz(425) * 15.0f,
-            t.cz[485] + t.lz(485) * 14.2f,
-            t.cz[535] - t.lz(535) * 15.4f,
-            t.cz[595] + t.lz(595) * 25.5f,
-            t.cz[630] - t.lz(630) * 15.2f,
-            t.cz[724] + t.lz(724) * 15.8f,
-            t.cz[795] - t.lz(795) * 16.5f,
-            t.cz[832] + t.lz(832) * 27.0f,
-            t.cz[918] + t.lz(918) * 16.8f
-        )
+        val landmarkClearX = FloatArray(0)
+        val landmarkClearZ = FloatArray(0)
 
         while (placed < 370 && tries < 8500) {
             tries++
@@ -599,35 +561,60 @@ object TokyoArchitecture {
 
             // 10 настоящих 3D-архетипов Токио, распределённых по характеру секций A / B / C
             val roll = rnd.nextFloat()
-            val archetype = when {
-                // Плотная японская уличная застройка 2-7 этажей (магазины Showa, жилые дома с балконами, узкие здания и парковки)
-                nearRoad && roll < 0.34f -> 7           // Showa / Izakaya 2-4 этажные магазины с козырьками и блоками кондиционеров
-                nearRoad && roll < 0.58f -> 2           // Tokyo Mansion (жилые дома с балконами и наружными лестницами)
-                nearRoad && roll < 0.74f -> 4           // Узкие токийские здания (Pencil Building с пожарными лестницами)
-                nearRoad && roll < 0.88f -> 10          // Многоуровневые городские парковки Токио
-                roll < 0.24f -> 7                       // Showa Urban Block
-                roll < 0.46f -> 2                       // Tokyo Mansion
-                roll < 0.62f -> 4                       // Pencil Building
-                roll < 0.76f -> 10                      // Multi-Level Parking Garage
-                roll < 0.86f -> 1                       // Commercial Arcade
-                roll < 0.93f -> 8                       // Concrete Urban Mid-Rise
-                roll < 0.97f -> 0                       // Setback Mid-Rise
-                else -> 6                               // Louvered Office Building
+            // Плавный переход между 3 районами города по позиции на трассе (с перехлёстом на границах)
+            val zoneRoll = rnd.nextFloat()
+            val effectiveZone = when {
+                nearestSeg in 325..365 -> if (zoneRoll < 0.5f) 0 else 1
+                nearestSeg in 645..685 -> if (zoneRoll < 0.5f) 1 else 2
+                else -> secType
+            }
+
+            val archetype = when (effectiveZone) {
+                // Участок A — Japanese Residential Street (2-4 этажные жилые дома, балконы, гаражи, узкие улочки)
+                0 -> when {
+                    roll < 0.38f -> 2                   // Tokyo Residential Mansion (балконы, кондиционеры, внешние лестницы)
+                    roll < 0.68f -> 7                   // Showa Neighborhood House / Garage Block (2-3 этажа)
+                    roll < 0.84f -> 4                   // Узкий токийский дом (Pencil House 3-4 этажа)
+                    roll < 0.94f -> 10                  // Небольшая районная парковка
+                    else -> 1                           // Угловой жилой дом с магазином на 1 этаже
+                }
+                // Участок B — Japanese Shopping Street (раменные, рестораны, магазины, вертикальные вывески)
+                1 -> when {
+                    roll < 0.44f -> 7                   // Showa / Ramen & Izakaya Shopfront (витрины, навесы, вывески)
+                    roll < 0.68f -> 4                   // Узкое торговое здание с вертикальными иероглифами
+                    roll < 0.84f -> 1                   // Торговая галерея с козырьками
+                    roll < 0.94f -> 2                   // Жилой дом над магазинами
+                    else -> 10                          // Многоуровневая парковка торгового квартала
+                }
+                // Участок C — Urban Night Road (более широкая улица, 4-8 этажные дома, перекрёстки)
+                else -> when {
+                    roll < 0.28f -> 1                   // Multi-Bay Urban Commercial + Arcade
+                    roll < 0.52f -> 2                   // Mid-Rise Tokyo Mansion (5-7 этажей)
+                    roll < 0.70f -> 8                   // Concrete Urban Office / Apartment Block
+                    roll < 0.84f -> 6                   // Louvered Urban Mid-Rise
+                    roll < 0.93f -> 10                  // Multi-Level Urban Parking Garage
+                    else -> 3                           // Cylindrical Corner Building
+                }
             }
 
             val bw: Float; val bd: Float; val bh: Float
+            val zoneHeightMul = when (effectiveZone) {
+                0 -> 0.78f   // Участок A: 2-4 этажа (6.5..15 м)
+                1 -> 0.88f   // Участок B: 2-5 этажей (7.5..18 м)
+                else -> 1.32f // Участок C: 4-8 этажей (14..32 м)
+            }
             when (archetype) {
-                0 -> { bw = 18f + rnd.nextFloat() * 10f; bd = 15f + rnd.nextFloat() * 9f;  bh = 24f + rnd.nextFloat() * 26f }
-                1 -> { bw = 15f + rnd.nextFloat() * 10f; bd = 13f + rnd.nextFloat() * 8f;  bh = 14f + rnd.nextFloat() * 18f }
-                2 -> { bw = 14f + rnd.nextFloat() * 11f; bd = 11f + rnd.nextFloat() * 7f;  bh = 11f + rnd.nextFloat() * 16f }
-                3 -> { bw = 16f + rnd.nextFloat() * 8f;  bd = 14f + rnd.nextFloat() * 7f;  bh = 18f + rnd.nextFloat() * 20f }
-                4 -> { bw = 8.0f + rnd.nextFloat() * 3.8f; bd = 8.5f + rnd.nextFloat() * 4.0f; bh = 14f + rnd.nextFloat() * 18f }
-                5 -> { bw = 24f + rnd.nextFloat() * 8f;  bd = 14f + rnd.nextFloat() * 7f;  bh = 34f + rnd.nextFloat() * 32f }
-                6 -> { bw = 16f + rnd.nextFloat() * 10f; bd = 14f + rnd.nextFloat() * 8f;  bh = 22f + rnd.nextFloat() * 24f }
-                7 -> { bw = 12f + rnd.nextFloat() * 9f;  bd = 10f + rnd.nextFloat() * 7f;  bh = 7.5f + rnd.nextFloat() * 9.5f }
-                8 -> { bw = 15f + rnd.nextFloat() * 10f; bd = 13f + rnd.nextFloat() * 8f;  bh = 18f + rnd.nextFloat() * 22f }
-                10 -> { bw = 17f + rnd.nextFloat() * 9f; bd = 14f + rnd.nextFloat() * 7f;  bh = 12f + rnd.nextFloat() * 10f }
-                else -> { bw = 18f + rnd.nextFloat() * 10f; bd = 15f + rnd.nextFloat() * 8f; bh = 28f + rnd.nextFloat() * 28f }
+                0 -> { bw = 15f + rnd.nextFloat() * 8f;  bd = 13f + rnd.nextFloat() * 7f;  bh = (16f + rnd.nextFloat() * 12f) * zoneHeightMul }
+                1 -> { bw = 14f + rnd.nextFloat() * 9f;  bd = 12f + rnd.nextFloat() * 7f;  bh = (11f + rnd.nextFloat() * 11f) * zoneHeightMul }
+                2 -> { bw = 13f + rnd.nextFloat() * 9f;  bd = 10f + rnd.nextFloat() * 6f;  bh = (9.5f + rnd.nextFloat() * 10f) * zoneHeightMul }
+                3 -> { bw = 15f + rnd.nextFloat() * 7f;  bd = 13f + rnd.nextFloat() * 6f;  bh = (14f + rnd.nextFloat() * 12f) * zoneHeightMul }
+                4 -> { bw = 7.2f + rnd.nextFloat() * 3.4f; bd = 8.0f + rnd.nextFloat() * 3.8f; bh = (10.5f + rnd.nextFloat() * 10f) * zoneHeightMul }
+                5 -> { bw = 20f + rnd.nextFloat() * 6f;  bd = 13f + rnd.nextFloat() * 6f;  bh = (18f + rnd.nextFloat() * 14f) * zoneHeightMul }
+                6 -> { bw = 15f + rnd.nextFloat() * 8f;  bd = 13f + rnd.nextFloat() * 7f;  bh = (15f + rnd.nextFloat() * 13f) * zoneHeightMul }
+                7 -> { bw = 11f + rnd.nextFloat() * 8f;  bd = 9.5f + rnd.nextFloat() * 6.5f; bh = (7.2f + rnd.nextFloat() * 6.8f) * zoneHeightMul }
+                8 -> { bw = 14f + rnd.nextFloat() * 8f;  bd = 12f + rnd.nextFloat() * 7f;  bh = (14f + rnd.nextFloat() * 13f) * zoneHeightMul }
+                10 -> { bw = 15f + rnd.nextFloat() * 8f; bd = 13f + rnd.nextFloat() * 6f;  bh = (10.5f + rnd.nextFloat() * 7.5f) * zoneHeightMul }
+                else -> { bw = 15f + rnd.nextFloat() * 8f; bd = 13f + rnd.nextFloat() * 7f; bh = (16f + rnd.nextFloat() * 12f) * zoneHeightMul }
             }
 
             // Строгая проверка зазора до дороги (ни одно здание и ни один балкон/козырёк не залезет на трассу!)
@@ -648,7 +635,7 @@ object TokyoArchitecture {
             var clearBuildings = true
             for (lm in landmarkClearX.indices) {
                 val dx = x - landmarkClearX[lm]; val dz = z - landmarkClearZ[lm]
-                val minGap = footprintR + 12.5f
+                val minGap = footprintR + 15.5f
                 if (dx * dx + dz * dz < minGap * minGap) { clearBuildings = false; break }
             }
             if (!clearBuildings) continue
@@ -658,6 +645,20 @@ object TokyoArchitecture {
                 if (dx * dx + dz * dz < minGap * minGap) { clearBuildings = false; break }
             }
             if (!clearBuildings) continue
+
+            // Междомовые провода над узкими проходами (характерный силуэт жилых и торговых улочек Японии)
+            if (placed > 0 && effectiveZone != 2) {
+                for (prev in (placed - 1) downTo max(0, placed - 12)) {
+                    val dx = x - placedX[prev]; val dz = z - placedZ[prev]
+                    val dist = sqrt(dx * dx + dz * dz)
+                    if (dist in 14f..28f) {
+                        val wireY = min(bh, 8.8f) - 0.6f
+                        metalDet.cable(x, wireY, z, placedX[prev], wireY - 0.35f, placedZ[prev], 0.025f)
+                        metalDet.cable(x, wireY + 0.45f, z, placedX[prev], wireY + 0.10f, placedZ[prev], 0.025f)
+                        break
+                    }
+                }
+            }
 
             placedX[placed] = x
             placedZ[placed] = z
@@ -998,10 +999,21 @@ object TokyoArchitecture {
                     // Навесной балкон второго этажа с металлическим ограждением и вывеской Izakaya
                     tr.box(concCore, 0f, groundH + 0.5f, bd * 0.5f + 0.65f, bw + 0.2f, 0.32f, 1.45f, 0.14f, includeBottom = true)
                     tr.box(metalDet, 0f, groundH + 1.35f, bd * 0.5f + 1.28f, bw + 0.2f, 0.12f, 0.12f, 0.2f)
-                    // Короб внешней вентиляции сбоку + AC-компрессоры
+                    // Короб внешней вентиляции сбоку + внешние блоки кондиционеров на фасаде
                     tr.box(metalDet, bw * 0.5f + 0.32f, bh * 0.52f, 0f, 0.56f, bh * 0.85f, 0.72f, 0.22f)
-                    val signIdx = rnd.nextInt(8)
-                    tr.neonSign(neonB, 0f, groundH + 2.5f, bd * 0.5f + 1.48f, min(bw * 0.76f, 8.5f), 2.5f, 0.38f, signIdx)
+                    tr.box(metalUltra, -bw * 0.32f, groundH + 1.2f, bd * 0.5f + 0.35f, 0.88f, 0.64f, 0.38f, 0.25f)
+                    // В жилом районе (Участок A) — металлические рольставни гаража на 1 этаже; в торговом (Участок B) — витрина и вывески
+                    if (effectiveZone == 0 && rnd.nextFloat() < 0.55f) {
+                        tr.box(metalCore, 0f, 1.45f, bd * 0.5f - 0.55f, bw * 0.56f, 2.75f, 0.16f, 0.22f)
+                        tr.box(metalDet, 0f, 2.88f, bd * 0.5f - 0.45f, bw * 0.60f, 0.24f, 0.28f, 0.22f)
+                    } else if (isFrontRow) {
+                        // Тёплая подсветка витрины магазина / раменной на первом этаже
+                        tr.emissive(emiB, 0f, 1.65f, bd * 0.5f - 1.28f, bw * 0.68f, 2.2f, 0.08f, 0.05f)
+                    }
+                    val signIdx = if (effectiveZone == 1) (if (rnd.nextBoolean()) 2 else (6 + rnd.nextInt(10))) else rnd.nextInt(16)
+                    if (effectiveZone == 1 || rnd.nextFloat() < 0.65f) {
+                        tr.neonSign(neonB, 0f, groundH + 2.3f, bd * 0.5f + 1.48f, min(bw * 0.76f, 7.8f), 2.3f, 0.38f, signIdx)
+                    }
                     if (isFrontRow) {
                         val nc = neonPalette[signIdx % neonPalette.size]
                         neonLights.add(WorldPointLight(tr.wx(0f, bd * 0.5f + 2.4f), groundH + 2.5f, tr.wz(0f, bd * 0.5f + 2.4f), nc[0], nc[1], nc[2]))

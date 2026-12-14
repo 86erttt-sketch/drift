@@ -1037,14 +1037,14 @@ class CityTextures(
             SignSpec("居酒屋", "IZAKAYA", Color.rgb(42, 22, 6), Color.rgb(250, 188, 46), Color.rgb(255, 244, 202), false),
             SignSpec("ゲーム", "ARCADE 24H", Color.rgb(10, 18, 44), Color.rgb(78, 152, 252), Color.rgb(220, 238, 255), false),
 
-            SignSpec("銀座", "GINZA", Color.rgb(34, 24, 10), Color.rgb(250, 208, 98), Color.rgb(255, 248, 224), true),
+            SignSpec("定食", "DINER", Color.rgb(34, 24, 10), Color.rgb(250, 208, 98), Color.rgb(255, 248, 224), true),
             SignSpec("チューン", "APEX GARAGE", Color.rgb(36, 8, 14), Color.rgb(248, 56, 88), Color.rgb(255, 232, 236), true),
             SignSpec("深夜", "MIDNIGHT", Color.rgb(10, 16, 38), Color.rgb(68, 178, 252), Color.rgb(224, 242, 255), true),
             SignSpec("ターボ", "SR20 TURBO", Color.rgb(34, 12, 24), Color.rgb(245, 76, 162), Color.rgb(255, 224, 240), true),
 
             SignSpec("首都高", "SHUTO C1", Color.rgb(6, 30, 20), Color.rgb(48, 228, 134), Color.rgb(224, 252, 236), false),
             SignSpec("東京", "TOKYO NIGHT", Color.rgb(36, 10, 22), Color.rgb(248, 62, 138), Color.rgb(255, 228, 240), false),
-            SignSpec("ホテル", "HOTEL", Color.rgb(12, 22, 42), Color.rgb(92, 198, 252), Color.rgb(232, 246, 255), true),
+            SignSpec("中華そば", "RAMEN SHOP", Color.rgb(42, 12, 8), Color.rgb(252, 92, 34), Color.rgb(255, 236, 200), true),
             SignSpec("営業中", "OPEN 24H", Color.rgb(38, 18, 6), Color.rgb(252, 162, 38), Color.rgb(255, 242, 202), true)
         )
 
