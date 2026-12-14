@@ -5,15 +5,17 @@ import kotlin.math.sqrt
 enum class QualityLevel(
     val label: String,
     val tierIndex: Int,
-    val texResolutionTier: Int,    // 0 = 512px, 1 = 1024px, 2 = 2048px road + 1024px normal/wet/barrier/facades
-    val shadowTexSize: Int,        // 128 / 256 / 256 / 512
+    val texResolutionTier: Int,    // 0 = 512px, 1 = 1024px, 2 = 2048px road + 1024px normal/wet/props
+    val shadowTexSize: Int,        // контактная тень под шинами: 128 / 256 / 256 / 512
+    val shadowMapSize: Int,        // реальная 3D depth shadow map: 0 (LOW) / 512 / 1024 / 2048
     val maxLodTier: Int,           // 0 = core 3D, 1 = standard detail, 2 = ULTRA 3D facade/roof/roadside details
     val bloomEnabled: Boolean,
     val bloomHalfRes: Boolean,     // false = 1/4 res (HIGH), true = 1/2 res (ULTRA)
     val bloomPasses: Int,
     val bloomStrength: Float,
+    val sharpenStrength: Float,    // лёгкая контрастная резкость на HIGH / ULTRA
     val wetReflections: Boolean,
-    val microSurfaceDetail: Boolean, // микрофактура асфальта, бетона и отбойников
+    val microSurfaceDetail: Boolean,
     val activeLamps: Int,          // 4 / 4 / 6 / 8
     val activeNeons: Int,          // 0 / 2 / 2 / 4
     val driftParticles: Boolean,
@@ -27,11 +29,13 @@ enum class QualityLevel(
         tierIndex = 0,
         texResolutionTier = 0,
         shadowTexSize = 128,
+        shadowMapSize = 0,
         maxLodTier = 0,
         bloomEnabled = false,
         bloomHalfRes = false,
         bloomPasses = 0,
         bloomStrength = 0f,
+        sharpenStrength = 0f,
         wetReflections = false,
         microSurfaceDetail = false,
         activeLamps = 4,
@@ -47,11 +51,13 @@ enum class QualityLevel(
         tierIndex = 1,
         texResolutionTier = 0,
         shadowTexSize = 256,
+        shadowMapSize = 512,
         maxLodTier = 1,
         bloomEnabled = false,
         bloomHalfRes = false,
         bloomPasses = 0,
         bloomStrength = 0f,
+        sharpenStrength = 0f,
         wetReflections = true,
         microSurfaceDetail = false,
         activeLamps = 4,
@@ -67,11 +73,13 @@ enum class QualityLevel(
         tierIndex = 2,
         texResolutionTier = 1,
         shadowTexSize = 256,
+        shadowMapSize = 1024,
         maxLodTier = 1,
         bloomEnabled = true,
         bloomHalfRes = false,
         bloomPasses = 2,
-        bloomStrength = 0.28f,
+        bloomStrength = 0.24f,
+        sharpenStrength = 0.18f,
         wetReflections = true,
         microSurfaceDetail = true,
         activeLamps = 6,
@@ -87,11 +95,13 @@ enum class QualityLevel(
         tierIndex = 3,
         texResolutionTier = 2,
         shadowTexSize = 512,
+        shadowMapSize = 2048,
         maxLodTier = 2,
         bloomEnabled = true,
         bloomHalfRes = true,
         bloomPasses = 3,
-        bloomStrength = 0.34f,
+        bloomStrength = 0.30f,
+        sharpenStrength = 0.24f,
         wetReflections = true,
         microSurfaceDetail = true,
         activeLamps = 8,

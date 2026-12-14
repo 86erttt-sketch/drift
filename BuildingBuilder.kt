@@ -109,6 +109,20 @@ private class BuildingTransform(
         quad(b, x0, y1, z0, u0, v0, x1, y1, z0, u1, v0, x1, y1, z1, u1, v1, x0, y1, z1, u0, v1, 0f, 1f, 0f)
     }
 
+    /** Лицевая текстурированная витрина / рольставня из атласа 4x2 (streetPropAtlas) на +Z стороне здания. */
+    fun propAtlasFront(b: WorldBatchBuilder, lx: Float, ly: Float, lz: Float, sw: Float, sh: Float, slotIdx: Int) {
+        val idx = ((slotIdx % 8) + 8) % 8
+        val col = idx % 4
+        val row = idx / 4
+        val u0 = col * 0.25f + 0.004f
+        val u1 = (col + 1) * 0.25f - 0.004f
+        val v0 = row * 0.50f + 0.004f
+        val v1 = (row + 1) * 0.50f - 0.004f
+        val x0 = lx - sw * 0.5f; val x1 = lx + sw * 0.5f
+        val y0 = ly - sh * 0.5f; val y1 = ly + sh * 0.5f
+        quad(b, x0, y0, lz, u0, v1, x1, y0, lz, u1, v1, x1, y1, lz, u1, v0, x0, y1, lz, u0, v0, 0f, 0f, 1f)
+    }
+
     /**
      * Выдавленная 3D-призма по выпуклому контуру polyXZ (CCW в плоскости XZ) от y0 до y1
      * с поддержкой диагонального среза кровли (slantZ / slantX) для скошенных токийских башен,
@@ -524,23 +538,61 @@ object TokyoArchitecture {
         val rnd = Random(2029)
         var placed = 0
         var tries = 0
-        val placedX = FloatArray(400)
-        val placedZ = FloatArray(400)
-        val placedR = FloatArray(400)
+        val placedX = FloatArray(520)
+        val placedZ = FloatArray(520)
+        val placedR = FloatArray(520)
 
-        val landmarkClearX = FloatArray(0)
-        val landmarkClearZ = FloatArray(0)
+        // === 3A. ПРИДОРОЖНЫЕ ЯПОНСКИЕ ДЕРЕВЬЯ (ЖИЛОЙ РАЙОН И ЖИВОПИСНЫЕ ДУГИ) ===
+        for (seg in 4 until t.n step 11) {
+            if (t.isBridge[seg] || t.isTunnel[seg]) continue
+            if (t.section[seg] == 1 && seg % 22 != 0) continue
+            val side = if ((seg / 11) % 2 == 0) 1f else -1f
+            val off = t.halfWidth[seg] + 3.15f
+            val tx = t.cx[seg] + t.lx(seg) * side * off
+            val tz = t.cz[seg] + t.lz(seg) * side * off
+            val chT = (seg / segsPerChunk).coerceIn(0, numChunks - 1)
+            val trunkB = lodB(0, chT, WorldMaterialType.DARK_METAL)
+            val leafB = lodB(0, chT, WorldMaterialType.FOLIAGE)
+            val treeH = 4.8f + rnd.nextFloat() * 2.8f
+            val yawT = rnd.nextFloat() * 6.28f
+            val trT = BuildingTransform(tx, tz, yawT)
+            trT.box(trunkB, 0f, 0.20f, 0f, 1.35f, 0.08f, 1.35f, 0.3f)
+            trT.box(trunkB, 0f, treeH * 0.44f, 0f, 0.30f, treeH * 0.85f, 0.30f, 0.25f)
+            val crR = 1.65f + rnd.nextFloat() * 0.75f
+            val (cX1, cZ1) = cylinderPoly(crR, crR * 0.92f, 7)
+            val (cX2, cZ2) = cylinderPoly(crR * 0.82f, crR * 0.86f, 7)
+            val (cX3, cZ3) = cylinderPoly(crR * 0.56f, crR * 0.56f, 6)
+            trT.prism(leafB, cX1, cZ1, 0f, 0f, treeH * 0.56f, treeH * 0.92f, 0.35f)
+            trT.prism(leafB, cX2, cZ2, 0.35f, -0.25f, treeH * 0.82f, treeH * 1.18f, 0.35f)
+            trT.prism(leafB, cX3, cZ3, -0.25f, 0.20f, treeH * 1.08f, treeH * 1.38f, 0.35f)
+        }
 
-        while (placed < 370 && tries < 8500) {
+        // === 3B. ДВУХПРОХОДНАЯ ЗАСТРОЙКА: СПЛОШНОЙ УЛИЧНЫЙ ПЕРВЫЙ РЯД + ГЛУБОКИЕ ВТОРОЙ И ТРЕТИЙ РЯДЫ ===
+        val frontSegSteps = ArrayList<Pair<Int, Float>>(260)
+        for (s in 2 until t.n step 8) {
+            if (t.isBridge[s] || t.isTunnel[s]) continue
+            frontSegSteps.add(Pair(s, 1f))
+            frontSegSteps.add(Pair(s, -1f))
+        }
+        var frontCursor = 0
+
+        while (placed < 455 && tries < 9500) {
             tries++
             val x: Float
             val z: Float
-            val nearRoad = placed % 4 != 3
+            val isFrontStreetPass = frontCursor < frontSegSteps.size
+            val nearRoad = isFrontStreetPass || (placed % 4 != 3)
             val refSeg: Int
-            if (nearRoad) {
+            if (isFrontStreetPass) {
+                val (fSeg, fSide) = frontSegSteps[frontCursor++]
+                refSeg = fSeg
+                val off = t.halfWidth[refSeg] + 12.2f + rnd.nextFloat() * 4.5f
+                x = t.cx[refSeg] + t.lx(refSeg) * fSide * off
+                z = t.cz[refSeg] + t.lz(refSeg) * fSide * off
+            } else if (nearRoad) {
                 refSeg = rnd.nextInt(t.n)
                 val side = if (rnd.nextBoolean()) 1f else -1f
-                val off = t.halfWidth[refSeg] + 19f + rnd.nextFloat() * 72f
+                val off = t.halfWidth[refSeg] + 24f + rnd.nextFloat() * 68f
                 x = t.cx[refSeg] + t.lx(refSeg) * side * off
                 z = t.cz[refSeg] + t.lz(refSeg) * side * off
             } else {
@@ -618,30 +670,23 @@ object TokyoArchitecture {
             }
 
             // Строгая проверка зазора до дороги (ни одно здание и ни один балкон/козырёк не залезет на трассу!)
-            val footprintR = 0.62f * sqrt(bw * bw + bd * bd) + 2.5f
-            val minSafeDist = t.halfWidth[nearestSeg] + 10.5f + footprintR
+            val footprintR = 0.56f * sqrt(bw * bw + bd * bd) + 1.4f
+            val minSafeDist = t.halfWidth[nearestSeg] + 4.4f + footprintR
             if (nearestDist2 < minSafeDist * minSafeDist) continue
 
-            // Проверка на пересечение с другими участками трассы (особенно в шпильках!)
             var clearRoad = true
             for (k in 0 until t.n step 4) {
                 val dx = x - t.cx[k]; val dz = z - t.cz[k]
-                val req = t.halfWidth[k] + 9.5f + footprintR
+                val req = t.halfWidth[k] + 4.2f + footprintR
                 if (dx * dx + dz * dz < req * req) { clearRoad = false; break }
             }
             if (!clearRoad) continue
 
             // Проверка, чтобы соседние здания не втыкались друг в друга (чистые переулки Токио!)
             var clearBuildings = true
-            for (lm in landmarkClearX.indices) {
-                val dx = x - landmarkClearX[lm]; val dz = z - landmarkClearZ[lm]
-                val minGap = footprintR + 15.5f
-                if (dx * dx + dz * dz < minGap * minGap) { clearBuildings = false; break }
-            }
-            if (!clearBuildings) continue
             for (p in 0 until placed) {
                 val dx = x - placedX[p]; val dz = z - placedZ[p]
-                val minGap = footprintR + placedR[p] - 2.5f
+                val minGap = footprintR + placedR[p] - 1.2f
                 if (dx * dx + dz * dz < minGap * minGap) { clearBuildings = false; break }
             }
             if (!clearBuildings) continue
@@ -674,6 +719,7 @@ object TokyoArchitecture {
             }
             val metalUltra = lodB(2, ch, WorldMaterialType.DARK_METAL)
             val neonB = lodB(0, ch, WorldMaterialType.NEON_SIGN)
+            val propB = lodB(0, ch, WorldMaterialType.PROP_ATLAS)
             val emiB = lodB(0, ch, WorldMaterialType.EMISSIVE_FIXTURE)
             val beaconB = lodB(0, ch, WorldMaterialType.AVIATION_BEACON)
 
@@ -1004,13 +1050,24 @@ object TokyoArchitecture {
                     // Короб внешней вентиляции сбоку + внешние блоки кондиционеров на фасаде
                     tr.box(metalDet, bw * 0.5f + 0.32f, bh * 0.52f, 0f, 0.56f, bh * 0.85f, 0.72f, 0.22f)
                     tr.box(metalUltra, -bw * 0.32f, groundH + 1.2f, bd * 0.5f + 0.35f, 0.88f, 0.64f, 0.38f, 0.25f)
-                    // В жилом районе (Участок A) — металлические рольставни гаража на 1 этаже; в торговом (Участок B) — витрина и вывески
+                    // Настоящие текстурированные первые этажи: гаражные рольставни (слот 4), Konbini 24H (слот 2) или Раменная/Изакая (слот 3)
+                    val frontZ = bd * 0.5f - 0.52f
+                    val frontW = bw * 0.78f
                     if (effectiveZone == 0 && rnd.nextFloat() < 0.55f) {
-                        tr.box(metalCore, 0f, 1.45f, bd * 0.5f - 0.55f, bw * 0.56f, 2.75f, 0.16f, 0.22f)
-                        tr.box(metalDet, 0f, 2.88f, bd * 0.5f - 0.45f, bw * 0.60f, 0.24f, 0.28f, 0.22f)
-                    } else if (isFrontRow) {
-                        // Тёплая подсветка витрины магазина / раменной на первом этаже
-                        tr.emissive(emiB, 0f, 1.65f, bd * 0.5f - 1.28f, bw * 0.68f, 2.2f, 0.08f, 0.05f)
+                        tr.propAtlasFront(propB, 0f, 1.85f, frontZ, frontW * 0.84f, 3.4f, slotIdx = 4)
+                        tr.box(metalDet, 0f, 3.65f, frontZ + 0.12f, frontW * 0.88f, 0.26f, 0.30f, 0.22f)
+                    } else if (effectiveZone == 1 && rnd.nextFloat() < 0.42f) {
+                        tr.propAtlasFront(propB, 0f, 2.05f, frontZ, frontW, 3.85f, slotIdx = 2)
+                        if (isFrontRow) {
+                            neonLights.add(WorldPointLight(tr.wx(0f, bd * 0.5f + 2.2f), 2.8f, tr.wz(0f, bd * 0.5f + 2.2f), 0.84f, 0.94f, 1.0f))
+                        }
+                    } else {
+                        tr.propAtlasFront(propB, 0f, 2.05f, frontZ, frontW, 3.85f, slotIdx = 3)
+                        if (isFrontRow) {
+                            for (lxL in floatArrayOf(-frontW * 0.30f, 0f, frontW * 0.30f)) {
+                                tr.emissive(emiB, lxL, 3.35f, bd * 0.5f + 0.45f, 0.28f, 0.44f, 0.28f, 0.45f)
+                            }
+                        }
                     }
                     val signIdx = if (effectiveZone == 1) (if (rnd.nextBoolean()) 2 else (6 + rnd.nextInt(10))) else rnd.nextInt(16)
                     if (effectiveZone == 1 || rnd.nextFloat() < 0.65f) {

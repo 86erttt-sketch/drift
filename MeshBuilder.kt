@@ -26,7 +26,11 @@ enum class WorldMaterialType(val id: Int) {
     NEON_SIGN(13),
     GANTRY_SIGN(14),
     EMISSIVE_FIXTURE(15),
-    AVIATION_BEACON(16)
+    AVIATION_BEACON(16),
+    SIDEWALK(17),
+    PROP_ATLAS(18),
+    FOLIAGE(19),
+    CURVE_CHEVRON(20)
 }
 
 class WorldPointLight(
@@ -325,6 +329,8 @@ object CityBuilder {
             val gantryB = lodB(0, ch, WorldMaterialType.GANTRY_SIGN)
             val concDet = lodB(1, ch, WorldMaterialType.CONCRETE)
             val concUltra = lodB(2, ch, WorldMaterialType.CONCRETE)
+            val sidewalkB = lodB(0, ch, WorldMaterialType.SIDEWALK)
+            val chevronB = lodB(0, ch, WorldMaterialType.CURVE_CHEVRON)
 
             // Полотно дороги (идентично координатам Track)
             val v0 = t.cumDist[i] / 24.0f
@@ -379,16 +385,27 @@ object CityBuilder {
                     t.cx[i] + li * oOut0, 1.12f, t.cz[i] + lzi * oOut0, bU0, 0.25f,
                     0f, 1f, 0f
                 )
-                // Тротуар и бордюр вдоль городской улицы (вне моста и тоннеля)
+                // Реалистичный японский тротуар из плитки + тактильная полоса + бордюр вдоль городской улицы
                 if (!t.isBridge[i] && !t.isTunnel[i]) {
                     val oSwIn0 = side * (w0 + 1.05f); val oSwIn1 = side * (w1 + 1.05f)
-                    val oSwOut0 = side * (w0 + 3.80f); val oSwOut1 = side * (w1 + 3.80f)
-                    concB.quadUv(
-                        t.cx[i] + li * oSwIn0, 0.16f, t.cz[i] + lzi * oSwIn0, bU0, 0.0f,
-                        t.cx[j] + lj * oSwIn1, 0.16f, t.cz[j] + lzj * oSwIn1, bU1, 0.0f,
-                        t.cx[j] + lj * oSwOut1, 0.16f, t.cz[j] + lzj * oSwOut1, bU1, 1.0f,
-                        t.cx[i] + li * oSwOut0, 0.16f, t.cz[i] + lzi * oSwOut0, bU0, 1.0f,
+                    val oSwOut0 = side * (w0 + 4.40f); val oSwOut1 = side * (w1 + 4.40f)
+                    val swU0 = t.cumDist[i] / 4.0f
+                    val swU1 = t.cumDist[i + 1] / 4.0f
+                    sidewalkB.quadUv(
+                        t.cx[i] + li * oSwIn0, 0.18f, t.cz[i] + lzi * oSwIn0, swU0, 0.0f,
+                        t.cx[j] + lj * oSwIn1, 0.18f, t.cz[j] + lzj * oSwIn1, swU1, 0.0f,
+                        t.cx[j] + lj * oSwOut1, 0.18f, t.cz[j] + lzj * oSwOut1, swU1, 1.0f,
+                        t.cx[i] + li * oSwOut0, 0.18f, t.cz[i] + lzi * oSwOut0, swU0, 1.0f,
                         0f, 1f, 0f
+                    )
+                    // Второй профилированный металлический W-брус отбойника (японский дорожный гардрейл как в референсах)
+                    val oW0 = side * (w0 + 0.56f); val oW1 = side * (w1 + 0.56f)
+                    metalB.quadUv(
+                        t.cx[i] + li * oW0, 1.18f, t.cz[i] + lzi * oW0, bU0, 0.6f,
+                        t.cx[j] + lj * oW1, 1.18f, t.cz[j] + lzj * oW1, bU1, 0.6f,
+                        t.cx[j] + lj * oW1, 1.30f, t.cz[j] + lzj * oW1, bU1, 0.4f,
+                        t.cx[i] + li * oW0, 1.30f, t.cz[i] + lzi * oW0, bU0, 0.4f,
+                        nInX, 0.2f, nInZ
                     )
                 }
                 if (!t.isTunnel[i]) {
@@ -519,8 +536,19 @@ object CityBuilder {
             val prevI = (i + t.n - 3) % t.n
             val nextI = (i + 3) % t.n
             val curv = t.tx[prevI] * t.tz[nextI] - t.tz[prevI] * t.tx[nextI]
-            if (!t.isTunnel[i] && !t.isBridge[i] && abs(curv) > 0.085f) {
+            if (!t.isTunnel[i] && !t.isBridge[i] && abs(curv) > 0.075f) {
                 val outerSide = if (curv > 0f) -1f else 1f
+                // Жёлто-чёрная диагональная разметка зоны торможения на обочине крутых поворотов (как в референсе!)
+                val chIn0 = outerSide * (w0 - 1.35f); val chIn1 = outerSide * (w1 - 1.35f)
+                val chOut0 = outerSide * (w0 - 0.12f); val chOut1 = outerSide * (w1 - 0.12f)
+                val chV0 = t.cumDist[i] / 5.5f; val chV1 = t.cumDist[i + 1] / 5.5f
+                chevronB.quadUv(
+                    t.cx[i] + li * chIn0, 0.014f, t.cz[i] + lzi * chIn0, 0f, chV0,
+                    t.cx[i] + li * chOut0, 0.014f, t.cz[i] + lzi * chOut0, 1f, chV0,
+                    t.cx[j] + lj * chOut1, 0.014f, t.cz[j] + lzj * chOut1, 1f, chV1,
+                    t.cx[j] + lj * chIn1, 0.014f, t.cz[j] + lzj * chIn1, 0f, chV1,
+                    0f, 1f, 0f
+                )
                 val oWall0 = outerSide * (w0 + 0.92f)
                 val oWall1 = outerSide * (w1 + 0.92f)
                 val nInX = -li * outerSide; val nInZ = -lzi * outerSide

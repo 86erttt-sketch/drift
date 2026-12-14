@@ -29,6 +29,8 @@ class PostProcessor {
     private var uCompBloom = 0
     private var uCompBloomStr = 0
     private var uCompSpeedFx = 0
+    private var uCompSharpen = 0
+    private var uCompTexelSize = 0
 
     private var sceneFbo = 0
     private var sceneColorTex = 0
@@ -100,6 +102,8 @@ uniform sampler2D uScene;
 uniform sampler2D uBloom;
 uniform float uBloomStr;
 uniform float uSpeedFx;
+uniform float uSharpen;
+uniform vec2 uTexelSize;
 out vec4 outColor;
 
 vec3 acesFilmicBalanced(vec3 x) {
@@ -126,6 +130,16 @@ void main() {
         sceneCol = s0 * 0.62 + s1 * 0.25 + s2 * 0.13;
     } else {
         sceneCol = texture(uScene, vUv).rgb;
+        // Лёгкая контрастная резкость (CAS-lite) подчёркивает фактуру асфальта, трещины и грани кузова
+        if (uSharpen > 0.01) {
+            vec3 nN = texture(uScene, vUv + vec2(0.0, uTexelSize.y)).rgb;
+            vec3 nS = texture(uScene, vUv - vec2(0.0, uTexelSize.y)).rgb;
+            vec3 nE = texture(uScene, vUv + vec2(uTexelSize.x, 0.0)).rgb;
+            vec3 nW = texture(uScene, vUv - vec2(uTexelSize.x, 0.0)).rgb;
+            vec3 blurCross = (nN + nS + nE + nW) * 0.25;
+            vec3 highFreq = clamp(sceneCol - blurCross, vec3(-0.18), vec3(0.18));
+            sceneCol = max(vec3(0.0), sceneCol + highFreq * uSharpen);
+        }
     }
 
     vec3 bloomCol = texture(uBloom, vUv).rgb * uBloomStr;
@@ -155,6 +169,8 @@ void main() {
         uCompBloom = GLES30.glGetUniformLocation(compProg, "uBloom")
         uCompBloomStr = GLES30.glGetUniformLocation(compProg, "uBloomStr")
         uCompSpeedFx = GLES30.glGetUniformLocation(compProg, "uSpeedFx")
+        uCompSharpen = GLES30.glGetUniformLocation(compProg, "uSharpen")
+        uCompTexelSize = GLES30.glGetUniformLocation(compProg, "uTexelSize")
 
         val vaos = IntArray(1)
         GLES30.glGenVertexArrays(1, vaos, 0)
@@ -251,7 +267,7 @@ void main() {
         GLES30.glViewport(0, 0, width, height)
     }
 
-    fun endSceneAndPresent(bloomStrength: Float, bloomPasses: Int, speedFx: Float) {
+    fun endSceneAndPresent(bloomStrength: Float, bloomPasses: Int, speedFx: Float, sharpenStrength: Float = 0f) {
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -263,7 +279,7 @@ void main() {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sceneColorTex)
         GLES30.glUniform1i(uBrightScene, 0)
-        GLES30.glUniform1f(uBrightThreshold, if (isHdrFbo) 1.22f else 0.90f)
+        GLES30.glUniform1f(uBrightThreshold, if (isHdrFbo) 1.28f else 0.92f)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
         GLES30.glUseProgram(blurProg)
@@ -300,6 +316,8 @@ void main() {
         GLES30.glUniform1i(uCompBloom, 1)
         GLES30.glUniform1f(uCompBloomStr, bloomStrength)
         GLES30.glUniform1f(uCompSpeedFx, speedFx)
+        GLES30.glUniform1f(uCompSharpen, sharpenStrength)
+        GLES30.glUniform2f(uCompTexelSize, 1f / max(1, width), 1f / max(1, height))
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)

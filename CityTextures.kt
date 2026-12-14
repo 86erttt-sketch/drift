@@ -60,6 +60,11 @@ class CityTextures(
     val curtainFacadeAlbedo: Int
     val curtainFacadeEmissive: Int
 
+    val sidewalkAlbedo: Int
+    val streetPropAtlas: Int
+    val foliageAlbedo: Int
+    val curveChevronAlbedo: Int
+
     val neonSignAtlas: Int
     val gantrySignAtlas: Int
 
@@ -119,6 +124,11 @@ class CityTextures(
 
         val (cura, cure) = buildCurtainWallPair(facadeSz)
         curtainFacadeAlbedo = up(cura); curtainFacadeEmissive = up(cure)
+
+        sidewalkAlbedo = up(buildSidewalkConcrete(concSz))
+        streetPropAtlas = up(buildStreetPropAtlas(signSz), repeat = false)
+        foliageAlbedo = up(buildFoliageTexture(256))
+        curveChevronAlbedo = up(buildCurveChevronTexture(256))
 
         neonSignAtlas = up(buildNeonSignAtlas(signSz), repeat = false)
         gantrySignAtlas = up(buildGantrySignAtlas(signSz), repeat = false)
@@ -251,20 +261,73 @@ class CityTextures(
             canvas.drawLine(seamU * sz, 0f, seamU * sz, sz.toFloat(), p)
         }
 
-        // Тонкие битумные трещины (реалистичные дефекты)
-        p.color = Color.argb(95, 13, 14, 17)
-        p.strokeWidth = 1.8f * sc
         val crRnd = Random(309)
-        for (c in 0 until 22) {
-            var cx = crRnd.nextFloat() * sz
+
+        // 1. Заплатки дорожного ремонта (прямоугольные карты свежего/выцветшего асфальта с тёмными битумными стыками)
+        p.style = Paint.Style.FILL
+        for (pt in 0 until 6) {
+            val px0 = (0.08f + crRnd.nextFloat() * 0.72f) * sz
+            val py0 = crRnd.nextFloat() * (sz * 0.76f)
+            val pw = (70f + crRnd.nextFloat() * 140f) * sc
+            val ph = (90f + crRnd.nextFloat() * 190f) * sc
+            val darker = crRnd.nextBoolean()
+            p.color = if (darker) Color.argb(58, 16, 17, 20) else Color.argb(38, 72, 74, 80)
+            canvas.drawRect(px0, py0, px0 + pw, py0 + ph, p)
+            p.style = Paint.Style.STROKE
+            p.color = Color.argb(145, 12, 13, 15)
+            p.strokeWidth = 3.2f * sc
+            canvas.drawRect(px0, py0, px0 + pw, py0 + ph, p)
+            p.style = Paint.Style.FILL
+        }
+
+        // 2. Характерная сеть битумных заливок трещин ("tar snakes", как на реальных японских трассах из референсов!)
+        p.style = Paint.Style.STROKE
+        for (c in 0 until 34) {
+            var cx = (0.05f + crRnd.nextFloat() * 0.90f) * sz
             var cy = crRnd.nextFloat() * sz
-            for (s in 0 until 6) {
-                val nx = cx + (crRnd.nextFloat() - 0.5f) * 24f * sc
-                val ny = cy + crRnd.nextFloat() * 24f * sc
+            val mainThick = (2.2f + crRnd.nextFloat() * 2.8f) * sc
+            val segs = 7 + crRnd.nextInt(9)
+            for (s in 0 until segs) {
+                val nx = cx + (crRnd.nextFloat() - 0.5f) * 34f * sc
+                val ny = cy + (10f + crRnd.nextFloat() * 26f) * sc
+                // Светлая выщербленная кромка + чёрный глянцевый битум внутри
+                p.color = Color.argb(50, 62, 64, 68)
+                p.strokeWidth = mainThick + 2.2f * sc
                 canvas.drawLine(cx, cy, nx, ny, p)
+                p.color = Color.argb(175, 11, 12, 14)
+                p.strokeWidth = mainThick
+                canvas.drawLine(cx, cy, nx, ny, p)
+                // Короткое ответвление трещины
+                if (crRnd.nextFloat() < 0.35f) {
+                    p.strokeWidth = mainThick * 0.6f
+                    canvas.drawLine(nx, ny, nx + (crRnd.nextFloat() - 0.5f) * 28f * sc, ny + (crRnd.nextFloat() - 0.2f) * 20f * sc, p)
+                }
                 cx = nx; cy = ny
             }
         }
+
+        // 3. Ливневые решётки вдоль обочин и чугунный канализационный люк (японская городская улица)
+        p.style = Paint.Style.FILL
+        for (grY in floatArrayOf(0.18f, 0.68f)) {
+            for (sideU in floatArrayOf(0.015f, 0.985f)) {
+                val gx = sideU * sz; val gy = grY * sz
+                p.color = Color.argb(210, 18, 20, 24)
+                canvas.drawRect(gx - 12f * sc, gy - 26f * sc, gx + 12f * sc, gy + 26f * sc, p)
+                p.color = Color.argb(180, 62, 66, 74)
+                for (bar in -3..3) {
+                    canvas.drawRect(gx - 10f * sc, gy + bar * 6.5f * sc, gx + 10f * sc, gy + bar * 6.5f * sc + 2.4f * sc, p)
+                }
+            }
+        }
+        // Чугунный круглый люк ближе к правой полосе
+        val mx = sz * 0.84f; val my = sz * 0.42f
+        p.color = Color.argb(200, 32, 34, 38)
+        canvas.drawCircle(mx, my, 19f * sc, p)
+        p.style = Paint.Style.STROKE
+        p.color = Color.argb(170, 56, 60, 66)
+        p.strokeWidth = 2.6f * sc
+        canvas.drawCircle(mx, my, 17f * sc, p)
+        canvas.drawCircle(mx, my, 10f * sc, p)
 
         // Чёткая двойная янтарная осевая линия
         p.style = Paint.Style.FILL
@@ -1200,6 +1263,310 @@ class CityTextures(
             pText.color = Color.rgb(20, 20, 22)
             pText.textSize = 96f * sc
             canvas.drawText("<<<", r.centerX(), r.centerY() + 34f * sc, pText)
+        }
+        return bmp
+    }
+
+    /** Японский тротуар из бетонной плитки, гранитного бордюра и жёлтой тактильной полосы (Tenji blocks). */
+    private fun buildSidewalkConcrete(sz: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        val pixels = obtainScratch(sz * sz)
+        for (y in 0 until sz) {
+            val v = y.toFloat() / sz // v = 0 у бордюра, v = 1 у фасадов зданий
+            for (x in 0 until sz) {
+                val u = x.toFloat() / sz
+                val n1 = tileableNoise(u, v, 8, 8, 401)
+                val n2 = tileableNoise(u, v, 32, 32, 419)
+                val damp = (1f - v) * 0.12f
+                val lum = (0.48f + (n1 - 0.5f) * 0.10f + (n2 - 0.5f) * 0.06f - damp).coerceIn(0.20f, 0.72f)
+                val r = (lum * 0.96f * 255f).toInt().coerceIn(0, 255)
+                val g = (lum * 0.98f * 255f).toInt().coerceIn(0, 255)
+                val b = (lum * 1.03f * 255f).toInt().coerceIn(0, 255)
+                pixels[y * sz + x] = Color.argb(255, r, g, b)
+            }
+        }
+        bmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
+
+        val canvas = Canvas(bmp)
+        val sc = sz / 512f
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        // Гранитный бордюрный камень вдоль дороги (v = 0..0.11)
+        p.color = Color.argb(190, 140, 146, 154)
+        canvas.drawRect(0f, 0f, sz.toFloat(), sz * 0.10f, p)
+        p.color = Color.argb(170, 28, 30, 36)
+        p.strokeWidth = 3f * sc
+        canvas.drawLine(0f, sz * 0.105f, sz.toFloat(), sz * 0.105f, p)
+
+        // Сетка бетонной тротуарной плитки (8x8)
+        p.color = Color.argb(115, 24, 26, 30)
+        p.strokeWidth = 2.0f * sc
+        for (i in 0 until 8) {
+            val pos = i * (sz / 8f)
+            canvas.drawLine(pos, 0f, pos, sz.toFloat(), p)
+            if (i > 0) canvas.drawLine(0f, pos, sz.toFloat(), pos, p)
+        }
+
+        // Характерная японская жёлтая тактильная плитка (v = 0.24..0.35)
+        p.style = Paint.Style.FILL
+        p.color = Color.argb(215, 198, 162, 42)
+        canvas.drawRect(0f, sz * 0.24f, sz.toFloat(), sz * 0.34f, p)
+        p.color = Color.argb(95, 128, 102, 22)
+        for (row in 0 until 4) {
+            val ry = sz * (0.255f + row * 0.022f)
+            canvas.drawRect(0f, ry, sz.toFloat(), ry + 3.2f * sc, p)
+        }
+        return bmp
+    }
+
+    /**
+     * Атлас 4x2 (1024x1024) детализированных японских уличных объектов и витрин:
+     * 0: Автомат Jihanki (синий/белый) | 1: Автомат Jihanki (красный/белый)
+     * 2: Витрина Konbini (24H)         | 3: Фасад Раменной / Изакаи с занавесками Норен
+     * 4: Рольставни гаража (сталь)     | 5: Панель японского светофора (3 линзы)
+     * 6: Японские знаки (止まれ / 50)  | 7: Японская кирпичная кладка / плитка фасада
+     */
+    private fun buildStreetPropAtlas(sz: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.rgb(22, 24, 28))
+        val cw = sz / 4f
+        val ch = sz / 2f
+        val sc = sz / 1024f
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val pTxt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+
+        fun drawVendingSlot(slot: Int, bodyCol: Int, accentCol: Int) {
+            val x0 = slot * cw; val y0 = 0f
+            p.style = Paint.Style.FILL
+            p.color = bodyCol
+            canvas.drawRect(x0 + 4f * sc, y0 + 4f * sc, x0 + cw - 4f * sc, y0 + ch - 4f * sc, p)
+            // Светящаяся витрина с 3 полками цветных банок и бутылок
+            val wx0 = x0 + 18f * sc; val wx1 = x0 + cw - 18f * sc
+            val wy0 = y0 + 28f * sc; val wy1 = y0 + ch * 0.62f
+            p.color = Color.rgb(228, 238, 248)
+            canvas.drawRect(wx0, wy0, wx1, wy1, p)
+            val canCols = intArrayOf(
+                Color.rgb(212, 42, 46), Color.rgb(42, 138, 218), Color.rgb(66, 168, 72),
+                Color.rgb(232, 162, 34), Color.rgb(186, 112, 48), Color.rgb(240, 240, 245)
+            )
+            for (shelf in 0 until 3) {
+                val sy = wy0 + 14f * sc + shelf * ((wy1 - wy0) / 3f)
+                // Полка и сине-красная полоска "холодный / горячий"
+                p.color = Color.rgb(36, 44, 58)
+                canvas.drawRect(wx0 + 4f * sc, sy + 52f * sc, wx1 - 4f * sc, sy + 60f * sc, p)
+                p.color = if (shelf == 2) Color.rgb(220, 56, 48) else Color.rgb(38, 128, 224)
+                canvas.drawRect(wx0 + 6f * sc, sy + 61f * sc, wx1 - 6f * sc, sy + 69f * sc, p)
+                for (can in 0 until 8) {
+                    val cx = wx0 + 10f * sc + can * ((wx1 - wx0 - 20f * sc) / 8f)
+                    p.color = canCols[(can + shelf * 2 + slot) % canCols.size]
+                    canvas.drawRect(cx, sy + 8f * sc, cx + 17f * sc, sy + 50f * sc, p)
+                    p.color = Color.argb(120, 255, 255, 255)
+                    canvas.drawRect(cx + 3f * sc, sy + 12f * sc, cx + 7f * sc, sy + 44f * sc, p)
+                }
+            }
+            // Полоса бренда + монетоприёмник + лоток выдачи
+            p.color = accentCol
+            canvas.drawRect(x0 + 14f * sc, wy1 + 12f * sc, x0 + cw - 14f * sc, wy1 + 50f * sc, p)
+            pTxt.color = Color.WHITE; pTxt.textSize = 22f * sc
+            canvas.drawText(if (slot == 0) "DRINKS 24H" else "COFFEE / TEA", x0 + cw * 0.5f, wy1 + 38f * sc, pTxt)
+            p.color = Color.rgb(24, 28, 34)
+            canvas.drawRect(x0 + 26f * sc, y0 + ch * 0.78f, x0 + cw - 26f * sc, y0 + ch * 0.92f, p)
+        }
+
+        // Слоты 0 и 1: автоматы Jihanki
+        drawVendingSlot(0, Color.rgb(218, 224, 232), Color.rgb(28, 92, 186))
+        drawVendingSlot(1, Color.rgb(186, 34, 40), Color.rgb(220, 48, 52))
+
+        // Слот 2: Витрина Konbini (24H) с яркими полосами и полками внутри
+        run {
+            val x0 = 2f * cw; val y0 = 0f
+            p.color = Color.rgb(220, 228, 234)
+            canvas.drawRect(x0, y0, x0 + cw, y0 + ch * 0.24f, p)
+            p.color = Color.rgb(24, 152, 82)
+            canvas.drawRect(x0, y0 + ch * 0.05f, x0 + cw, y0 + ch * 0.10f, p)
+            p.color = Color.rgb(32, 118, 206)
+            canvas.drawRect(x0, y0 + ch * 0.14f, x0 + cw, y0 + ch * 0.19f, p)
+            pTxt.color = Color.rgb(28, 36, 48); pTxt.textSize = 24f * sc
+            canvas.drawText("24H MART", x0 + cw * 0.5f, y0 + ch * 0.225f, pTxt)
+            // Светлый интерьер за стеклянной витриной
+            p.color = Color.rgb(225, 236, 244)
+            canvas.drawRect(x0 + 10f * sc, y0 + ch * 0.26f, x0 + cw - 10f * sc, y0 + ch - 12f * sc, p)
+            // Полки с товарами внутри магазина
+            for (r in 0 until 4) {
+                val ry = y0 + ch * (0.40f + r * 0.14f)
+                p.color = Color.rgb(156, 174, 192)
+                canvas.drawRect(x0 + 14f * sc, ry, x0 + cw - 14f * sc, ry + 26f * sc, p)
+                p.color = Color.rgb(72, 86, 102)
+                canvas.drawRect(x0 + 14f * sc, ry + 26f * sc, x0 + cw - 14f * sc, ry + 32f * sc, p)
+            }
+            // Алюминиевые переплёты витрины
+            p.color = Color.rgb(44, 50, 60)
+            for (m in 1..2) {
+                val mx = x0 + m * (cw / 3f)
+                canvas.drawRect(mx - 4f * sc, y0 + ch * 0.25f, mx + 4f * sc, y0 + ch, p)
+            }
+        }
+
+        // Слот 3: Фасад Раменной / Изакаи (тёплые деревянные рамы + занавески Норен + свет изнутри)
+        run {
+            val x0 = 3f * cw; val y0 = 0f
+            p.color = Color.rgb(46, 32, 24)
+            canvas.drawRect(x0, y0, x0 + cw, y0 + ch, p)
+            // Тёплый внутренний свет ресторана сквозь деревянную решётку Сёдзи
+            p.shader = LinearGradient(
+                x0, y0 + ch * 0.34f, x0, y0 + ch,
+                Color.rgb(248, 196, 118), Color.rgb(150, 86, 38), Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(x0 + 12f * sc, y0 + ch * 0.34f, x0 + cw - 12f * sc, y0 + ch - 14f * sc, p)
+            p.shader = null
+            // Тёмные деревянные решётки раздвижных дверей Хикидо
+            p.color = Color.rgb(38, 24, 16)
+            for (c in 0..6) {
+                val rx = x0 + 12f * sc + c * ((cw - 24f * sc) / 6f)
+                canvas.drawRect(rx - 3f * sc, y0 + ch * 0.34f, rx + 3f * sc, y0 + ch, p)
+            }
+            for (r in 0..4) {
+                val ry = y0 + ch * (0.38f + r * 0.14f)
+                canvas.drawRect(x0 + 10f * sc, ry, x0 + cw - 10f * sc, ry + 5f * sc, p)
+            }
+            // Занавески Норен (тёмно-красные/индиго) с японскими иероглифами
+            val norenW = (cw - 24f * sc) / 4f
+            for (n in 0 until 4) {
+                val nx = x0 + 12f * sc + n * norenW
+                p.color = Color.rgb(148, 28, 30)
+                canvas.drawRect(nx + 3f * sc, y0 + ch * 0.10f, nx + norenW - 3f * sc, y0 + ch * 0.36f, p)
+                pTxt.color = Color.rgb(246, 238, 218); pTxt.textSize = 30f * sc
+                val chs = arrayOf("ら", "ー", "め", "ん")
+                canvas.drawText(chs[n], nx + norenW * 0.5f, y0 + ch * 0.27f, pTxt)
+            }
+        }
+
+        // Слот 4: Гофрированные металлические рольставни гаража (нижний ряд, колонка 0)
+        run {
+            val x0 = 0f; val y0 = ch
+            p.color = Color.rgb(74, 80, 88)
+            canvas.drawRect(x0, y0, x0 + cw, y0 + ch, p)
+            for (slat in 0 until 24) {
+                val sy = y0 + slat * (ch / 24f)
+                val shade = (68 + (slat % 2) * 14 - slat).coerceIn(32, 102)
+                p.color = Color.rgb(shade, shade + 4, shade + 10)
+                canvas.drawRect(x0 + 6f * sc, sy + 2f * sc, x0 + cw - 6f * sc, sy + (ch / 24f) - 2f * sc, p)
+                p.color = Color.rgb(28, 30, 36)
+                canvas.drawRect(x0 + 6f * sc, sy, x0 + cw - 6f * sc, sy + 2.2f * sc, p)
+            }
+            // Жёлто-чёрная полоса безопасности внизу рольставни
+            p.color = Color.rgb(190, 148, 34)
+            canvas.drawRect(x0 + 8f * sc, y0 + ch - 26f * sc, x0 + cw - 8f * sc, y0 + ch - 8f * sc, p)
+        }
+
+        // Слот 5: Панель японского светофора (3 линзы: красная, жёлтая, сине-зелёная)
+        run {
+            val x0 = cw; val y0 = ch
+            p.color = Color.rgb(24, 28, 34)
+            canvas.drawRect(x0, y0, x0 + cw, y0 + ch, p)
+            val cols = intArrayOf(Color.rgb(235, 42, 34), Color.rgb(120, 92, 24), Color.rgb(26, 224, 152))
+            for (k in 0 until 3) {
+                val cy = y0 + ch * (0.20f + k * 0.30f)
+                val cx = x0 + cw * 0.5f
+                p.color = Color.rgb(12, 14, 18)
+                canvas.drawCircle(cx, cy, 56f * sc, p)
+                p.color = cols[k]
+                canvas.drawCircle(cx, cy, 46f * sc, p)
+                p.color = Color.argb(110, 255, 255, 255)
+                canvas.drawCircle(cx - 12f * sc, cy - 12f * sc, 14f * sc, p)
+            }
+        }
+
+        // Слот 6: Японские дорожные знаки (止まれ STOP + синий P 24H)
+        run {
+            val x0 = 2f * cw; val y0 = ch
+            p.color = Color.rgb(28, 32, 38)
+            canvas.drawRect(x0, y0, x0 + cw, y0 + ch, p)
+            // Красный японский знак 止まれ
+            p.color = Color.rgb(206, 36, 36)
+            canvas.drawRoundRect(RectF(x0 + 24f * sc, y0 + 24f * sc, x0 + cw - 24f * sc, y0 + ch * 0.48f), 16f * sc, 16f * sc, p)
+            pTxt.color = Color.WHITE; pTxt.textSize = 42f * sc
+            canvas.drawText("止まれ", x0 + cw * 0.5f, y0 + ch * 0.28f, pTxt)
+            pTxt.textSize = 24f * sc
+            canvas.drawText("STOP", x0 + cw * 0.5f, y0 + ch * 0.40f, pTxt)
+            // Синий знак парковки P 24H
+            p.color = Color.rgb(22, 82, 178)
+            canvas.drawRoundRect(RectF(x0 + 24f * sc, y0 + ch * 0.54f, x0 + cw - 24f * sc, y0 + ch - 24f * sc), 16f * sc, 16f * sc, p)
+            pTxt.color = Color.WHITE; pTxt.textSize = 72f * sc
+            canvas.drawText("P", x0 + cw * 0.5f, y0 + ch * 0.80f, pTxt)
+            pTxt.textSize = 24f * sc
+            canvas.drawText("24H COIN", x0 + cw * 0.5f, y0 + ch * 0.91f, pTxt)
+        }
+
+        // Слот 7: Японская керамическая кирпичная кладка
+        run {
+            val x0 = 3f * cw; val y0 = ch
+            val bRnd = Random(991)
+            p.color = Color.rgb(42, 38, 38)
+            canvas.drawRect(x0, y0, x0 + cw, y0 + ch, p)
+            val rows = 16; val cols = 6
+            val bh = ch / rows; val bw = cw / cols
+            for (r in 0 until rows) {
+                val shift = if (r % 2 == 1) bw * 0.5f else 0f
+                for (c in -1..cols) {
+                    val bx0 = max(x0, x0 + c * bw + shift + 2f * sc)
+                    val bx1 = min(x0 + cw, x0 + (c + 1) * bw + shift - 2f * sc)
+                    if (bx1 <= bx0) continue
+                    val tone = 72 + bRnd.nextInt(30)
+                    p.color = Color.rgb(tone + 22, tone, tone - 8)
+                    canvas.drawRect(bx0, y0 + r * bh + 2f * sc, bx1, y0 + (r + 1) * bh - 2f * sc, p)
+                }
+            }
+        }
+        return bmp
+    }
+
+    /** Текстура тёмной ночной листвы японских уличных деревьев (вдохновлено референсами). */
+    private fun buildFoliageTexture(sz: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        val pixels = obtainScratch(sz * sz)
+        val rnd = Random(773)
+        for (y in 0 until sz) {
+            val v = y.toFloat() / sz
+            for (x in 0 until sz) {
+                val u = x.toFloat() / sz
+                val n1 = tileableNoise(u, v, 8, 8, 701)
+                val n2 = tileableNoise(u, v, 24, 24, 719)
+                val leaf = (n1 * 0.55f + n2 * 0.45f + (rnd.nextFloat() - 0.5f) * 0.14f).coerceIn(0f, 1f)
+                val r = ((0.06f + leaf * 0.12f) * 255f).toInt().coerceIn(0, 255)
+                val g = ((0.11f + leaf * 0.22f) * 255f).toInt().coerceIn(0, 255)
+                val b = ((0.07f + leaf * 0.13f) * 255f).toInt().coerceIn(0, 255)
+                pixels[y * sz + x] = Color.argb(255, r, g, b)
+            }
+        }
+        bmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
+        return bmp
+    }
+
+    /** Потёртая жёлто-чёрная диагональная разметка крутых поворотов (как в видеореференсах!). */
+    private fun buildCurveChevronTexture(sz: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.rgb(28, 30, 34))
+        val sc = sz / 256f
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = Color.rgb(198, 146, 38)
+        p.strokeWidth = 34f * sc
+        for (k in -4..6) {
+            val y0 = k * 72f * sc
+            canvas.drawLine(-20f * sc, y0, sz + 20f * sc, y0 + 120f * sc, p)
+        }
+        // Тонкий износ краски от колёс
+        val rnd = Random(512)
+        p.style = Paint.Style.FILL
+        p.color = Color.argb(64, 26, 28, 32)
+        for (k in 0 until 90) {
+            val rx = rnd.nextFloat() * sz; val ry = rnd.nextFloat() * sz
+            canvas.drawRect(rx, ry, rx + (6f + rnd.nextFloat() * 14f) * sc, ry + (4f + rnd.nextFloat() * 10f) * sc, p)
         }
         return bmp
     }
