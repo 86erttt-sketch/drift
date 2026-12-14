@@ -68,10 +68,10 @@ void main() {
 """
 
     private val fs = """#version 300 es
-precision mediump float;
+precision highp float;
 in vec2 vUv;
 uniform float uIntensity;
-uniform float uTime;
+uniform highp float uTime;
 uniform float uHdr;
 out vec4 outColor;
 
