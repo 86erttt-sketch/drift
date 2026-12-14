@@ -27,6 +27,7 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private val frustum = FrustumCuller()
     private val postProcessor = PostProcessor()
     private val driftEffects = DriftEffects()
+    private val sparksEffect = CollisionSparksEffect()
     private val exhaustFlame = ExhaustFlameEffect()
     private val landmarkProps = LandmarkPropManager()
 
@@ -893,11 +894,13 @@ void main() {
 
     vec3 col;
     if (uUnlitNightMix > 0.5) {
-        float warmLuma = max(0.0, (tex.r * 0.65 + tex.g * 0.35) - tex.b * 0.72);
-        float brightShop = smoothstep(0.45, 0.85, max(tex.r, tex.g)) * smoothstep(0.08, 0.35, warmLuma);
-        vec3 nightBase = albedo * (vec3(0.16, 0.19, 0.26) * openSky + diffLight * 0.88);
-        vec3 warmWindowGlow = albedo * vec3(1.18, 0.92, 0.62) * brightShop * 0.85;
-        col = nightBase + specTotal * 0.30 + warmWindowGlow + uEmissive;
+        // Сохраняем выразительность 1K текстуры Japanese Tavern в ночной атмосфере Токио
+        vec3 rawLin = pow(max(tex.rgb, vec3(0.0)), vec3(1.55));
+        float warmLuma = max(0.0, (tex.r * 0.62 + tex.g * 0.38) - tex.b * 0.68);
+        float brightShop = smoothstep(0.36, 0.80, max(tex.r, tex.g)) * smoothstep(0.05, 0.28, warmLuma);
+        vec3 nightBase = rawLin * (vec3(0.34, 0.38, 0.48) * openSky + diffLight * 1.05);
+        vec3 warmWindowGlow = rawLin * vec3(1.24, 0.96, 0.64) * brightShop * 0.92;
+        col = nightBase + specTotal * 0.24 + warmWindowGlow + uEmissive;
     } else {
         vec3 diffusePart = albedo * (1.0 - uMetallic * 0.68) * diffLight;
         col = diffusePart + specTotal + uEmissive;
@@ -1030,6 +1033,7 @@ void main() {
 
         postProcessor.init(::linkProgram)
         driftEffects.init(::linkProgram)
+        sparksEffect.init(::linkProgram)
         exhaustFlame.init(::linkProgram)
 
         texManager.init()
@@ -1289,7 +1293,7 @@ void main() {
         GLES30.glDisable(GLES30.GL_CULL_FACE)
     }
 
-    private fun drawLandmarkMaterial(mesh: IndexedMesh, mat: MaterialRuntime, worldMat: FloatArray) {
+    private fun drawLandmarkPart(mesh: IndexedMesh, mat: MaterialRuntime, worldMat: FloatArray) {
         if (mat.doubleSided) GLES30.glDisable(GLES30.GL_CULL_FACE) else GLES30.glEnable(GLES30.GL_CULL_FACE)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, mat.textureId)
         GLES30.glUniformMatrix4fv(mModel, 1, false, worldMat, 0)
@@ -1302,7 +1306,7 @@ void main() {
         GLES30.glUniform1f(mMetallic, mat.metallic)
         GLES30.glUniform1f(mRoughness, mat.roughness)
         GLES30.glUniform1f(mClearcoat, mat.clearcoat)
-        GLES30.glUniform3f(mEmissive, 0f, 0f, 0f)
+        GLES30.glUniform3f(mEmissive, mat.emissiveColor[0], mat.emissiveColor[1], mat.emissiveColor[2])
         GLES30.glUniform1f(mUnlitNightMix, mat.unlitNightMix)
         mesh.draw()
     }
@@ -1311,7 +1315,7 @@ void main() {
         if (!landmarkProps.loaded) return
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glDepthMask(true)
-        val (backMesh, backMat) = landmarkProps.getBacking()
+        val (ctxConc, ctxMetal, ctxGlow) = landmarkProps.getContextParts()
         for (i in 0 until landmarkProps.instances.size) {
             val inst = landmarkProps.instances[i]
             if (!frustum.isAabbVisible(inst.worldAabb)) continue
@@ -1320,10 +1324,10 @@ void main() {
             val distSq = dx * dx + dz * dz
             val (mesh, mat) = landmarkProps.selectMeshForDistance(distSq, quality)
             if (mesh != null && mat != null) {
-                drawLandmarkMaterial(mesh, mat, inst.worldMatrix)
-                if (backMesh != null && backMat != null) {
-                    drawLandmarkMaterial(backMesh, backMat, inst.worldMatrix)
-                }
+                drawLandmarkPart(mesh, mat, inst.worldMatrix)
+                ctxConc.first?.let { m -> ctxConc.second?.let { mt -> drawLandmarkPart(m, mt, inst.worldMatrix) } }
+                ctxMetal.first?.let { m -> ctxMetal.second?.let { mt -> drawLandmarkPart(m, mt, inst.worldMatrix) } }
+                ctxGlow.first?.let { m -> ctxGlow.second?.let { mt -> drawLandmarkPart(m, mt, inst.worldMatrix) } }
             }
         }
         GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -1368,18 +1372,20 @@ void main() {
         if (Input.reset) {
             car.reset()
             driftEffects.reset()
+            sparksEffect.reset()
             exhaustFlame.reset()
             orbitalCamera.resetToDriving(car.h)
             Input.reset = false
         }
         var rem = dt
         while (rem > 0f) {
-            val s = min(rem, 1f / 120f)
+            val s = min(rem, 1f / 180f)
             car.update(s)
             rem -= s
         }
 
         driftEffects.update(dt, car.physics, quality)
+        sparksEffect.update(dt, car.physics)
 
         sound.speed = car.speed
         sound.slip = car.slip
@@ -1487,10 +1493,11 @@ void main() {
             GLES30.glBindVertexArray(0)
         }
 
-        // 5. Короткие синие вспышки пламени из выхлопной трубы S15
+        // 5. Короткие синие вспышки пламени из выхлопной трубы S15 + искры от столкновений
         if (assembly != null) {
             exhaustFlame.draw(vp, assembly.rootNode.worldMatrix, elapsed, usePost)
         }
+        sparksEffect.draw(vp, ex, ey, ez, usePost)
 
         // 6. Объёмный вращающийся дым дрифта и торможения
         if (ct != null && quality.driftParticles) {

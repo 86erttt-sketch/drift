@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewParent
 import android.widget.FrameLayout
 import kotlin.math.hypot
 import kotlin.math.min
@@ -21,11 +22,13 @@ enum class ControlAction(val isSteeringGroup: Boolean, val isPedalGroup: Boolean
 }
 
 /**
- * Единый корневой слой сенсорного управления с отслеживанием каждого pointerId:
- * - Полностью устраняет залипание GAS / BRK / DRIFT / < / > при мультитаче
- * - Корректно обрабатывает ACTION_DOWN, ACTION_POINTER_DOWN, ACTION_MOVE, ACTION_POINTER_UP, ACTION_UP, ACTION_CANCEL
- * - Отпускание одного пальца никогда не сбрасывает остальные зажатые кнопки
- * - Касания свободной области экрана управляют орбитальной камерой (1 палец — вращение 360°, 2 пальца — зум)
+ * Корневой контроллер сенсорного ввода без залипания кнопок:
+ * - Отслеживает каждый pointerId отдельно по всем событиям MotionEvent
+ * - На каждом событии (включая ACTION_MOVE и ACTION_POINTER_UP) сверяет активные слоты
+ *   с реальным списком пальцев в MotionEvent — потерянный или отменённый системой палец
+ *   немедленно освобождается и никогда не оставляет GAS / BRK / DRIFT / руль зажатыми
+ * - Вычисляет координаты кнопок в локальной иерархии View (не зависит от анимации системных панелей)
+ * - Разделяет игровые кнопки и жесты свободной орбитальной камеры без конфликтов
  */
 class TouchControlLayer(
     context: Context,
@@ -49,7 +52,7 @@ class TouchControlLayer(
     private val buttons = ArrayList<BoundButton>(10)
     private val density = context.resources.displayMetrics.density
     private val buttonPadPx = (10f * density).toInt()
-    private val slideOutPx = (52f * density).toInt()
+    private val slideOutPx = (48f * density).toInt()
 
     private val pId = IntArray(MAX_TRACKED_POINTERS) { -1 }
     private val pRole = IntArray(MAX_TRACKED_POINTERS) { ROLE_NONE }
@@ -58,23 +61,26 @@ class TouchControlLayer(
     private val pLastY = FloatArray(MAX_TRACKED_POINTERS)
     private var prevPinchDist = -1f
 
-    private val rootLoc = IntArray(2)
-    private val btnLoc = IntArray(2)
-
     fun registerButton(action: ControlAction, view: View) {
         view.isClickable = false
         view.isFocusable = false
         buttons.add(BoundButton(action, view))
     }
 
+    /** Вычисляет прямоугольники кнопок относительно самого TouchControlLayer (без getLocationInWindow). */
     private fun updateButtonRects() {
-        getLocationInWindow(rootLoc)
         for (i in 0 until buttons.size) {
             val b = buttons[i]
-            b.view.getLocationInWindow(btnLoc)
-            val l = btnLoc[0] - rootLoc[0]
-            val t = btnLoc[1] - rootLoc[1]
-            b.rect.set(l, t, l + b.view.width, t + b.view.height)
+            val v = b.view
+            var l = v.left
+            var t = v.top
+            var p: ViewParent? = v.parent
+            while (p is View && p !== this) {
+                l += p.left
+                t += p.top
+                p = p.parent
+            }
+            b.rect.set(l, t, l + v.width, t + v.height)
         }
     }
 
@@ -85,6 +91,7 @@ class TouchControlLayer(
             val b = buttons[i]
             if (b.view.visibility != View.VISIBLE) continue
             val r = b.rect
+            if (r.width() <= 0 || r.height() <= 0) continue
             if (ix >= r.left - pad && ix <= r.right + pad && iy >= r.top - pad && iy <= r.bottom + pad) {
                 return b.action
             }
@@ -116,6 +123,18 @@ class TouchControlLayer(
             pId[slot] = -1
             pRole[slot] = ROLE_NONE
             pAction[slot] = null
+        }
+    }
+
+    /** Удаляет любые зависшие слоты, чьи pointerId уже отсутствуют в текущем MotionEvent. */
+    private fun pruneOrphanedPointers(ev: MotionEvent, ignorePointerId: Int = -1) {
+        for (s in 0 until MAX_TRACKED_POINTERS) {
+            if (pRole[s] == ROLE_NONE) continue
+            val id = pId[s]
+            if (id < 0 || id == ignorePointerId || ev.findPointerIndex(id) < 0) {
+                if (pRole[s] == ROLE_CAMERA) prevPinchDist = -1f
+                clearSlot(s)
+            }
         }
     }
 
@@ -170,13 +189,24 @@ class TouchControlLayer(
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = true
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (width <= 0 || height <= 0) {
+            resetAll()
+            return true
+        }
+
         val action = ev.actionMasked
         when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                if (width <= 0 || height <= 0) return true
+                if (action == MotionEvent.ACTION_DOWN) {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                pruneOrphanedPointers(ev)
                 updateButtonRects()
                 val idx = ev.actionIndex
-                if (idx !in 0 until ev.pointerCount) return true
+                if (idx !in 0 until ev.pointerCount) {
+                    recomputeDrivingInputs()
+                    return true
+                }
                 val id = ev.getPointerId(idx)
                 val x = ev.getX(idx)
                 val y = ev.getY(idx)
@@ -201,6 +231,8 @@ class TouchControlLayer(
             }
 
             MotionEvent.ACTION_MOVE -> {
+                pruneOrphanedPointers(ev)
+                updateButtonRects()
                 var camSlot0 = -1
                 var camSlot1 = -1
 
@@ -225,11 +257,14 @@ class TouchControlLayer(
                                 val stillNear = hitTestButton(x, y, slideOutPx) == curAct
                                 if (!stillNear) {
                                     pAction[slot] = null
+                                    clearSlot(slot)
                                 }
                             }
                         }
-                        pLastX[slot] = x
-                        pLastY[slot] = y
+                        if (pRole[slot] == ROLE_BUTTON) {
+                            pLastX[slot] = x
+                            pLastY[slot] = y
+                        }
                     } else if (pRole[slot] == ROLE_CAMERA) {
                         if (camSlot0 < 0) camSlot0 = slot
                         else if (camSlot1 < 0) camSlot1 = slot
@@ -268,16 +303,15 @@ class TouchControlLayer(
 
             MotionEvent.ACTION_POINTER_UP -> {
                 val idx = ev.actionIndex
-                if (idx !in 0 until ev.pointerCount) {
-                    recomputeDrivingInputs()
-                    return true
+                val releasedId = if (idx in 0 until ev.pointerCount) ev.getPointerId(idx) else -1
+                if (releasedId >= 0) {
+                    val slot = findSlotById(releasedId)
+                    if (slot >= 0) {
+                        if (pRole[slot] == ROLE_CAMERA) prevPinchDist = -1f
+                        clearSlot(slot)
+                    }
                 }
-                val id = ev.getPointerId(idx)
-                val slot = findSlotById(id)
-                if (slot >= 0) {
-                    if (pRole[slot] == ROLE_CAMERA) prevPinchDist = -1f
-                    clearSlot(slot)
-                }
+                pruneOrphanedPointers(ev, ignorePointerId = releasedId)
                 recomputeDrivingInputs()
             }
 

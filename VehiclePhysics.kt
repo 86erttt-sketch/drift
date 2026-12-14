@@ -275,6 +275,21 @@ class VehiclePhysics(
             Math.toDegrees(atan2(lateralSpeed.toDouble(), max(abs(forwardSpeed), 0.5f).toDouble())).toFloat()
         } else 0f
 
+    // Телеметрия реального столкновения (для физического отклика и системы искр)
+    var collisionImpulse: Float = 0f
+    var collisionScrape: Float = 0f
+    var collisionContactX: Float = 0f
+    var collisionContactY: Float = 0.42f
+    var collisionContactZ: Float = 0f
+    var collisionNormalX: Float = 0f
+    var collisionNormalZ: Float = 0f
+
+    // 8 контрольных точек 3D-коллайдера днища и бамперов Silvia S15 (локальные координаты кузова)
+    // Защищают передний сплиттер, пороги, подрамники и задний бампер/диффузор от проваливания в асфальт
+    private val underbodyLocalX = floatArrayOf( 0.84f, -0.84f,  0.76f, -0.76f,  0.76f, -0.76f,  0.84f, -0.84f)
+    private val underbodyLocalY = floatArrayOf( 0.175f, 0.175f, 0.145f, 0.145f, 0.145f, 0.145f, 0.185f, 0.185f)
+    private val underbodyLocalZ = floatArrayOf( 2.16f,  2.16f,  1.26f,  1.26f, -1.27f, -1.27f, -2.22f, -2.22f)
+
     private val newComps = FloatArray(4)
     private val prevOmegas = FloatArray(4)
     private val tireOut = FloatArray(2)
@@ -322,6 +337,8 @@ class VehiclePhysics(
         forwardSpeed = 0f
         lateralSpeed = 0f
         tireSlipAudio = 0f
+        collisionImpulse = 0f
+        collisionScrape = 0f
         for (w in wheels) {
             w.compression = staticCompression
             w.compressionVel = 0f
@@ -503,16 +520,20 @@ class VehiclePhysics(
         val lockLimit = Math.toRadians(52.0).toFloat()
         val baseSteer = (userSteer + casterAlign * casterWeight).coerceIn(-lockLimit, lockLimit)
 
-        // === 5. РАСЧЁТ 4 СТОЕК ПОДВЕСКИ ПО ВЫСОТЕ ПОВЕРХНОСТИ ===
+        // === 5. РАСЧЁТ 4 СТОЕК ПОДВЕСКИ С ПРОГРЕССИВНЫМИ ОТБОЙНИКАМИ ===
         val sinPitch = sin(pitch)
+        val cosPitch = cos(pitch)
         val sinRoll = sin(roll)
+        val cosRoll = cos(roll)
         for (i in 0 until 4) {
             val cfg = wheels[i].config
             val wx = x + fx * cfg.mountZ + lx * cfg.mountX
             val wz = z + fz * cfg.mountZ + lz * cfg.mountX
             val groundY = surfaceHeightAt(wx, wz)
-            val deltaMountY = (y - groundY) - cfg.mountZ * sinPitch + cfg.mountX * sinRoll
-            newComps[i] = (staticCompression - deltaMountY).coerceIn(0f, cfg.maxTravel)
+            // Точная высота точки крепления стойки над поверхностью дороги с учётом крена и тангажа
+            val mountWorldY = y + (cfg.mountX * sinRoll + cfg.mountY * cosRoll) * cosPitch - cfg.mountZ * sinPitch
+            val hubRideDelta = (mountWorldY - cfg.mountY) - groundY
+            newComps[i] = (staticCompression - hubRideDelta).coerceIn(0f, cfg.maxTravel)
         }
 
         var totalVerticalForce = -mass * gravity
@@ -525,11 +546,18 @@ class VehiclePhysics(
             val c = newComps[i]
             w.compressionVel = (c - w.compression) / dt
             w.compression = c
-            w.suspensionOffsetY = (c - staticCompression).coerceIn(-0.075f, 0.075f)
+            // Колесо остаётся в реальном контакте с асфальтом в пределах хода подвески
+            w.suspensionOffsetY = (c - staticCompression).coerceIn(-0.085f, 0.095f)
             w.grounded = c > 0.001f
 
             val damper = if (w.compressionVel >= 0f) cfg.damperCompression else cfg.damperRebound
-            val fSpring = cfg.springStiffness * c + damper * w.compressionVel
+            var fSpring = cfg.springStiffness * c + damper * w.compressionVel
+            // Прогрессивный гидравлический отбойник в последних 28% хода стойки (исключает пробой подвески)
+            val bumpStart = cfg.maxTravel * 0.72f
+            if (c > bumpStart) {
+                val overTravel = c - bumpStart
+                fSpring += overTravel * overTravel * 950000f + max(0f, w.compressionVel) * 4200f
+            }
             val fArb = cfg.antiRollStiffness * (c - newComps[i xor 1])
             val fzWheel = max(0f, fSpring + fArb)
             w.normalLoad = fzWheel
@@ -701,13 +729,46 @@ class VehiclePhysics(
         torqueYaw -= yawRate * yawDamp
 
         vy += (totalVerticalForce / mass) * dt
-        y = (y + vy * dt).coerceIn(-0.08f, 0.12f)
+        y = (y + vy * dt).coerceIn(-0.055f, 0.12f)
 
         pitchRate += (torquePitch / inertiaPitch) * dt
-        pitch = (pitch + pitchRate * dt).coerceIn(-0.12f, 0.12f)
+        pitch = (pitch + pitchRate * dt).coerceIn(-0.072f, 0.085f)
 
         rollRate += (torqueRoll / inertiaRoll) * dt
-        roll = (roll + rollRate * dt).coerceIn(-0.16f, 0.16f)
+        roll = (roll + rollRate * dt).coerceIn(-0.12f, 0.12f)
+
+        // === 8B. НЕЗАВИСИМЫЙ 3D-КОЛЛАЙДЕР ДНИЩА И ЗАДНЕГО БАМПЕРА (ЗАЩИТА ОТ ПРОВАЛИВАНИЯ В АСФАЛЬТ) ===
+        val sp2 = sin(pitch)
+        val cp2 = cos(pitch)
+        val sr2 = sin(roll)
+        val cr2 = cos(roll)
+        var maxUnderbodyPen = 0f
+        for (pIdx in 0 until 8) {
+            val lpx = underbodyLocalX[pIdx]
+            val lpy = underbodyLocalY[pIdx]
+            val lpz = underbodyLocalZ[pIdx]
+            val wpx = x + fx * lpz + lx * lpx
+            val wpz = z + fz * lpz + lz * lpx
+            val groundY = surfaceHeightAt(wpx, wpz) + 0.012f
+            val worldPtY = y + (lpx * sr2 + lpy * cr2) * cp2 - lpz * sp2
+            val pen = groundY - worldPtY
+            if (pen > 0f) {
+                if (pen > maxUnderbodyPen) maxUnderbodyPen = pen
+                // Упруго-демпфирующая реакция отбоя от асфальта + восстанавливающий момент тангажа/крена
+                val fContact = pen * 95000f
+                vy += (fContact / mass) * dt
+                pitchRate += ((-lpz * fContact) / inertiaPitch) * dt
+                rollRate += ((lpx * fContact) / inertiaRoll) * dt
+                if (lpz < -0.5f && pitchRate < 0f) pitchRate *= 0.45f
+                if (lpz > 0.5f && pitchRate > 0f) pitchRate *= 0.45f
+            }
+        }
+        if (maxUnderbodyPen > 0f) {
+            y += maxUnderbodyPen
+            if (vy < 0f) vy = 0f
+            pitch = pitch.coerceIn(-0.068f, 0.080f)
+            roll = roll.coerceIn(-0.11f, 0.11f)
+        }
 
         val axWorld = (fx * sumForceCarZ + lx * sumForceCarX) / mass
         val azWorld = (fz * sumForceCarZ + lz * sumForceCarX) / mass
@@ -732,18 +793,58 @@ class VehiclePhysics(
         yaw += yawRate * dt
     }
 
-    /** Мягкое скольжение вдоль отбойника при выходе за ширину трассы. */
-    fun resolveBarrierCollision(nx: Float, nz: Float, penetration: Float) {
-        x -= nx * penetration
-        z -= nz * penetration
-        val vn = vx * nx + vz * nz
+    /**
+     * Физическая реакция при ударе или скольжении углом кузова/бампера об ограждение.
+     * Вычисляет импульс в точке контакта (cpX, cpZ), момент рысканья r x F и телеметрию для искр.
+     */
+    fun resolveBarrierContact(
+        outwardNx: Float,
+        outwardNz: Float,
+        penetration: Float,
+        cpX: Float,
+        cpZ: Float
+    ) {
+        x -= outwardNx * penetration
+        z -= outwardNz * penetration
+
+        val rx = cpX - x
+        val rz = cpZ - z
+        // Скорость точки контакта на кузове: v_pt = v + omega x r (в XZ: vx_pt = vx - yawRate*rz, vz_pt = vz + yawRate*rx)
+        val vPtX = vx - yawRate * rz
+        val vPtZ = vz + yawRate * rx
+        val vn = vPtX * outwardNx + vPtZ * outwardNz
+
+        // Тангенциальная скорость скольжения вдоль отбойника
+        val tx = -outwardNz
+        val tz = outwardNx
+        val vt = abs(vPtX * tx + vPtZ * tz)
+
         if (vn > 0f) {
-            vx -= nx * vn * 1.12f
-            vz -= nz * vn * 1.12f
-            val scrapeDamp = 1f - min(vn * 0.008f, 0.22f)
+            val restitution = 0.22f
+            val rCrossN = rx * outwardNz - rz * outwardNx
+            val invEffMass = (1f / mass) + (rCrossN * rCrossN) / inertiaYaw
+            val jNormal = ((1f + restitution) * vn) / max(invEffMass, 1e-5f)
+
+            vx -= outwardNx * (jNormal / mass)
+            vz -= outwardNz * (jNormal / mass)
+            yawRate -= (rCrossN * jNormal) / inertiaYaw
+
+            val scrapeDamp = 1f - min(vn * 0.010f + vt * 0.002f, 0.24f)
             vx *= scrapeDamp
             vz *= scrapeDamp
-            yawRate *= 0.85f
+            yawRate *= 0.86f
+        }
+
+        // Регистрируем контакт для системы искр (только при реальном ударе или трении о стену на скорости)
+        val contactEnergy = max(vn * 1.35f, if (penetration > 0.004f && vt > 4.5f) vt * 0.34f else 0f)
+        if (contactEnergy > 0.85f && contactEnergy > collisionImpulse) {
+            collisionImpulse = contactEnergy.coerceIn(0.85f, 26f)
+            collisionScrape = vt
+            collisionContactX = cpX
+            collisionContactY = (0.34f + y + min(0.28f, vn * 0.02f)).coerceIn(0.24f, 0.72f)
+            collisionContactZ = cpZ
+            collisionNormalX = -outwardNx
+            collisionNormalZ = -outwardNz
         }
     }
 }

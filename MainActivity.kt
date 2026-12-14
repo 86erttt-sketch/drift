@@ -194,6 +194,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (::touchRoot.isInitialized) touchRoot.resetAll()
+        Input.clearAll()
         hideSystemUI()
         glView.onResume()
         renderer.resumeSound()
@@ -207,5 +209,11 @@ class MainActivity : Activity() {
         handler.removeCallbacks(hudUpdater)
         renderer.pauseSound()
         glView.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (::touchRoot.isInitialized) touchRoot.resetAll()
+        Input.clearAll()
     }
 }

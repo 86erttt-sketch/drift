@@ -574,18 +574,20 @@ object TokyoArchitecture {
                 secType == 0 && roll < 0.44f -> 6       // Roppongi Cantilevered Louver Tower
                 secType == 0 && roll < 0.62f -> 8       // Toranomon Brutalist Deep-Coffer
                 secType == 0 && roll < 0.78f -> 9       // Slanted-Crown Skyscraper
-                secType == 1 && roll < 0.26f -> 2       // Tokyo Mansion (3D Balconies + Stairwell)
-                secType == 1 && roll < 0.48f -> 7       // Showa / Izakaya Urban Block
-                secType == 1 && roll < 0.66f -> 4       // Pencil Building + Fire Escape
-                roll < 0.14f -> 0
-                roll < 0.28f -> 1                       // Shibuya Multi-Bay Commercial + Arcade
-                roll < 0.42f -> 2                       // Tokyo Mansion
-                roll < 0.54f -> 3                       // Shibuya 109 Cylindrical Corner Drum
-                roll < 0.66f -> 4                       // Pencil Building + Fire Escape
-                roll < 0.75f -> 5                       // Twin-Tower Skybridge
-                roll < 0.84f -> 6                       // Roppongi Louver Tower
-                roll < 0.91f -> 7                       // Showa Urban Block
-                roll < 0.96f -> 8                       // Toranomon Brutalist Coffer
+                secType == 1 && roll < 0.24f -> 2       // Tokyo Mansion (3D Balconies + Stairwell)
+                secType == 1 && roll < 0.44f -> 7       // Showa / Izakaya Urban Block
+                secType == 1 && roll < 0.60f -> 10      // Multi-Level Illuminated Parking Garage
+                secType == 1 && roll < 0.74f -> 4       // Pencil Building + Fire Escape
+                roll < 0.13f -> 0
+                roll < 0.26f -> 1                       // Shibuya Multi-Bay Commercial + Arcade
+                roll < 0.39f -> 2                       // Tokyo Mansion
+                roll < 0.50f -> 3                       // Shibuya 109 Cylindrical Corner Drum
+                roll < 0.61f -> 4                       // Pencil Building + Fire Escape
+                roll < 0.70f -> 5                       // Twin-Tower Skybridge
+                roll < 0.79f -> 6                       // Roppongi Louver Tower
+                roll < 0.86f -> 7                       // Showa Urban Block
+                roll < 0.91f -> 8                       // Toranomon Brutalist Coffer
+                roll < 0.96f -> 10                      // Multi-Level Parking Garage
                 else -> 9                               // Slanted-Crown Landmark
             }
 
@@ -600,6 +602,7 @@ object TokyoArchitecture {
                 6 -> { bw = 17f + rnd.nextFloat() * 12f; bd = 15f + rnd.nextFloat() * 10f; bh = 46f + rnd.nextFloat() * 68f }
                 7 -> { bw = 13f + rnd.nextFloat() * 10f; bd = 11f + rnd.nextFloat() * 8f;  bh = 13f + rnd.nextFloat() * 18f }
                 8 -> { bw = 17f + rnd.nextFloat() * 12f; bd = 15f + rnd.nextFloat() * 10f; bh = 38f + rnd.nextFloat() * 58f }
+                10 -> { bw = 18f + rnd.nextFloat() * 10f; bd = 15f + rnd.nextFloat() * 8f; bh = 16f + rnd.nextFloat() * 14f }
                 else -> { bw = 20f + rnd.nextFloat() * 12f; bd = 18f + rnd.nextFloat() * 10f; bh = 82f + rnd.nextFloat() * 92f }
             }
 
@@ -621,7 +624,7 @@ object TokyoArchitecture {
             var clearBuildings = true
             for (lm in landmarkClearX.indices) {
                 val dx = x - landmarkClearX[lm]; val dz = z - landmarkClearZ[lm]
-                val minGap = footprintR + 22.0f
+                val minGap = footprintR + 15.5f
                 if (dx * dx + dz * dz < minGap * minGap) { clearBuildings = false; break }
             }
             if (!clearBuildings) continue
@@ -1002,6 +1005,37 @@ object TokyoArchitecture {
                     // Мощный нависающий бруталистский карниз на крыше
                     tr.box(concCore, 0f, bh + 1.15f, 0f, bw + 2.4f, 2.1f, bd + 2.4f, 0.11f, includeBottom = true)
                     buildRooftopDeck(tr, concCore, concDet, metalDet, metalUltra, beaconB, 0f, bh + 2.2f, 0f, bw + 1.4f, bd + 1.4f, isFrontRow, rnd)
+                }
+
+                10 -> {
+                    // === АРХЕТИП 10: ОТКРЫТАЯ МНОГОУРОВНЕВАЯ ПАРКОВКА ТОКИО (ПЛИТЫ, КОЛОННЫ, СВЕТ НА ЯРУСАХ) ===
+                    val levels = (bh / 3.4f).toInt().coerceIn(4, 8)
+                    val stepH = bh / levels
+                    val hw = bw * 0.5f; val hd = bd * 0.5f
+                    // Внутреннее ядро лифта/рампы
+                    tr.box(concCore, -bw * 0.24f, bh * 0.5f, -bd * 0.16f, bw * 0.34f, bh, bd * 0.46f, 0.12f)
+                    // Несущие колонны по периметру
+                    for (cxp in floatArrayOf(-hw + 0.45f, 0f, hw - 0.45f)) {
+                        for (czp in floatArrayOf(-hd + 0.45f, hd - 0.45f)) {
+                            tr.box(concCore, cxp, bh * 0.5f, czp, 0.72f, bh, 0.72f, 0.12f)
+                        }
+                    }
+                    // Открытые бетонные перекрытия ярусов + стальные отбойники + потолочные светильники
+                    for (lv in 1..levels) {
+                        val ly = lv * stepH
+                        tr.box(concCore, 0f, ly, 0f, bw + 0.3f, 0.36f, bd + 0.3f, 0.13f, includeBottom = true)
+                        if (lv < levels) {
+                            tr.box(metalDet, 0f, ly + 0.55f, hd + 0.06f, bw + 0.34f, 0.72f, 0.16f, 0.2f)
+                            tr.box(metalDet, 0f, ly + 0.55f, -hd - 0.06f, bw + 0.34f, 0.72f, 0.16f, 0.2f)
+                            if (isFrontRow) {
+                                tr.emissive(emiB, 0f, ly - 0.24f, hd - 1.2f, bw * 0.76f, 0.08f, 0.22f, 0.25f)
+                            }
+                        }
+                    }
+                    // Вывеска въезда / парковки
+                    val signIdx = rnd.nextInt(8)
+                    tr.neonSign(neonB, bw * 0.36f, stepH * 1.3f, hd + 0.45f, 2.2f, 3.2f, 0.36f, signIdx)
+                    buildRooftopDeck(tr, concCore, concDet, metalDet, metalUltra, beaconB, 0f, bh, 0f, bw, bd, isFrontRow, rnd)
                 }
 
                 else -> {

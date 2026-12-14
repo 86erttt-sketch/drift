@@ -400,39 +400,39 @@ void main() {
             if (!allowParticles) continue
 
             val isRear = !cfg.isSteerable
-            val brakeLockSlip = if (physics.isBraking && w.grounded && speed > 6.5f && w.slipRatio < -0.18f) {
-                ((-w.slipRatio - 0.18f) * 1.45f * min(1f, speed / 14f)).coerceIn(0f, 1f)
+            val brakeLockSlip = if (physics.isBraking && w.grounded && speed > 6.5f && w.slipRatio < -0.22f) {
+                ((-w.slipRatio - 0.22f) * 1.40f * min(1f, speed / 14f)).coerceIn(0f, 1f)
             } else 0f
 
-            val smokeTrigger = if (isRear) 0.10f else 0.44f
-            if (slipIntensity > smokeTrigger) {
-                val densityCurve = slipIntensity * slipIntensity * 0.55f + slipIntensity * 0.45f
-                val rate = (if (isRear) 26f else 10f) * densityCurve * ultraBoost
+            // Дым дрифта идёт из-под задних колёс строго пропорционально фактическому скольжению
+            if (isRear && slipIntensity > 0.12f) {
+                val densityCurve = slipIntensity * slipIntensity * 0.62f + slipIntensity * 0.38f
+                val rate = (6f + 22f * densityCurve) * ultraBoost
                 spawnAccum[i] += dt * rate
-                val wheelBackKick = (w.angularVelocity * cfg.radius - physics.forwardSpeed).coerceIn(-6f, 10f) * 0.24f
-                val latKick = (-physics.lateralSpeed * 0.18f).coerceIn(-2.2f, 2.2f)
+                val wheelBackKick = (w.angularVelocity * cfg.radius - physics.forwardSpeed).coerceIn(-6f, 10f) * 0.26f
+                val latKick = (-physics.lateralSpeed * 0.16f).coerceIn(-2.0f, 2.0f)
                 while (spawnAccum[i] >= 1f) {
                     spawnAccum[i] -= 1f
-                    val wispy = nextRand() < 0.38f
+                    val wispy = nextRand() < 0.42f
                     val pAlpha = if (wispy) {
-                        (0.10f + densityCurve * 0.18f)
+                        (0.08f + densityCurve * 0.16f)
                     } else {
-                        (0.16f + densityCurve * 0.34f).coerceIn(0.12f, 0.52f)
+                        (0.14f + densityCurve * 0.28f).coerceIn(0.10f, 0.42f)
                     }
                     spawnParticle(
                         capParticles = capParticles,
-                        x = wx + (nextRand() - 0.5f) * 0.22f,
-                        y = 0.13f + nextRand() * 0.08f,
-                        z = wz + (nextRand() - 0.5f) * 0.22f,
-                        vx = physics.vx * 0.22f - fx * wheelBackKick + lx * latKick + (nextRand() - 0.5f) * 1.25f,
-                        vy = (if (wispy) 0.48f else 0.30f) + nextRand() * 0.46f,
-                        vz = physics.vz * 0.22f - fz * wheelBackKick + lz * latKick + (nextRand() - 0.5f) * 1.25f,
-                        life = (if (wispy) 1.25f else 0.95f) + nextRand() * 0.85f,
-                        size0 = (if (wispy) 0.42f else 0.32f) + densityCurve * 0.24f,
-                        size1 = (if (wispy) 2.25f else 1.55f) + densityCurve * 1.65f,
+                        x = wx + (nextRand() - 0.5f) * 0.18f,
+                        y = 0.12f + nextRand() * 0.06f,
+                        z = wz + (nextRand() - 0.5f) * 0.18f,
+                        vx = physics.vx * 0.18f - fx * wheelBackKick + lx * latKick + (nextRand() - 0.5f) * 1.10f,
+                        vy = (if (wispy) 0.40f else 0.26f) + nextRand() * 0.36f,
+                        vz = physics.vz * 0.18f - fz * wheelBackKick + lz * latKick + (nextRand() - 0.5f) * 1.10f,
+                        life = (if (wispy) 1.05f else 0.78f) + nextRand() * 0.62f,
+                        size0 = (if (wispy) 0.28f else 0.22f) + densityCurve * 0.16f,
+                        size1 = (if (wispy) 1.55f else 1.12f) + densityCurve * 1.15f,
                         alpha = pAlpha,
                         rot = nextRand() * (2f * PI.toFloat()),
-                        rotVel = (nextRand() - 0.5f) * 2.1f,
+                        rotVel = (nextRand() - 0.5f) * 2.2f,
                         tint = 0f
                     )
                 }
@@ -619,9 +619,9 @@ void main() {
             val cx = pX[i]; val cy = pY[i]; val cz = pZ[i]
 
             val tintMode = pTint[i]
-            val cr = when { tintMode > 0.6f -> 0.14f; tintMode > 0.2f -> 0.21f; else -> 0.29f }
-            val cg = when { tintMode > 0.6f -> 0.16f; tintMode > 0.2f -> 0.22f; else -> 0.31f }
-            val cb = when { tintMode > 0.6f -> 0.20f; tintMode > 0.2f -> 0.26f; else -> 0.36f }
+            val cr = when { tintMode > 0.6f -> 0.15f; tintMode > 0.2f -> 0.22f; else -> 0.31f }
+            val cg = when { tintMode > 0.6f -> 0.17f; tintMode > 0.2f -> 0.24f; else -> 0.33f }
+            val cb = when { tintMode > 0.6f -> 0.21f; tintMode > 0.2f -> 0.28f; else -> 0.38f }
 
             fun v(px: Float, py: Float, pz: Float, u: Float, vv: Float) {
                 smokeData[o++] = px; smokeData[o++] = py; smokeData[o++] = pz

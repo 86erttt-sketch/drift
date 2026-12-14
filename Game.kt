@@ -304,6 +304,10 @@ class Car(private val track: Track) {
         nearestIdx = 0
     }
 
+    // 6 контрольных точек периметра кузова Silvia S15 (передний бампер, борта, задний бампер)
+    private val hullLocalX = floatArrayOf( 0.85f, -0.85f,  0.86f, -0.86f,  0.85f, -0.85f)
+    private val hullLocalZ = floatArrayOf( 2.18f,  2.18f,  0.00f,  0.00f, -2.24f, -2.24f)
+
     fun update(dt: Float) {
         physics.step(
             dt = dt,
@@ -317,17 +321,41 @@ class Car(private val track: Track) {
 
         track.projectOnTrack(physics.x, physics.z, nearestIdx, projBuf)
         val i = projBuf[0].toInt()
-        val d = projBuf[1]
-        val hw = projBuf[2]
-        val tlx = projBuf[3]
-        val tlz = projBuf[4]
         nearestIdx = i
 
-        val lim = hw - 1.05f
-        if (abs(d) > lim) {
-            val s = if (d > 0f) 1f else -1f
-            val over = abs(d) - lim
-            physics.resolveBarrierCollision(tlx * s, tlz * s, over)
+        // Проверка столкновений ориентированного контура кузова с обоими отбойниками трассы
+        val fx = sin(physics.yaw)
+        val fz = cos(physics.yaw)
+        val lx = fz
+        val lz = -fx
+
+        var worstPen = 0f
+        var worstNx = 0f
+        var worstNz = 0f
+        var worstCpX = physics.x
+        var worstCpZ = physics.z
+
+        for (cIdx in 0 until 6) {
+            val lhx = hullLocalX[cIdx]
+            val lhz = hullLocalZ[cIdx]
+            val wx = physics.x + fx * lhz + lx * lhx
+            val wz = physics.z + fz * lhz + lz * lhx
+            track.projectOnTrack(wx, wz, nearestIdx, projBuf)
+            val dCorner = projBuf[1]
+            val hwCorner = projBuf[2] - 0.08f
+            val pen = abs(dCorner) - hwCorner
+            if (pen > worstPen) {
+                val s = if (dCorner > 0f) 1f else -1f
+                worstPen = pen
+                worstNx = projBuf[3] * s
+                worstNz = projBuf[4] * s
+                worstCpX = wx - worstNx * pen
+                worstCpZ = wz - worstNz * pen
+            }
+        }
+
+        if (worstPen > 0f) {
+            physics.resolveBarrierContact(worstNx, worstNz, worstPen, worstCpX, worstCpZ)
         }
 
         lapTime += dt
