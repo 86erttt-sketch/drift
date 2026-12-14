@@ -307,8 +307,8 @@ class CityTextures(
                 val p2 = tileableNoise(u, v, 11, 15, 83)
                 val p3 = tileableNoise(u, v, 29, 29, 97)
                 val rawWet = p1 * 0.48f + p2 * 0.34f + p3 * 0.18f
-                val wetLin = ((rawWet - 0.60f) / 0.21f).coerceIn(0f, 1f)
-                val wetSmooth = wetLin * wetLin * (3f - 2f * wetLin) * 0.82f
+                val wetLin = ((rawWet - 0.56f) / 0.22f).coerceIn(0f, 1f)
+                val wetSmooth = wetLin * wetLin * (3f - 2f * wetLin) * 0.90f
 
                 // Выразительные естественные вариации тона асфальта и ремонтные полосы
                 val m1 = tileableNoise(u, v, 3, 5, 163)

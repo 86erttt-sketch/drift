@@ -528,6 +528,15 @@ object TokyoArchitecture {
         val placedZ = FloatArray(400)
         val placedR = FloatArray(400)
 
+        val landmarkClearX = floatArrayOf(
+            t.cx[7] - t.lx(7) * 29.0f,
+            t.cx[748] - t.lx(748) * 28.0f
+        )
+        val landmarkClearZ = floatArrayOf(
+            t.cz[7] - t.lz(7) * 29.0f,
+            t.cz[748] - t.lz(748) * 28.0f
+        )
+
         while (placed < 370 && tries < 8500) {
             tries++
             val x: Float
@@ -610,6 +619,12 @@ object TokyoArchitecture {
 
             // Проверка, чтобы соседние здания не втыкались друг в друга (чистые переулки Токио!)
             var clearBuildings = true
+            for (lm in landmarkClearX.indices) {
+                val dx = x - landmarkClearX[lm]; val dz = z - landmarkClearZ[lm]
+                val minGap = footprintR + 22.0f
+                if (dx * dx + dz * dz < minGap * minGap) { clearBuildings = false; break }
+            }
+            if (!clearBuildings) continue
             for (p in 0 until placed) {
                 val dx = x - placedX[p]; val dz = z - placedZ[p]
                 val minGap = footprintR + placedR[p] - 2.5f

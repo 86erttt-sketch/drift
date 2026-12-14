@@ -23,9 +23,12 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private val car = Car(track)
     private val sound = SoundEngine()
     private val texManager = TextureManager()
+    val orbitalCamera = OrbitalCamera()
     private val frustum = FrustumCuller()
     private val postProcessor = PostProcessor()
     private val driftEffects = DriftEffects()
+    private val exhaustFlame = ExhaustFlameEffect()
+    private val landmarkProps = LandmarkPropManager()
 
     private var cityTextures: CityTextures? = null
     private var activeTexTier = -1
@@ -61,6 +64,8 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private var wTailPos = 0
     private var wBrake = 0
     private var wReverse = 0
+    private var wFlamePos = 0
+    private var wFlameInt = 0
 
     // Шейдер Nissan Silvia S15 (двухслойный GGX металлик + Clearcoat + Micro-Flake + Tokyo Night IBL)
     private var modelProg = 0
@@ -86,6 +91,9 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private var mRoughness = 0
     private var mClearcoat = 0
     private var mEmissive = 0
+    private var mUnlitNightMix = 0
+    private var mFlamePos = 0
+    private var mFlameInt = 0
     private var mHdr = 0
 
     // Шейдер ночного неба Токио
@@ -113,8 +121,6 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private var aspect = 1.8f
     private var last = 0L
     private var startNs = 0L
-    private var camH = car.h
-    private var camLatOffset = 0f
 
     @Volatile var hud: String = ""
 
@@ -268,6 +274,8 @@ uniform vec3 uHeadDir;
 uniform vec3 uTailPos;
 uniform float uBrake;
 uniform float uReverse;
+uniform vec3 uFlamePos;
+uniform float uFlameInt;
 
 out vec4 outColor;
 
@@ -343,9 +351,9 @@ void main() {
         vec3 patchTint = mix(vec3(0.96, 0.99, 1.03), vec3(1.02, 1.00, 0.98), macroB.g);
         baseCol *= mix(patchTint * toneMod, vec3(1.0), paintMask * 0.80);
 
-        // Локальные влажные пятна (~16-20% полотна, естественно рваные края, без сплошного зеркала)
-        float rawWet = macroA.r * (0.58 + 0.62 * macroB.r) - 0.16;
-        wetness = clamp(rawWet, 0.0, 0.76) * uWetEnabled * (1.0 - uTunnelFactor * 0.70) * (1.0 - paintMask * 0.50);
+        float curbEdge = 1.0 - smoothstep(0.04, 0.20, min(vUv.x, 1.0 - vUv.x));
+        float rawWet = macroA.r * (0.62 + 0.58 * macroB.r) + curbEdge * 0.18 - 0.14;
+        wetness = clamp(rawWet, 0.0, 0.88) * uWetEnabled * (1.0 - uTunnelFactor * 0.72) * (1.0 - paintMask * 0.52);
 
         // Мелкая каменная фактура поверхности (3 масштаба с плавным затуханием вдали — 0% ряби!)
         if (uMicroDetail > 0.5) {
@@ -373,10 +381,10 @@ void main() {
             sparkle = spRaw * closeFade * (1.0 - wetness * 0.80) * (1.0 - paintMask) * (uQualityTier >= 3 ? 0.68 : 0.36);
         }
 
-        baseCol *= mix(1.0, 0.66, wetness);
-        float dryRough = mix(0.74, 0.90, macroB.b);
-        rough = mix(dryRough, 0.20, wetness);
-        specStr = mix(0.24, 1.25, wetness);
+        baseCol *= mix(1.0, 0.58, wetness);
+        float dryRough = mix(0.76, 0.92, macroB.b);
+        rough = mix(dryRough, 0.11, wetness);
+        specStr = mix(0.22, 1.65, wetness);
 
     } else if (uMatType == 1) {
         // === 2. АРХИТЕКТУРНЫЙ БЕТОН КОЛОНН, БАЛКОНОВ, ЭСТАКАД И МОСТА (ЧИСТЫЙ СЕРЫЙ, БЕЗ КОРИЧНЕВОГО!) ===
@@ -567,9 +575,9 @@ void main() {
             specTotal += lCol * dTerm * ndl * att * specStr * (uMatType == 0 ? (0.24 + 0.76 * roadFres) : 0.22);
 
             if (uMatType == 0 && wetness > 0.08) {
-                vec3 hWet = normalize(lDir + viewDir * vec3(1.0, 0.34, 1.0));
-                float streak = pow(max(dot(n, hWet), 0.0), 56.0);
-                specTotal += lCol * streak * att * wetness * 0.46;
+                vec3 hWet = normalize(lDir + viewDir * vec3(1.0, 0.28, 1.0));
+                float streak = pow(max(dot(n, hWet), 0.0), 68.0);
+                specTotal += lCol * streak * att * wetness * (0.58 + 0.45 * roadFres);
             }
             if (sparkle > 0.01) {
                 specTotal += lCol * pow(ndh, 14.0) * att * sparkle * 1.10;
@@ -589,10 +597,10 @@ void main() {
         vec3 nDir = toN / dist;
         float ndl = max(dot(n, nDir), 0.0);
         light += uNeonCol[i] * ndl * att * 0.18;
-        if (uMatType == 0 && wetness > 0.14) {
-            vec3 hN = normalize(nDir + viewDir * vec3(1.0, 0.44, 1.0));
-            float spN = pow(max(dot(n, hN), 0.0), 54.0);
-            specTotal += uNeonCol[i] * spN * att * wetness * 0.38;
+        if (uMatType == 0 && wetness > 0.10) {
+            vec3 hN = normalize(nDir + viewDir * vec3(1.0, 0.30, 1.0));
+            float spN = pow(max(dot(n, hN), 0.0), 48.0);
+            specTotal += uNeonCol[i] * spN * att * wetness * (0.65 + 0.55 * roadFres);
         }
     }
 
@@ -620,8 +628,21 @@ void main() {
     light += tailCol * max(dot(n, tailDir), 0.0) * tailAtt * tailBoost;
     if (uMatType == 0 && wetness > 0.08) {
         vec3 hT = normalize(tailDir + viewDir);
-        float spT = pow(max(dot(n, hT), 0.0), 44.0);
-        specTotal += tailCol * spT * tailAtt * tailBoost * wetness * 0.95;
+        float spT = pow(max(dot(n, hT), 0.0), 40.0);
+        specTotal += tailCol * spT * tailAtt * tailBoost * wetness * 1.18;
+    }
+
+    if (uFlameInt > 0.02) {
+        vec3 toF = uFlamePos - vWorld;
+        float df2 = dot(toF, toF);
+        float fAtt = 1.0 / (1.0 + df2 * 0.32);
+        vec3 fDir = toF * inversesqrt(max(df2, 0.01));
+        vec3 blueCol = vec3(0.16, 0.56, 1.0);
+        light += blueCol * max(dot(n, fDir), 0.0) * fAtt * uFlameInt * 2.2;
+        if (uMatType == 0 && wetness > 0.08) {
+            vec3 hF = normalize(fDir + viewDir);
+            specTotal += blueCol * pow(max(dot(n, hF), 0.0), 34.0) * fAtt * uFlameInt * wetness * 1.85;
+        }
     }
 
     vec3 col = baseCol * light + specTotal + emiCol;
@@ -681,6 +702,9 @@ uniform float uMetallic;
 uniform float uRoughness;
 uniform float uClearcoat;
 uniform vec3 uEmissive;
+uniform float uUnlitNightMix;
+uniform vec3 uFlamePos;
+uniform float uFlameInt;
 uniform float uHdr;
 
 uniform vec3 uCam;
@@ -845,8 +869,31 @@ void main() {
     float rim = pow(1.0 - ndv, 3.2) * max(0.0, n.y * 0.5 + 0.5) * openSky;
     specTotal += vec3(0.14, 0.18, 0.26) * rim * (0.35 + 0.65 * uClearcoat);
 
-    vec3 diffusePart = albedo * (1.0 - uMetallic * 0.68) * diffLight;
-    vec3 col = diffusePart + specTotal + uEmissive;
+    if (uFlameInt > 0.02 && uUnlitNightMix < 0.5) {
+        vec3 toF = uFlamePos - vWorld;
+        float df2 = dot(toF, toF);
+        float fAtt = 1.0 / (1.0 + df2 * 0.85);
+        vec3 fDir = toF * inversesqrt(max(df2, 0.01));
+        float ndf = max(dot(n, fDir), 0.0);
+        vec3 fCol = vec3(0.18, 0.58, 1.0);
+        diffLight += fCol * ndf * fAtt * uFlameInt * 1.65;
+        if (ndf > 0.0) {
+            vec3 hF = normalize(fDir + viewDir);
+            specTotal += fCol * (fresnel + vec3(0.10 * uClearcoat)) * ggxD(max(dot(n, hF), 0.0), max(rough, 0.14)) * ndf * fAtt * uFlameInt * 0.35;
+        }
+    }
+
+    vec3 col;
+    if (uUnlitNightMix > 0.5) {
+        float warmLuma = max(0.0, (tex.r * 0.65 + tex.g * 0.35) - tex.b * 0.72);
+        float brightShop = smoothstep(0.45, 0.85, max(tex.r, tex.g)) * smoothstep(0.08, 0.35, warmLuma);
+        vec3 nightBase = albedo * (vec3(0.16, 0.19, 0.26) * openSky + diffLight * 0.88);
+        vec3 warmWindowGlow = albedo * vec3(1.18, 0.92, 0.62) * brightShop * 0.85;
+        col = nightBase + specTotal * 0.30 + warmWindowGlow + uEmissive;
+    } else {
+        vec3 diffusePart = albedo * (1.0 - uMetallic * 0.68) * diffLight;
+        col = diffusePart + specTotal + uEmissive;
+    }
 
     vec3 horizonFog = vec3(0.022, 0.030, 0.048);
     float fogD = length(vWorld - uCam);
@@ -939,6 +986,8 @@ void main() {
         wTailPos = GLES30.glGetUniformLocation(worldProg, "uTailPos")
         wBrake = GLES30.glGetUniformLocation(worldProg, "uBrake")
         wReverse = GLES30.glGetUniformLocation(worldProg, "uReverse")
+        wFlamePos = GLES30.glGetUniformLocation(worldProg, "uFlamePos")
+        wFlameInt = GLES30.glGetUniformLocation(worldProg, "uFlameInt")
 
         // 3. Nissan Silvia S15
         modelProg = linkProgram(modelVS, modelFS)
@@ -964,10 +1013,14 @@ void main() {
         mRoughness = GLES30.glGetUniformLocation(modelProg, "uRoughness")
         mClearcoat = GLES30.glGetUniformLocation(modelProg, "uClearcoat")
         mEmissive = GLES30.glGetUniformLocation(modelProg, "uEmissive")
+        mUnlitNightMix = GLES30.glGetUniformLocation(modelProg, "uUnlitNightMix")
+        mFlamePos = GLES30.glGetUniformLocation(modelProg, "uFlamePos")
+        mFlameInt = GLES30.glGetUniformLocation(modelProg, "uFlameInt")
         mHdr = GLES30.glGetUniformLocation(modelProg, "uHdr")
 
         postProcessor.init(::linkProgram)
         driftEffects.init(::linkProgram)
+        exhaustFlame.init(::linkProgram)
 
         texManager.init()
         val initQ = GraphicsSettings.quality
@@ -987,6 +1040,12 @@ void main() {
         } catch (t: Throwable) {
             loadError = "GLB ERROR: ${t.message}"
             null
+        }
+
+        landmarkProps.load(context.assets, texManager, track)
+        val builtWorld = cityWorld
+        if (builtWorld != null && landmarkProps.lanternLights.isNotEmpty()) {
+            (builtWorld.neonLights as? MutableList<WorldPointLight>)?.addAll(landmarkProps.lanternLights)
         }
 
         sound.start()
@@ -1122,6 +1181,8 @@ void main() {
         GLES30.glUniform3f(wTailPos, car.x - fx * 2.25f, 0.72f + car.y, car.z - fz * 2.25f)
         GLES30.glUniform1f(wBrake, if (car.isBraking) 1f else 0f)
         GLES30.glUniform1f(wReverse, if (car.isReversing) 1f else 0f)
+        GLES30.glUniform3f(wFlamePos, exhaustFlame.worldTipX, exhaustFlame.worldTipY, exhaustFlame.worldTipZ)
+        GLES30.glUniform1f(wFlameInt, exhaustFlame.flameIntensity)
 
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glDisable(GLES30.GL_BLEND)
@@ -1204,12 +1265,53 @@ void main() {
             val emG = mat.emissiveColor[1] * mat.emissiveStrength + node.emissiveBoostColor[1] * node.emissiveBoost
             val emB = mat.emissiveColor[2] * mat.emissiveStrength + node.emissiveBoostColor[2] * node.emissiveBoost
             GLES30.glUniform3f(mEmissive, emR, emG, emB)
+            GLES30.glUniform1f(mUnlitNightMix, mat.unlitNightMix)
 
             part.mesh.draw()
         }
 
         GLES30.glDepthMask(true)
         GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+    }
+
+    private fun drawLandmarkMaterial(mesh: IndexedMesh, mat: MaterialRuntime, worldMat: FloatArray) {
+        if (mat.doubleSided) GLES30.glDisable(GLES30.GL_CULL_FACE) else GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, mat.textureId)
+        GLES30.glUniformMatrix4fv(mModel, 1, false, worldMat, 0)
+        GLES30.glUniform1f(mHasTex, if (mat.hasTexture) 1f else 0f)
+        GLES30.glUniform1f(mIgnoreTexAlpha, 1f)
+        GLES30.glUniform1i(mAlphaMode, 0)
+        GLES30.glUniform1f(mAlphaCutoff, 0.5f)
+        GLES30.glUniform3f(mBaseColor, mat.baseColor[0], mat.baseColor[1], mat.baseColor[2])
+        GLES30.glUniform1f(mOpacity, 1f)
+        GLES30.glUniform1f(mMetallic, mat.metallic)
+        GLES30.glUniform1f(mRoughness, mat.roughness)
+        GLES30.glUniform1f(mClearcoat, mat.clearcoat)
+        GLES30.glUniform3f(mEmissive, 0f, 0f, 0f)
+        GLES30.glUniform1f(mUnlitNightMix, mat.unlitNightMix)
+        mesh.draw()
+    }
+
+    private fun drawLandmarks(quality: QualityLevel, camX: Float, camZ: Float) {
+        if (!landmarkProps.loaded) return
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glDepthMask(true)
+        val (backMesh, backMat) = landmarkProps.getBacking()
+        for (i in 0 until landmarkProps.instances.size) {
+            val inst = landmarkProps.instances[i]
+            if (!frustum.isAabbVisible(inst.worldAabb)) continue
+            val dx = inst.placement.x - camX
+            val dz = inst.placement.z - camZ
+            val distSq = dx * dx + dz * dz
+            val (mesh, mat) = landmarkProps.selectMeshForDistance(distSq, quality)
+            if (mesh != null && mat != null) {
+                drawLandmarkMaterial(mesh, mat, inst.worldMatrix)
+                if (backMesh != null && backMat != null) {
+                    drawLandmarkMaterial(backMesh, backMat, inst.worldMatrix)
+                }
+            }
+        }
         GLES30.glDisable(GLES30.GL_CULL_FACE)
     }
 
@@ -1235,8 +1337,8 @@ void main() {
         if (Input.reset) {
             car.reset()
             driftEffects.reset()
-            camH = car.h
-            camLatOffset = 0f
+            exhaustFlame.reset()
+            orbitalCamera.resetToDriving(car.h)
             Input.reset = false
         }
         var rem = dt
@@ -1255,37 +1357,16 @@ void main() {
         sound.gear = car.gear
 
         carAssembly?.syncFromPhysics(car.physics, car.isBraking, car.isReversing, headlightsOn = true, dt = dt)
+        exhaustFlame.update(dt, car, Input.gas, carAssembly?.rootNode?.worldMatrix)
 
-        val targetH = if (car.forwardSpeed > 4.5f) {
-            val velH = atan2(car.vx, car.vz)
-            val diff = atan2(sin(velH - car.h), cos(velH - car.h))
-            car.h + diff * 0.44f
-        } else car.h
-        val dh = targetH - camH
-        camH += atan2(sin(dh), cos(dh)) * min(1f, dt * 5.4f)
-
-        val targetLatSway = (car.physics.lateralSpeed * 0.045f).coerceIn(-0.65f, 0.65f)
-        camLatOffset += (targetLatSway - camLatOffset) * min(1f, dt * 4.5f)
-
-        val speedNorm = ((car.speed - 22f) / 36f).coerceIn(0f, 1f)
-        val speedShake = if (quality.speedFx && car.speed > 34f) {
-            sin(elapsed * 42f) * 0.013f * speedNorm
-        } else 0f
-
-        val cfx = sin(camH)
-        val cfz = cos(camH)
-        val clx = cfz
-        val clz = -cfx
-
-        val camDist = 6.30f + speedNorm * 0.65f
-        val ex = car.x - cfx * camDist + clx * camLatOffset
-        val ey = 2.15f - speedNorm * 0.14f + speedShake
-        val ez = car.z - cfz * camDist + clz * camLatOffset
-        val tx = car.x + cfx * 5.8f
-        val ty = 0.96f + speedShake * 0.5f
-        val tz = car.z + cfz * 5.8f
-
-        val fov = 56f + min(car.speed * 0.28f, 18f)
+        orbitalCamera.update(dt, elapsed, car, track, quality)
+        val ex = orbitalCamera.eyeX
+        val ey = orbitalCamera.eyeY
+        val ez = orbitalCamera.eyeZ
+        val tx = orbitalCamera.lookX
+        val ty = orbitalCamera.lookY
+        val tz = orbitalCamera.lookZ
+        val fov = orbitalCamera.fovDeg
         Matrix.perspectiveM(proj, 0, fov, aspect, 0.35f, 980f)
         Matrix.setLookAtM(view, 0, ex, ey, ez, tx, ty, tz, 0f, 1f, 0f)
         Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
@@ -1346,9 +1427,9 @@ void main() {
             )
         }
 
-        // 4. Nissan Silvia Spec-R (двухслойный GGX PBR + Clearcoat + Micro-Flake + Tokyo Night IBL)
+        // 4. Загруженные 3D GLB-ориентиры (Japanese Tavern OPT+LOD) и Nissan Silvia Spec-R
         val assembly = carAssembly
-        if (assembly != null) {
+        if (assembly != null || landmarkProps.loaded) {
             GLES30.glUseProgram(modelProg)
             GLES30.glUniformMatrix4fv(mVP, 1, false, vp, 0)
             GLES30.glUniform3f(mCam, ex, ey, ez)
@@ -1360,16 +1441,27 @@ void main() {
             GLES30.glUniform3fv(mLampCols, 8, lampColBuf, 0)
             GLES30.glUniform3fv(mNeonPos, 4, neonPosBuf, 0)
             GLES30.glUniform3fv(mNeonCol, 4, neonColBuf, 0)
+            GLES30.glUniform3f(mFlamePos, exhaustFlame.worldTipX, exhaustFlame.worldTipY, exhaustFlame.worldTipZ)
+            GLES30.glUniform1f(mFlameInt, exhaustFlame.flameIntensity)
             GLES30.glUniform1f(mHdr, if (usePost) 1f else 0f)
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
             GLES30.glUniform1i(mTex, 0)
 
-            drawModelList(assembly.opaqueDrawList, transparentPass = false)
-            drawModelList(assembly.transparentDrawList, transparentPass = true)
+            drawLandmarks(quality, ex, ez)
+
+            if (assembly != null) {
+                drawModelList(assembly.opaqueDrawList, transparentPass = false)
+                drawModelList(assembly.transparentDrawList, transparentPass = true)
+            }
             GLES30.glBindVertexArray(0)
         }
 
-        // 5. Объёмный вращающийся дым из-под колёс с подсветкой фонаря и стопов
+        // 5. Короткие синие вспышки пламени из выхлопной трубы S15
+        if (assembly != null) {
+            exhaustFlame.draw(vp, assembly.rootNode.worldMatrix, elapsed, usePost)
+        }
+
+        // 6. Объёмный вращающийся дым дрифта и торможения
         if (ct != null && quality.driftParticles) {
             val cFx = sin(car.h); val cFz = cos(car.h)
             driftEffects.drawSmoke(
@@ -1382,6 +1474,10 @@ void main() {
                 lampX = lampPosBuf[0],
                 lampY = lampPosBuf[1],
                 lampZ = lampPosBuf[2],
+                flameX = exhaustFlame.worldTipX,
+                flameY = exhaustFlame.worldTipY,
+                flameZ = exhaustFlame.worldTipZ,
+                flameInt = exhaustFlame.flameIntensity,
                 braking = car.isBraking,
                 smokeTexId = ct.smokeSprite,
                 hdrOutput = usePost

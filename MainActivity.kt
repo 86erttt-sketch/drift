@@ -9,7 +9,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -20,10 +19,18 @@ class MainActivity : Activity() {
     private lateinit var glView: GLSurfaceView
     private lateinit var renderer: GameRenderer
     private lateinit var hudView: TextView
+    private lateinit var touchRoot: TouchControlLayer
+    private lateinit var camBtn: TextView
+    private lateinit var drvBtn: TextView
+    private lateinit var fxBtn: TextView
+
     private val handler = Handler(Looper.getMainLooper())
     private val hudUpdater = object : Runnable {
         override fun run() {
             hudView.text = renderer.hud
+            val mode = renderer.orbitalCamera.mode
+            camBtn.text = if (mode == CameraMode.CHASE) "CAM" else mode.label
+            drvBtn.visibility = if (mode == CameraMode.CHASE) View.GONE else View.VISIBLE
             handler.postDelayed(this, 80)
         }
     }
@@ -33,14 +40,36 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUI()
 
-        val root = FrameLayout(this)
+        renderer = GameRenderer(this)
+
+        touchRoot = TouchControlLayer(this, renderer.orbitalCamera) { action ->
+            when (action) {
+                ControlAction.CAM_PRESET -> {
+                    val next = renderer.orbitalCamera.cyclePreset()
+                    camBtn.text = if (next == CameraMode.CHASE) "CAM" else next.label
+                    drvBtn.visibility = if (next == CameraMode.CHASE) View.GONE else View.VISIBLE
+                }
+                ControlAction.CAM_DRIVE -> {
+                    renderer.orbitalCamera.resetToDriving()
+                    camBtn.text = "CAM"
+                    drvBtn.visibility = View.GONE
+                }
+                ControlAction.FX_CYCLE -> {
+                    val next = GraphicsSettings.cycleQuality()
+                    fxBtn.text = next.label
+                }
+                ControlAction.RESET -> {
+                    Input.reset = true
+                }
+                else -> {}
+            }
+        }
 
         glView = GLSurfaceView(this)
         glView.setEGLContextClientVersion(3)
-        renderer = GameRenderer(this)
         glView.setRenderer(renderer)
         glView.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
-        root.addView(glView, FrameLayout.LayoutParams(
+        touchRoot.addView(glView, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
@@ -55,13 +84,13 @@ class MainActivity : Activity() {
             setShadowLayer(4f, 1f, 1f, Color.BLACK)
             setPadding(dp(16), dp(10), dp(16), dp(10))
         }
-        root.addView(hudView, FrameLayout.LayoutParams(
+        touchRoot.addView(hudView, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.START
         ))
 
-        fun makeBtn(label: String, w: Int, h: Int, color: Int, onChange: (Boolean) -> Unit): TextView {
+        fun makeBtn(label: String, w: Int, h: Int, color: Int, action: ControlAction): TextView {
             val bg = GradientDrawable().apply {
                 setColor(color)
                 cornerRadius = dp(14).toFloat()
@@ -70,53 +99,32 @@ class MainActivity : Activity() {
             return TextView(this).apply {
                 text = label
                 setTextColor(Color.WHITE)
-                textSize = 16f
+                textSize = if (h <= 46) 13f else 16f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 background = bg
                 layoutParams = LinearLayout.LayoutParams(dp(w), dp(h)).apply {
-                    setMargins(dp(6), dp(6), dp(6), dp(6))
+                    setMargins(dp(5), dp(5), dp(5), dp(5))
                 }
-                setOnTouchListener { _, ev ->
-                    when (ev.actionMasked) {
-                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                            onChange(true)
-                            alpha = 1f
-                        }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            onChange(false)
-                            alpha = 0.72f
-                        }
-                        MotionEvent.ACTION_POINTER_UP -> {
-                            if (ev.pointerCount <= 1) {
-                                onChange(false)
-                                alpha = 0.72f
-                            }
-                        }
-                    }
-                    true
-                }
-                alpha = 0.72f
-            }
+                alpha = 0.74f
+            }.also { touchRoot.registerButton(action, it) }
         }
 
-        var fxBtnRef: TextView? = null
-        val fxBtn = makeBtn(GraphicsSettings.quality.label, 82, 44, Color.argb(130, 30, 48, 86)) { down ->
-            if (down) {
-                val next = GraphicsSettings.cycleQuality()
-                fxBtnRef?.text = next.label
-            }
+        drvBtn = makeBtn("DRV", 56, 44, Color.argb(150, 28, 108, 72), ControlAction.CAM_DRIVE).apply {
+            visibility = View.GONE
         }
-        fxBtnRef = fxBtn
-        val resetBtn = makeBtn("R", 52, 44, Color.argb(130, 80, 30, 30)) { down ->
-            if (down) Input.reset = true
-        }
+        camBtn = makeBtn("CAM", 70, 44, Color.argb(135, 36, 66, 98), ControlAction.CAM_PRESET)
+        fxBtn = makeBtn(GraphicsSettings.quality.label, 76, 44, Color.argb(130, 30, 48, 86), ControlAction.FX_CYCLE)
+        val resetBtn = makeBtn("R", 50, 44, Color.argb(130, 80, 30, 30), ControlAction.RESET)
+
         val topRightBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            addView(drvBtn)
+            addView(camBtn)
             addView(fxBtn)
             addView(resetBtn)
         }
-        root.addView(topRightBox, FrameLayout.LayoutParams(
+        touchRoot.addView(topRightBox, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.END
@@ -124,10 +132,10 @@ class MainActivity : Activity() {
 
         val leftBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(makeBtn("<", 82, 74, Color.argb(120, 20, 24, 38)) { Input.left = it })
-            addView(makeBtn(">", 82, 74, Color.argb(120, 20, 24, 38)) { Input.right = it })
+            addView(makeBtn("<", 82, 74, Color.argb(120, 20, 24, 38), ControlAction.LEFT))
+            addView(makeBtn(">", 82, 74, Color.argb(120, 20, 24, 38), ControlAction.RIGHT))
         }
-        root.addView(leftBox, FrameLayout.LayoutParams(
+        touchRoot.addView(leftBox, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or Gravity.START
@@ -135,17 +143,17 @@ class MainActivity : Activity() {
 
         val rightBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(makeBtn("DRIFT", 78, 74, Color.argb(130, 120, 40, 140)) { Input.drift = it })
-            addView(makeBtn("BRK", 74, 74, Color.argb(130, 140, 30, 30)) { Input.brake = it })
-            addView(makeBtn("GAS", 86, 86, Color.argb(130, 30, 120, 60)) { Input.gas = it })
+            addView(makeBtn("DRIFT", 78, 74, Color.argb(130, 120, 40, 140), ControlAction.DRIFT))
+            addView(makeBtn("BRK", 74, 74, Color.argb(130, 140, 30, 30), ControlAction.BRAKE))
+            addView(makeBtn("GAS", 86, 86, Color.argb(130, 30, 120, 60), ControlAction.GAS))
         }
-        root.addView(rightBox, FrameLayout.LayoutParams(
+        touchRoot.addView(rightBox, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or Gravity.END
         ).apply { setMargins(0, 0, dp(14), dp(14)) })
 
-        setContentView(root)
+        setContentView(touchRoot)
     }
 
     private fun hideSystemUI() {
@@ -160,6 +168,15 @@ class MainActivity : Activity() {
         )
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus && ::touchRoot.isInitialized) {
+            touchRoot.resetAll()
+        } else if (hasFocus) {
+            hideSystemUI()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         hideSystemUI()
@@ -170,6 +187,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        if (::touchRoot.isInitialized) touchRoot.resetAll()
         Input.clearAll()
         handler.removeCallbacks(hudUpdater)
         renderer.pauseSound()

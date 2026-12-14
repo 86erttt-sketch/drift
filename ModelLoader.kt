@@ -71,7 +71,8 @@ class MaterialDef(
     val alphaMode: AlphaMode,
     val alphaCutoff: Float,
     val doubleSided: Boolean,
-    val baseColorImageIndex: Int
+    val baseColorImageIndex: Int,
+    val unlit: Boolean = false
 )
 
 /**

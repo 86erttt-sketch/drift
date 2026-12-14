@@ -125,6 +125,8 @@ class GlbLoader : ModelLoader {
             }
             val alphaCutoff = m.optDouble("alphaCutoff", 0.5).toFloat()
             val doubleSided = m.optBoolean("doubleSided", false)
+            val extObj = m.optJSONObject("extensions")
+            val isUnlit = extObj != null && extObj.has("KHR_materials_unlit")
 
             materials.add(
                 MaterialDef(
@@ -136,7 +138,8 @@ class GlbLoader : ModelLoader {
                     alphaMode = alphaMode,
                     alphaCutoff = alphaCutoff,
                     doubleSided = doubleSided,
-                    baseColorImageIndex = imgIndex
+                    baseColorImageIndex = imgIndex,
+                    unlit = isUnlit
                 )
             )
         }

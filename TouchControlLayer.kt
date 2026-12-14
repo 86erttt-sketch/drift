@@ -1,0 +1,284 @@
+package com.example.shutoku
+
+import android.content.Context
+import android.graphics.Rect
+import android.view.MotionEvent
+import android.view.View
+import android.widget.FrameLayout
+import kotlin.math.hypot
+import kotlin.math.min
+
+enum class ControlAction(val isSteeringGroup: Boolean, val isPedalGroup: Boolean, val isMomentary: Boolean) {
+    LEFT(true, false, true),
+    RIGHT(true, false, true),
+    GAS(false, true, true),
+    BRAKE(false, true, true),
+    DRIFT(false, true, true),
+    CAM_PRESET(false, false, false),
+    CAM_DRIVE(false, false, false),
+    FX_CYCLE(false, false, false),
+    RESET(false, false, false)
+}
+
+/**
+ * Единый корневой слой сенсорного управления с отслеживанием каждого pointerId:
+ * - Полностью устраняет залипание GAS / BRK / DRIFT / < / > при мультитаче
+ * - Корректно обрабатывает ACTION_DOWN, ACTION_POINTER_DOWN, ACTION_MOVE, ACTION_POINTER_UP, ACTION_UP, ACTION_CANCEL
+ * - Отпускание одного пальца никогда не сбрасывает остальные зажатые кнопки
+ * - Касания свободной области экрана управляют орбитальной камерой (1 палец — вращение 360°, 2 пальца — зум)
+ */
+class TouchControlLayer(
+    context: Context,
+    private val camera: OrbitalCamera,
+    private val onUtilityTap: (ControlAction) -> Unit
+) : FrameLayout(context) {
+
+    private class BoundButton(
+        val action: ControlAction,
+        val view: View,
+        val rect: Rect = Rect()
+    )
+
+    companion object {
+        private const val MAX_TRACKED_POINTERS = 12
+        private const val ROLE_NONE = 0
+        private const val ROLE_BUTTON = 1
+        private const val ROLE_CAMERA = 2
+    }
+
+    private val buttons = ArrayList<BoundButton>(10)
+    private val density = context.resources.displayMetrics.density
+    private val buttonPadPx = (10f * density).toInt()
+    private val slideOutPx = (52f * density).toInt()
+
+    private val pId = IntArray(MAX_TRACKED_POINTERS) { -1 }
+    private val pRole = IntArray(MAX_TRACKED_POINTERS) { ROLE_NONE }
+    private val pAction = arrayOfNulls<ControlAction>(MAX_TRACKED_POINTERS)
+    private val pLastX = FloatArray(MAX_TRACKED_POINTERS)
+    private val pLastY = FloatArray(MAX_TRACKED_POINTERS)
+    private var prevPinchDist = -1f
+
+    private val rootLoc = IntArray(2)
+    private val btnLoc = IntArray(2)
+
+    fun registerButton(action: ControlAction, view: View) {
+        view.isClickable = false
+        view.isFocusable = false
+        buttons.add(BoundButton(action, view))
+    }
+
+    private fun updateButtonRects() {
+        getLocationInWindow(rootLoc)
+        for (i in 0 until buttons.size) {
+            val b = buttons[i]
+            b.view.getLocationInWindow(btnLoc)
+            val l = btnLoc[0] - rootLoc[0]
+            val t = btnLoc[1] - rootLoc[1]
+            b.rect.set(l, t, l + b.view.width, t + b.view.height)
+        }
+    }
+
+    private fun hitTestButton(x: Float, y: Float, pad: Int): ControlAction? {
+        val ix = x.toInt()
+        val iy = y.toInt()
+        for (i in 0 until buttons.size) {
+            val b = buttons[i]
+            if (b.view.visibility != View.VISIBLE) continue
+            val r = b.rect
+            if (ix >= r.left - pad && ix <= r.right + pad && iy >= r.top - pad && iy <= r.bottom + pad) {
+                return b.action
+            }
+        }
+        return null
+    }
+
+    private fun findSlotById(id: Int): Int {
+        for (i in 0 until MAX_TRACKED_POINTERS) {
+            if (pRole[i] != ROLE_NONE && pId[i] == id) return i
+        }
+        return -1
+    }
+
+    private fun allocateSlot(id: Int): Int {
+        val existing = findSlotById(id)
+        if (existing >= 0) return existing
+        for (i in 0 until MAX_TRACKED_POINTERS) {
+            if (pRole[i] == ROLE_NONE) {
+                pId[i] = id
+                return i
+            }
+        }
+        return -1
+    }
+
+    private fun clearSlot(slot: Int) {
+        if (slot in 0 until MAX_TRACKED_POINTERS) {
+            pId[slot] = -1
+            pRole[slot] = ROLE_NONE
+            pAction[slot] = null
+        }
+    }
+
+    fun resetAll() {
+        for (i in 0 until MAX_TRACKED_POINTERS) clearSlot(i)
+        prevPinchDist = -1f
+        Input.clearAll()
+        syncVisualAlphas()
+    }
+
+    private fun recomputeDrivingInputs() {
+        var left = false
+        var right = false
+        var gas = false
+        var brake = false
+        var drift = false
+
+        for (i in 0 until MAX_TRACKED_POINTERS) {
+            if (pRole[i] != ROLE_BUTTON) continue
+            when (pAction[i]) {
+                ControlAction.LEFT -> left = true
+                ControlAction.RIGHT -> right = true
+                ControlAction.GAS -> gas = true
+                ControlAction.BRAKE -> brake = true
+                ControlAction.DRIFT -> drift = true
+                else -> {}
+            }
+        }
+
+        Input.left = left
+        Input.right = right
+        Input.gas = gas
+        Input.brake = brake
+        Input.drift = drift
+        syncVisualAlphas()
+    }
+
+    private fun syncVisualAlphas() {
+        for (i in 0 until buttons.size) {
+            val b = buttons[i]
+            var pressed = false
+            for (s in 0 until MAX_TRACKED_POINTERS) {
+                if (pRole[s] == ROLE_BUTTON && pAction[s] == b.action) {
+                    pressed = true
+                    break
+                }
+            }
+            b.view.alpha = if (pressed) 1.0f else 0.74f
+        }
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = true
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        val action = ev.actionMasked
+        when (action) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                updateButtonRects()
+                val idx = ev.actionIndex
+                val id = ev.getPointerId(idx)
+                val x = ev.getX(idx)
+                val y = ev.getY(idx)
+                val slot = allocateSlot(id)
+                if (slot >= 0) {
+                    pLastX[slot] = x
+                    pLastY[slot] = y
+                    val hit = hitTestButton(x, y, buttonPadPx)
+                    if (hit != null) {
+                        pRole[slot] = ROLE_BUTTON
+                        pAction[slot] = hit
+                        if (!hit.isMomentary) {
+                            onUtilityTap(hit)
+                        }
+                    } else {
+                        pRole[slot] = ROLE_CAMERA
+                        pAction[slot] = null
+                        prevPinchDist = -1f
+                    }
+                }
+                recomputeDrivingInputs()
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                var camSlot0 = -1
+                var camSlot1 = -1
+
+                for (i in 0 until ev.pointerCount) {
+                    val id = ev.getPointerId(i)
+                    val x = ev.getX(i)
+                    val y = ev.getY(i)
+                    val slot = findSlotById(id)
+                    if (slot < 0) continue
+
+                    if (pRole[slot] == ROLE_BUTTON) {
+                        val curAct = pAction[slot]
+                        if (curAct != null && curAct.isMomentary) {
+                            val newHit = hitTestButton(x, y, buttonPadPx)
+                            if (newHit != null && newHit.isMomentary) {
+                                val sameGroup = (curAct.isSteeringGroup && newHit.isSteeringGroup) ||
+                                    (curAct.isPedalGroup && newHit.isPedalGroup)
+                                if (sameGroup) {
+                                    pAction[slot] = newHit
+                                }
+                            } else {
+                                val stillNear = hitTestButton(x, y, slideOutPx) == curAct
+                                if (!stillNear) {
+                                    pAction[slot] = null
+                                }
+                            }
+                        }
+                        pLastX[slot] = x
+                        pLastY[slot] = y
+                    } else if (pRole[slot] == ROLE_CAMERA) {
+                        if (camSlot0 < 0) camSlot0 = slot
+                        else if (camSlot1 < 0) camSlot1 = slot
+                    }
+                }
+
+                val minDim = min(width, height).toFloat().coerceAtLeast(320f)
+                if (camSlot0 >= 0 && camSlot1 >= 0) {
+                    val i0 = ev.findPointerIndex(pId[camSlot0])
+                    val i1 = ev.findPointerIndex(pId[camSlot1])
+                    if (i0 >= 0 && i1 >= 0) {
+                        val x0 = ev.getX(i0); val y0 = ev.getY(i0)
+                        val x1 = ev.getX(i1); val y1 = ev.getY(i1)
+                        val dist = hypot(x1 - x0, y1 - y0)
+                        if (prevPinchDist > 0f) {
+                            camera.onOrbitPinch(dist - prevPinchDist, minDim)
+                        }
+                        prevPinchDist = dist
+                        pLastX[camSlot0] = x0; pLastY[camSlot0] = y0
+                        pLastX[camSlot1] = x1; pLastY[camSlot1] = y1
+                    }
+                } else if (camSlot0 >= 0) {
+                    val i0 = ev.findPointerIndex(pId[camSlot0])
+                    if (i0 >= 0) {
+                        val x0 = ev.getX(i0); val y0 = ev.getY(i0)
+                        val dx = x0 - pLastX[camSlot0]
+                        val dy = y0 - pLastY[camSlot0]
+                        camera.onOrbitDrag(dx, dy, minDim)
+                        pLastX[camSlot0] = x0; pLastY[camSlot0] = y0
+                    }
+                    prevPinchDist = -1f
+                }
+
+                recomputeDrivingInputs()
+            }
+
+            MotionEvent.ACTION_POINTER_UP -> {
+                val idx = ev.actionIndex
+                val id = ev.getPointerId(idx)
+                val slot = findSlotById(id)
+                if (slot >= 0) {
+                    if (pRole[slot] == ROLE_CAMERA) prevPinchDist = -1f
+                    clearSlot(slot)
+                }
+                recomputeDrivingInputs()
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                resetAll()
+            }
+        }
+        return true
+    }
+}

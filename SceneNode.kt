@@ -76,7 +76,8 @@ class MaterialRuntime(
     var alphaMode: AlphaMode = AlphaMode.OPAQUE,
     var alphaCutoff: Float = 0.5f,
     var doubleSided: Boolean = false,
-    var ignoreTextureAlpha: Boolean = true
+    var ignoreTextureAlpha: Boolean = true,
+    var unlitNightMix: Float = 0f
 )
 
 class RenderPart(

@@ -37,6 +37,8 @@ class DriftEffects {
     private var uSmokeTex = 0
     private var uSmokeTailPos = 0
     private var uSmokeLampPos = 0
+    private var uSmokeFlamePos = 0
+    private var uSmokeFlameInt = 0
     private var uSmokeBrake = 0
     private var uSmokeHdr = 0
 
@@ -120,15 +122,16 @@ in vec3 vWorld;
 uniform sampler2D uTex;
 uniform vec3 uTailPos;
 uniform vec3 uLampPos;
+uniform vec3 uFlamePos;
+uniform float uFlameInt;
 uniform float uBrake;
 uniform float uHdr;
 out vec4 outColor;
 void main() {
     vec4 spr = texture(uTex, vUv);
     float a = spr.a * vCol.a;
-    if (a < 0.004) discard;
+    if (a < 0.003) discard;
 
-    // Объёмный ночной дым: подсвечивается фонарём сверху и красными фонарями/стопами Silvia
     vec3 toT = uTailPos - vWorld;
     float d2T = dot(toT, toT);
     float tailGlow = 1.0 / (1.0 + d2T * 0.22);
@@ -138,8 +141,15 @@ void main() {
     float lampGlow = 1.0 / (1.0 + d2L * 0.0085);
 
     vec3 col = vCol.rgb * spr.rgb;
-    col += vec3(0.45, 0.36, 0.22) * lampGlow * spr.rgb;
+    col += vec3(0.44, 0.38, 0.30) * lampGlow * spr.rgb;
     col += vec3(0.95, 0.06, 0.03) * tailGlow * mix(0.42, 1.15, uBrake);
+
+    if (uFlameInt > 0.02) {
+        vec3 toF = uFlamePos - vWorld;
+        float fGlow = 1.0 / (1.0 + dot(toF, toF) * 0.55);
+        col += vec3(0.18, 0.55, 1.0) * fGlow * uFlameInt * 1.15;
+    }
+
     if (uHdr < 0.5) {
         col = col / (col + vec3(0.8));
         col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
@@ -241,6 +251,8 @@ void main() {
         uSmokeTex = GLES30.glGetUniformLocation(smokeProg, "uTex")
         uSmokeTailPos = GLES30.glGetUniformLocation(smokeProg, "uTailPos")
         uSmokeLampPos = GLES30.glGetUniformLocation(smokeProg, "uLampPos")
+        uSmokeFlamePos = GLES30.glGetUniformLocation(smokeProg, "uFlamePos")
+        uSmokeFlameInt = GLES30.glGetUniformLocation(smokeProg, "uFlameInt")
         uSmokeBrake = GLES30.glGetUniformLocation(smokeProg, "uBrake")
         uSmokeHdr = GLES30.glGetUniformLocation(smokeProg, "uHdr")
 
@@ -388,29 +400,62 @@ void main() {
             if (!allowParticles) continue
 
             val isRear = !cfg.isSteerable
-            val smokeTrigger = if (isRear) 0.11f else 0.48f
+            val brakeLockSlip = if (physics.isBraking && w.grounded && speed > 6.5f && w.slipRatio < -0.18f) {
+                ((-w.slipRatio - 0.18f) * 1.45f * min(1f, speed / 14f)).coerceIn(0f, 1f)
+            } else 0f
+
+            val smokeTrigger = if (isRear) 0.10f else 0.44f
             if (slipIntensity > smokeTrigger) {
-                val rate = (if (isRear) 28f else 10f) * slipIntensity * ultraBoost
+                val densityCurve = slipIntensity * slipIntensity * 0.55f + slipIntensity * 0.45f
+                val rate = (if (isRear) 26f else 10f) * densityCurve * ultraBoost
                 spawnAccum[i] += dt * rate
-                // Импульс выброса дыма от вращающейся шины назад относительно движения и вбок от заноса
-                val wheelBackKick = (w.angularVelocity * cfg.radius - physics.forwardSpeed).coerceIn(-6f, 10f) * 0.22f
+                val wheelBackKick = (w.angularVelocity * cfg.radius - physics.forwardSpeed).coerceIn(-6f, 10f) * 0.24f
+                val latKick = (-physics.lateralSpeed * 0.18f).coerceIn(-2.2f, 2.2f)
+                while (spawnAccum[i] >= 1f) {
+                    spawnAccum[i] -= 1f
+                    val wispy = nextRand() < 0.38f
+                    val pAlpha = if (wispy) {
+                        (0.10f + densityCurve * 0.18f)
+                    } else {
+                        (0.16f + densityCurve * 0.34f).coerceIn(0.12f, 0.52f)
+                    }
+                    spawnParticle(
+                        capParticles = capParticles,
+                        x = wx + (nextRand() - 0.5f) * 0.22f,
+                        y = 0.13f + nextRand() * 0.08f,
+                        z = wz + (nextRand() - 0.5f) * 0.22f,
+                        vx = physics.vx * 0.22f - fx * wheelBackKick + lx * latKick + (nextRand() - 0.5f) * 1.25f,
+                        vy = (if (wispy) 0.48f else 0.30f) + nextRand() * 0.46f,
+                        vz = physics.vz * 0.22f - fz * wheelBackKick + lz * latKick + (nextRand() - 0.5f) * 1.25f,
+                        life = (if (wispy) 1.25f else 0.95f) + nextRand() * 0.85f,
+                        size0 = (if (wispy) 0.42f else 0.32f) + densityCurve * 0.24f,
+                        size1 = (if (wispy) 2.25f else 1.55f) + densityCurve * 1.65f,
+                        alpha = pAlpha,
+                        rot = nextRand() * (2f * PI.toFloat()),
+                        rotVel = (nextRand() - 0.5f) * 2.1f,
+                        tint = 0f
+                    )
+                }
+            } else if (brakeLockSlip > 0.14f) {
+                val rate = 15f * brakeLockSlip * ultraBoost
+                spawnAccum[i] += dt * rate
                 while (spawnAccum[i] >= 1f) {
                     spawnAccum[i] -= 1f
                     spawnParticle(
                         capParticles = capParticles,
-                        x = wx + (nextRand() - 0.5f) * 0.20f,
-                        y = 0.14f + nextRand() * 0.08f,
-                        z = wz + (nextRand() - 0.5f) * 0.20f,
-                        vx = physics.vx * 0.24f - fx * wheelBackKick + (nextRand() - 0.5f) * 1.25f,
-                        vy = 0.36f + nextRand() * 0.52f,
-                        vz = physics.vz * 0.24f - fz * wheelBackKick + (nextRand() - 0.5f) * 1.25f,
-                        life = 0.90f + nextRand() * 0.85f,
-                        size0 = 0.38f + slipIntensity * 0.26f,
-                        size1 = 1.65f + slipIntensity * 1.70f,
-                        alpha = (0.20f + slipIntensity * 0.36f).coerceIn(0.14f, 0.56f),
+                        x = wx + (nextRand() - 0.5f) * 0.18f,
+                        y = 0.11f + nextRand() * 0.05f,
+                        z = wz + (nextRand() - 0.5f) * 0.18f,
+                        vx = physics.vx * 0.15f + (nextRand() - 0.5f) * 0.85f,
+                        vy = 0.22f + nextRand() * 0.26f,
+                        vz = physics.vz * 0.15f + (nextRand() - 0.5f) * 0.85f,
+                        life = 0.55f + nextRand() * 0.45f,
+                        size0 = 0.26f + brakeLockSlip * 0.16f,
+                        size1 = 1.05f + brakeLockSlip * 0.85f,
+                        alpha = (0.14f + brakeLockSlip * 0.24f).coerceIn(0.10f, 0.38f),
                         rot = nextRand() * (2f * PI.toFloat()),
-                        rotVel = (nextRand() - 0.5f) * 1.8f,
-                        tint = 0f
+                        rotVel = (nextRand() - 0.5f) * 1.6f,
+                        tint = 0.35f
                     )
                 }
             } else if (isRear && w.grounded && speed > 28f && quality.tierIndex >= 2) {
@@ -541,6 +586,8 @@ void main() {
         camUpX: Float, camUpY: Float, camUpZ: Float,
         tailX: Float, tailY: Float, tailZ: Float,
         lampX: Float, lampY: Float, lampZ: Float,
+        flameX: Float, flameY: Float, flameZ: Float,
+        flameInt: Float,
         braking: Boolean,
         smokeTexId: Int,
         hdrOutput: Boolean
@@ -550,8 +597,9 @@ void main() {
         for (i in 0 until MAX_PARTICLES) {
             if (!pActive[i]) continue
             val t = (pAge[i] / pLife[i]).coerceIn(0f, 1f)
-            val fadeIn = min(1f, t * 4.5f)
-            val fadeOut = (1f - t) * (1f - t)
+            val fadeIn = min(1f, t * 4.2f)
+            val rem = 1f - t
+            val fadeOut = rem * rem * (0.35f + 0.65f * rem)
             val alpha = pAlpha[i] * fadeIn * fadeOut
             if (alpha < 0.005f) continue
 
@@ -570,10 +618,10 @@ void main() {
 
             val cx = pX[i]; val cy = pY[i]; val cz = pZ[i]
 
-            val isSpray = pTint[i] > 0.5f
-            val cr = if (isSpray) 0.14f else 0.27f
-            val cg = if (isSpray) 0.16f else 0.29f
-            val cb = if (isSpray) 0.20f else 0.34f
+            val tintMode = pTint[i]
+            val cr = when { tintMode > 0.6f -> 0.14f; tintMode > 0.2f -> 0.21f; else -> 0.29f }
+            val cg = when { tintMode > 0.6f -> 0.16f; tintMode > 0.2f -> 0.22f; else -> 0.31f }
+            val cb = when { tintMode > 0.6f -> 0.20f; tintMode > 0.2f -> 0.26f; else -> 0.36f }
 
             fun v(px: Float, py: Float, pz: Float, u: Float, vv: Float) {
                 smokeData[o++] = px; smokeData[o++] = py; smokeData[o++] = pz
@@ -610,6 +658,8 @@ void main() {
         GLES30.glUniformMatrix4fv(uSmokeVP, 1, false, vp, 0)
         GLES30.glUniform3f(uSmokeTailPos, tailX, tailY, tailZ)
         GLES30.glUniform3f(uSmokeLampPos, lampX, lampY, lampZ)
+        GLES30.glUniform3f(uSmokeFlamePos, flameX, flameY, flameZ)
+        GLES30.glUniform1f(uSmokeFlameInt, flameInt)
         GLES30.glUniform1f(uSmokeBrake, if (braking) 1f else 0f)
         GLES30.glUniform1f(uSmokeHdr, if (hdrOutput) 1f else 0f)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)

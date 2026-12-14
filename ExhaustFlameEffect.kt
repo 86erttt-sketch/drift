@@ -1,0 +1,264 @@
+package com.example.shutoku
+
+import android.opengl.GLES30
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Реалистичный визуальный эффект коротких синих вспышек пламени из выхлопной трубы Silvia S15.
+ * Привязан к точной локальной точке выхлопа S15 (+0.398, +0.292, -2.205) через worldMatrix кузова.
+ */
+class ExhaustFlameEffect {
+    private var prog = 0
+    private var uVP = 0
+    private var uCarModel = 0
+    private var uIntensity = 0
+    private var uLength = 0
+    private var uTime = 0
+    private var uHdr = 0
+
+    private var vao = 0
+    private var vbo = 0
+
+    private var prevGear = 1
+    private var prevGas = false
+    private var revPopCooldown = 0f
+    private var overrunPopsLeft = 0
+    private var overrunTimer = 0f
+
+    private var activeFlashAge = 0f
+    private var activeFlashDur = 0f
+    private var activeFlashPeak = 0f
+    private var activeFlashLen = 0.65f
+    private var rng = 987654321
+
+    var flameIntensity: Float = 0f
+        private set
+    var worldTipX: Float = 0f
+        private set
+    var worldTipY: Float = 0f
+        private set
+    var worldTipZ: Float = 0f
+        private set
+
+    private val tipLocalX = 0.398f
+    private val tipLocalY = 0.292f
+    private val tipLocalZ = -2.205f
+
+    private val vs = """#version 300 es
+uniform mat4 uVP;
+uniform mat4 uCarModel;
+uniform float uLength;
+uniform float uTime;
+layout(location = 0) in vec3 aLocalPos;
+layout(location = 1) in vec2 aUv;
+out vec2 vUv;
+void main() {
+    vUv = aUv;
+    float flutter = sin(uTime * 85.0 + aLocalPos.z * 14.0) * 0.018 * aLocalPos.z;
+    vec3 p = vec3(
+        0.398 + aLocalPos.x + flutter,
+        0.292 + aLocalPos.y + flutter * 0.6,
+        -2.205 - aLocalPos.z * uLength
+    );
+    gl_Position = uVP * (uCarModel * vec4(p, 1.0));
+}
+"""
+
+    private val fs = """#version 300 es
+precision mediump float;
+in vec2 vUv;
+uniform float uIntensity;
+uniform float uTime;
+uniform float uHdr;
+out vec4 outColor;
+
+void main() {
+    float v = clamp(vUv.y, 0.0, 1.0);
+    float u = abs(vUv.x);
+
+    float turb = 0.88 + 0.12 * sin(v * 22.0 - uTime * 75.0) * cos(u * 6.0 + uTime * 40.0);
+    float widthProfile = mix(0.68, 1.0, smoothstep(0.0, 0.16, v)) * pow(max(0.0, 1.0 - v), 0.72) * turb;
+    float radial = smoothstep(widthProfile, widthProfile * 0.08, u);
+    float tipFade = smoothstep(0.0, 0.07, v) * smoothstep(1.0, 0.25, v);
+    float shape = radial * tipFade;
+    if (shape < 0.01) discard;
+
+    float coreMask = smoothstep(widthProfile * 0.52, 0.0, u) * smoothstep(0.75, 0.05, v);
+    vec3 outerBlue = vec3(0.06, 0.36, 1.0);
+    vec3 midCyan = vec3(0.28, 0.72, 1.0);
+    vec3 hotCore = vec3(0.82, 0.96, 1.0);
+
+    vec3 col = mix(outerBlue, midCyan, smoothstep(0.2, 0.85, shape));
+    col = mix(col, hotCore, coreMask * 0.88);
+
+    float boost = uIntensity * (uHdr > 0.5 ? 3.2 : 1.9);
+    float alpha = clamp(shape * uIntensity * 0.95, 0.0, 1.0);
+    outColor = vec4(col * boost, alpha);
+}
+"""
+
+    private fun nextRand(): Float {
+        var x = rng
+        x = x xor (x shl 13)
+        x = x xor (x ushr 17)
+        x = x xor (x shl 5)
+        rng = x
+        return ((x and 0x7FFFFFFF) / 2147483647f)
+    }
+
+    fun init(linkProgram: (String, String) -> Int) {
+        prog = linkProgram(vs, fs)
+        uVP = GLES30.glGetUniformLocation(prog, "uVP")
+        uCarModel = GLES30.glGetUniformLocation(prog, "uCarModel")
+        uIntensity = GLES30.glGetUniformLocation(prog, "uIntensity")
+        uLength = GLES30.glGetUniformLocation(prog, "uLength")
+        uTime = GLES30.glGetUniformLocation(prog, "uTime")
+        uHdr = GLES30.glGetUniformLocation(prog, "uHdr")
+
+        val r = 0.145f
+        val verts = FloatArray(3 * 6 * 5)
+        var o = 0
+        val angles = floatArrayOf(0f, 1.0472f, 2.0944f)
+        for (ang in angles) {
+            val dx = kotlin.math.cos(ang) * r
+            val dy = kotlin.math.sin(ang) * r
+            fun v(px: Float, py: Float, pz: Float, u: Float, vv: Float) {
+                verts[o++] = px; verts[o++] = py; verts[o++] = pz
+                verts[o++] = u; verts[o++] = vv
+            }
+            v(-dx, -dy, 0f, -1f, 0f)
+            v( dx,  dy, 0f,  1f, 0f)
+            v( dx,  dy, 1f,  1f, 1f)
+            v(-dx, -dy, 0f, -1f, 0f)
+            v( dx,  dy, 1f,  1f, 1f)
+            v(-dx, -dy, 1f, -1f, 1f)
+        }
+
+        val vaos = IntArray(1); GLES30.glGenVertexArrays(1, vaos, 0); vao = vaos[0]
+        val vbos = IntArray(1); GLES30.glGenBuffers(1, vbos, 0); vbo = vbos[0]
+        val fb = ByteBuffer.allocateDirect(verts.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        fb.put(verts).position(0)
+
+        GLES30.glBindVertexArray(vao)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, verts.size * 4, fb, GLES30.GL_STATIC_DRAW)
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 20, 0)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, 20, 12)
+        GLES30.glBindVertexArray(0)
+    }
+
+    fun reset() {
+        prevGear = 1
+        prevGas = false
+        revPopCooldown = 0f
+        overrunPopsLeft = 0
+        overrunTimer = 0f
+        activeFlashAge = 0f
+        activeFlashDur = 0f
+        flameIntensity = 0f
+    }
+
+    private fun triggerPop(peak: Float, dur: Float, length: Float) {
+        activeFlashAge = 0f
+        activeFlashDur = dur
+        activeFlashPeak = peak
+        activeFlashLen = length
+    }
+
+    fun update(dt: Float, car: Car, gasPressed: Boolean, carWorldMatrix: FloatArray?) {
+        val rpm = car.rpm
+        val gear = car.gear
+
+        if (revPopCooldown > 0f) revPopCooldown = max(0f, revPopCooldown - dt)
+
+        if (gear != prevGear && gear > 0 && prevGear > 0 && rpm > 3700f) {
+            triggerPop(
+                peak = 0.92f + nextRand() * 0.18f,
+                dur = 0.15f + nextRand() * 0.08f,
+                length = 0.62f + nextRand() * 0.30f
+            )
+            overrunPopsLeft = 1
+            overrunTimer = 0.11f
+        }
+
+        if (prevGas && !gasPressed && rpm > 4200f && !car.isReversing) {
+            triggerPop(
+                peak = 0.85f + nextRand() * 0.22f,
+                dur = 0.13f + nextRand() * 0.07f,
+                length = 0.56f + nextRand() * 0.28f
+            )
+            overrunPopsLeft = if (rpm > 5800f) 2 else 1
+            overrunTimer = 0.13f + nextRand() * 0.08f
+        }
+
+        if (gasPressed && !car.isReversing && rpm > 6750f && revPopCooldown <= 0f) {
+            triggerPop(
+                peak = 0.78f + nextRand() * 0.25f,
+                dur = 0.09f + nextRand() * 0.05f,
+                length = 0.50f + nextRand() * 0.28f
+            )
+            revPopCooldown = 0.16f + nextRand() * 0.14f
+        }
+
+        if (overrunPopsLeft > 0) {
+            overrunTimer -= dt
+            if (overrunTimer <= 0f) {
+                overrunPopsLeft--
+                triggerPop(
+                    peak = 0.65f + nextRand() * 0.25f,
+                    dur = 0.10f + nextRand() * 0.05f,
+                    length = 0.44f + nextRand() * 0.22f
+                )
+                overrunTimer = 0.12f + nextRand() * 0.09f
+            }
+        }
+
+        prevGear = gear
+        prevGas = gasPressed
+
+        if (activeFlashDur > 0f && activeFlashAge < activeFlashDur) {
+            activeFlashAge += dt
+            val t = (activeFlashAge / activeFlashDur).coerceIn(0f, 1f)
+            val env = min(1f, t * 7.5f) * (1f - t) * (1f - t)
+            flameIntensity = activeFlashPeak * env
+        } else {
+            flameIntensity = 0f
+        }
+
+        if (carWorldMatrix != null) {
+            val zOff = tipLocalZ - 0.35f
+            worldTipX = carWorldMatrix[0] * tipLocalX + carWorldMatrix[4] * tipLocalY + carWorldMatrix[8] * zOff + carWorldMatrix[12]
+            worldTipY = carWorldMatrix[1] * tipLocalX + carWorldMatrix[5] * tipLocalY + carWorldMatrix[9] * zOff + carWorldMatrix[13]
+            worldTipZ = carWorldMatrix[2] * tipLocalX + carWorldMatrix[6] * tipLocalY + carWorldMatrix[10] * zOff + carWorldMatrix[14]
+        }
+    }
+
+    fun draw(vp: FloatArray, carWorldMatrix: FloatArray, elapsed: Float, hdrOutput: Boolean) {
+        if (flameIntensity < 0.02f) return
+
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
+        GLES30.glDepthMask(false)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+
+        GLES30.glUseProgram(prog)
+        GLES30.glUniformMatrix4fv(uVP, 1, false, vp, 0)
+        GLES30.glUniformMatrix4fv(uCarModel, 1, false, carWorldMatrix, 0)
+        GLES30.glUniform1f(uIntensity, flameIntensity)
+        GLES30.glUniform1f(uLength, activeFlashLen * (0.65f + 0.45f * flameIntensity))
+        GLES30.glUniform1f(uTime, elapsed)
+        GLES30.glUniform1f(uHdr, if (hdrOutput) 1f else 0f)
+
+        GLES30.glBindVertexArray(vao)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 18)
+        GLES30.glBindVertexArray(0)
+
+        GLES30.glDepthMask(true)
+        GLES30.glDisable(GLES30.GL_BLEND)
+    }
+}
