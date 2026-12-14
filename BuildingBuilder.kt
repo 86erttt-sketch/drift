@@ -530,11 +530,43 @@ object TokyoArchitecture {
 
         val landmarkClearX = floatArrayOf(
             t.cx[7] - t.lx(7) * 29.0f,
-            t.cx[748] - t.lx(748) * 28.0f
+            t.cx[748] - t.lx(748) * 28.0f,
+            t.cx[5] + t.lx(5) * 17.8f,
+            t.cx[10] + t.lx(10) * 17.6f,
+            t.cx[78] - t.lx(78) * 27.5f,
+            t.cx[96] + t.lx(96) * 17.2f,
+            t.cx[165] + t.lx(165) * 28.0f,
+            t.cx[235] - t.lx(235) * 17.6f,
+            t.cx[365] + t.lx(365) * 15.2f,
+            t.cx[425] - t.lx(425) * 15.0f,
+            t.cx[485] + t.lx(485) * 14.2f,
+            t.cx[535] - t.lx(535) * 15.4f,
+            t.cx[595] + t.lx(595) * 25.5f,
+            t.cx[630] - t.lx(630) * 15.2f,
+            t.cx[724] + t.lx(724) * 15.8f,
+            t.cx[795] - t.lx(795) * 16.5f,
+            t.cx[832] + t.lx(832) * 27.0f,
+            t.cx[918] + t.lx(918) * 16.8f
         )
         val landmarkClearZ = floatArrayOf(
             t.cz[7] - t.lz(7) * 29.0f,
-            t.cz[748] - t.lz(748) * 28.0f
+            t.cz[748] - t.lz(748) * 28.0f,
+            t.cz[5] + t.lz(5) * 17.8f,
+            t.cz[10] + t.lz(10) * 17.6f,
+            t.cz[78] - t.lz(78) * 27.5f,
+            t.cz[96] + t.lz(96) * 17.2f,
+            t.cz[165] + t.lz(165) * 28.0f,
+            t.cz[235] - t.lz(235) * 17.6f,
+            t.cz[365] + t.lz(365) * 15.2f,
+            t.cz[425] - t.lz(425) * 15.0f,
+            t.cz[485] + t.lz(485) * 14.2f,
+            t.cz[535] - t.lz(535) * 15.4f,
+            t.cz[595] + t.lz(595) * 25.5f,
+            t.cz[630] - t.lz(630) * 15.2f,
+            t.cz[724] + t.lz(724) * 15.8f,
+            t.cz[795] - t.lz(795) * 16.5f,
+            t.cz[832] + t.lz(832) * 27.0f,
+            t.cz[918] + t.lz(918) * 16.8f
         )
 
         while (placed < 370 && tries < 8500) {
@@ -568,42 +600,34 @@ object TokyoArchitecture {
             // 10 настоящих 3D-архетипов Токио, распределённых по характеру секций A / B / C
             val roll = rnd.nextFloat()
             val archetype = when {
-                !nearRoad && roll < 0.24f -> 5          // Twin-Tower Skybridge (ориентир горизонта)
-                !nearRoad && roll < 0.48f -> 9          // Slanted-Crown Tapered Skyscraper
-                secType == 0 && roll < 0.24f -> 0       // Shinjuku Chamfered Exoskeleton
-                secType == 0 && roll < 0.44f -> 6       // Roppongi Cantilevered Louver Tower
-                secType == 0 && roll < 0.62f -> 8       // Toranomon Brutalist Deep-Coffer
-                secType == 0 && roll < 0.78f -> 9       // Slanted-Crown Skyscraper
-                secType == 1 && roll < 0.24f -> 2       // Tokyo Mansion (3D Balconies + Stairwell)
-                secType == 1 && roll < 0.44f -> 7       // Showa / Izakaya Urban Block
-                secType == 1 && roll < 0.60f -> 10      // Multi-Level Illuminated Parking Garage
-                secType == 1 && roll < 0.74f -> 4       // Pencil Building + Fire Escape
-                roll < 0.13f -> 0
-                roll < 0.26f -> 1                       // Shibuya Multi-Bay Commercial + Arcade
-                roll < 0.39f -> 2                       // Tokyo Mansion
-                roll < 0.50f -> 3                       // Shibuya 109 Cylindrical Corner Drum
-                roll < 0.61f -> 4                       // Pencil Building + Fire Escape
-                roll < 0.70f -> 5                       // Twin-Tower Skybridge
-                roll < 0.79f -> 6                       // Roppongi Louver Tower
-                roll < 0.86f -> 7                       // Showa Urban Block
-                roll < 0.91f -> 8                       // Toranomon Brutalist Coffer
-                roll < 0.96f -> 10                      // Multi-Level Parking Garage
-                else -> 9                               // Slanted-Crown Landmark
+                // Плотная японская уличная застройка 2-7 этажей (магазины Showa, жилые дома с балконами, узкие здания и парковки)
+                nearRoad && roll < 0.34f -> 7           // Showa / Izakaya 2-4 этажные магазины с козырьками и блоками кондиционеров
+                nearRoad && roll < 0.58f -> 2           // Tokyo Mansion (жилые дома с балконами и наружными лестницами)
+                nearRoad && roll < 0.74f -> 4           // Узкие токийские здания (Pencil Building с пожарными лестницами)
+                nearRoad && roll < 0.88f -> 10          // Многоуровневые городские парковки Токио
+                roll < 0.24f -> 7                       // Showa Urban Block
+                roll < 0.46f -> 2                       // Tokyo Mansion
+                roll < 0.62f -> 4                       // Pencil Building
+                roll < 0.76f -> 10                      // Multi-Level Parking Garage
+                roll < 0.86f -> 1                       // Commercial Arcade
+                roll < 0.93f -> 8                       // Concrete Urban Mid-Rise
+                roll < 0.97f -> 0                       // Setback Mid-Rise
+                else -> 6                               // Louvered Office Building
             }
 
             val bw: Float; val bd: Float; val bh: Float
             when (archetype) {
-                0 -> { bw = 20f + rnd.nextFloat() * 14f; bd = 18f + rnd.nextFloat() * 12f; bh = 62f + rnd.nextFloat() * 98f }
-                1 -> { bw = 16f + rnd.nextFloat() * 13f; bd = 14f + rnd.nextFloat() * 10f; bh = 30f + rnd.nextFloat() * 48f }
-                2 -> { bw = 16f + rnd.nextFloat() * 14f; bd = 12f + rnd.nextFloat() * 8f;  bh = 24f + rnd.nextFloat() * 38f }
-                3 -> { bw = 18f + rnd.nextFloat() * 10f; bd = 15f + rnd.nextFloat() * 8f;  bh = 32f + rnd.nextFloat() * 42f }
-                4 -> { bw = 8.5f + rnd.nextFloat() * 4.0f; bd = 9.0f + rnd.nextFloat() * 4.5f; bh = 26f + rnd.nextFloat() * 36f }
-                5 -> { bw = 28f + rnd.nextFloat() * 10f; bd = 16f + rnd.nextFloat() * 8f;  bh = 74f + rnd.nextFloat() * 82f }
-                6 -> { bw = 17f + rnd.nextFloat() * 12f; bd = 15f + rnd.nextFloat() * 10f; bh = 46f + rnd.nextFloat() * 68f }
-                7 -> { bw = 13f + rnd.nextFloat() * 10f; bd = 11f + rnd.nextFloat() * 8f;  bh = 13f + rnd.nextFloat() * 18f }
-                8 -> { bw = 17f + rnd.nextFloat() * 12f; bd = 15f + rnd.nextFloat() * 10f; bh = 38f + rnd.nextFloat() * 58f }
-                10 -> { bw = 18f + rnd.nextFloat() * 10f; bd = 15f + rnd.nextFloat() * 8f; bh = 16f + rnd.nextFloat() * 14f }
-                else -> { bw = 20f + rnd.nextFloat() * 12f; bd = 18f + rnd.nextFloat() * 10f; bh = 82f + rnd.nextFloat() * 92f }
+                0 -> { bw = 18f + rnd.nextFloat() * 10f; bd = 15f + rnd.nextFloat() * 9f;  bh = 24f + rnd.nextFloat() * 26f }
+                1 -> { bw = 15f + rnd.nextFloat() * 10f; bd = 13f + rnd.nextFloat() * 8f;  bh = 14f + rnd.nextFloat() * 18f }
+                2 -> { bw = 14f + rnd.nextFloat() * 11f; bd = 11f + rnd.nextFloat() * 7f;  bh = 11f + rnd.nextFloat() * 16f }
+                3 -> { bw = 16f + rnd.nextFloat() * 8f;  bd = 14f + rnd.nextFloat() * 7f;  bh = 18f + rnd.nextFloat() * 20f }
+                4 -> { bw = 8.0f + rnd.nextFloat() * 3.8f; bd = 8.5f + rnd.nextFloat() * 4.0f; bh = 14f + rnd.nextFloat() * 18f }
+                5 -> { bw = 24f + rnd.nextFloat() * 8f;  bd = 14f + rnd.nextFloat() * 7f;  bh = 34f + rnd.nextFloat() * 32f }
+                6 -> { bw = 16f + rnd.nextFloat() * 10f; bd = 14f + rnd.nextFloat() * 8f;  bh = 22f + rnd.nextFloat() * 24f }
+                7 -> { bw = 12f + rnd.nextFloat() * 9f;  bd = 10f + rnd.nextFloat() * 7f;  bh = 7.5f + rnd.nextFloat() * 9.5f }
+                8 -> { bw = 15f + rnd.nextFloat() * 10f; bd = 13f + rnd.nextFloat() * 8f;  bh = 18f + rnd.nextFloat() * 22f }
+                10 -> { bw = 17f + rnd.nextFloat() * 9f; bd = 14f + rnd.nextFloat() * 7f;  bh = 12f + rnd.nextFloat() * 10f }
+                else -> { bw = 18f + rnd.nextFloat() * 10f; bd = 15f + rnd.nextFloat() * 8f; bh = 28f + rnd.nextFloat() * 28f }
             }
 
             // Строгая проверка зазора до дороги (ни одно здание и ни один балкон/козырёк не залезет на трассу!)
@@ -624,7 +648,7 @@ object TokyoArchitecture {
             var clearBuildings = true
             for (lm in landmarkClearX.indices) {
                 val dx = x - landmarkClearX[lm]; val dz = z - landmarkClearZ[lm]
-                val minGap = footprintR + 15.5f
+                val minGap = footprintR + 12.5f
                 if (dx * dx + dz * dz < minGap * minGap) { clearBuildings = false; break }
             }
             if (!clearBuildings) continue

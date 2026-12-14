@@ -360,9 +360,11 @@ void main() {
         vec3 patchTint = mix(vec3(0.96, 0.99, 1.03), vec3(1.02, 1.00, 0.98), macroB.g);
         baseCol *= mix(patchTint * toneMod, vec3(1.0), paintMask * 0.80);
 
-        float curbEdge = 1.0 - smoothstep(0.04, 0.20, min(vUv.x, 1.0 - vUv.x));
-        float rawWet = macroA.r * (0.62 + 0.58 * macroB.r) + curbEdge * 0.18 - 0.14;
-        wetness = clamp(rawWet, 0.0, 0.88) * uWetEnabled * (1.0 - uTunnelFactor * 0.72) * (1.0 - paintMask * 0.52);
+        // После сильного дождя: выраженные лужи у краёв полотна и неоднородные влажные полосы по колее
+        float curbEdge = 1.0 - smoothstep(0.03, 0.22, min(vUv.x, 1.0 - vUv.x));
+        float puddlePatch = smoothstep(0.42, 0.78, macroA.r * 0.65 + macroB.r * 0.35);
+        float rawWet = puddlePatch * 0.82 + curbEdge * 0.24 + macroB.g * 0.12 - 0.06;
+        wetness = clamp(rawWet, 0.0, 0.92) * uWetEnabled * (1.0 - uTunnelFactor * 0.72) * (1.0 - paintMask * 0.48);
 
         // Мелкая каменная фактура поверхности (3 масштаба с плавным затуханием вдали — 0% ряби!)
         if (uMicroDetail > 0.5) {
@@ -1315,19 +1317,23 @@ void main() {
         if (!landmarkProps.loaded) return
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glDepthMask(true)
-        val (ctxConc, ctxMetal, ctxGlow) = landmarkProps.getContextParts()
+        val tavernCtx = landmarkProps.getTavernContext()
         for (i in 0 until landmarkProps.instances.size) {
             val inst = landmarkProps.instances[i]
             if (!frustum.isAabbVisible(inst.worldAabb)) continue
             val dx = inst.placement.x - camX
             val dz = inst.placement.z - camZ
             val distSq = dx * dx + dz * dz
-            val (mesh, mat) = landmarkProps.selectMeshForDistance(distSq, quality)
-            if (mesh != null && mat != null) {
-                drawLandmarkPart(mesh, mat, inst.worldMatrix)
-                ctxConc.first?.let { m -> ctxConc.second?.let { mt -> drawLandmarkPart(m, mt, inst.worldMatrix) } }
-                ctxMetal.first?.let { m -> ctxMetal.second?.let { mt -> drawLandmarkPart(m, mt, inst.worldMatrix) } }
-                ctxGlow.first?.let { m -> ctxGlow.second?.let { mt -> drawLandmarkPart(m, mt, inst.worldMatrix) } }
+            val parts = landmarkProps.selectPartsForInstance(inst, distSq, quality) ?: continue
+            for (pIdx in 0 until parts.size) {
+                val part = parts[pIdx]
+                drawLandmarkPart(part.mesh, part.material, inst.worldMatrix)
+            }
+            if (inst.placement.isTavernMain) {
+                for (cIdx in 0 until tavernCtx.size) {
+                    val cp = tavernCtx[cIdx]
+                    drawLandmarkPart(cp.mesh, cp.material, inst.worldMatrix)
+                }
             }
         }
         GLES30.glDisable(GLES30.GL_CULL_FACE)
