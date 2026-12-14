@@ -646,6 +646,19 @@ object TokyoArchitecture {
             }
             if (!clearBuildings) continue
 
+
+
+            placedX[placed] = x
+            placedZ[placed] = z
+            placedR[placed] = footprintR
+
+            val ch = (nearestSeg / segsPerChunk).coerceIn(0, numChunks - 1)
+            val concCore = lodB(0, ch, WorldMaterialType.CONCRETE)
+            val concDet = lodB(1, ch, WorldMaterialType.CONCRETE)
+            val concUltra = lodB(2, ch, WorldMaterialType.CONCRETE)
+            val metalCore = lodB(0, ch, WorldMaterialType.DARK_METAL)
+            val metalDet = lodB(1, ch, WorldMaterialType.DARK_METAL)
+
             // Междомовые провода над узкими проходами (характерный силуэт жилых и торговых улочек Японии)
             if (placed > 0 && effectiveZone != 2) {
                 for (prev in (placed - 1) downTo max(0, placed - 12)) {
@@ -659,17 +672,6 @@ object TokyoArchitecture {
                     }
                 }
             }
-
-            placedX[placed] = x
-            placedZ[placed] = z
-            placedR[placed] = footprintR
-
-            val ch = (nearestSeg / segsPerChunk).coerceIn(0, numChunks - 1)
-            val concCore = lodB(0, ch, WorldMaterialType.CONCRETE)
-            val concDet = lodB(1, ch, WorldMaterialType.CONCRETE)
-            val concUltra = lodB(2, ch, WorldMaterialType.CONCRETE)
-            val metalCore = lodB(0, ch, WorldMaterialType.DARK_METAL)
-            val metalDet = lodB(1, ch, WorldMaterialType.DARK_METAL)
             val metalUltra = lodB(2, ch, WorldMaterialType.DARK_METAL)
             val neonB = lodB(0, ch, WorldMaterialType.NEON_SIGN)
             val emiB = lodB(0, ch, WorldMaterialType.EMISSIVE_FIXTURE)
