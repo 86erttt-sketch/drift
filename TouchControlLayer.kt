@@ -76,9 +76,10 @@ class TouchControlLayer(
             var t = v.top
             var p: ViewParent? = v.parent
             while (p is View && p !== this) {
-                l += p.left
-                t += p.top
-                p = p.parent
+                val pv: View = p
+                l += pv.left
+                t += pv.top
+                p = pv.parent
             }
             b.rect.set(l, t, l + v.width, t + v.height)
         }
