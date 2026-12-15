@@ -64,6 +64,7 @@ class CityTextures(
     val streetPropAtlas: Int
     val foliageAlbedo: Int
     val curveChevronAlbedo: Int
+    val roadMarkingAlbedo: Int
 
     val neonSignAtlas: Int
     val gantrySignAtlas: Int
@@ -129,11 +130,12 @@ class CityTextures(
         streetPropAtlas = up(buildStreetPropAtlas(signSz), repeat = false)
         foliageAlbedo = up(buildFoliageTexture(256))
         curveChevronAlbedo = up(buildCurveChevronTexture(256))
+        roadMarkingAlbedo = up(buildRoadMarkingTexture(256))
 
         neonSignAtlas = up(buildNeonSignAtlas(signSz), repeat = false)
         gantrySignAtlas = up(buildGantrySignAtlas(signSz), repeat = false)
 
-        smokeSprite = up(buildSmokeSprite(256), repeat = false)
+        smokeSprite = up(buildSmokeSprite(512), repeat = false)
         carShadowTex = up(buildCarShadowTexture(shSz), repeat = false, mip = false)
     }
 
@@ -254,53 +256,53 @@ class CityTextures(
         val sc = sz / 1024f
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        // Продольные битумные швы укладки полос
-        p.color = Color.argb(120, 14, 15, 18)
-        p.strokeWidth = 2.6f * sc
+        // Тонкие технологические швы укладки полос (мягкие, без жирных чёрных линий)
+        p.style = Paint.Style.STROKE
+        p.color = Color.argb(52, 26, 28, 32)
+        p.strokeWidth = 1.3f * sc
         for (seamU in floatArrayOf(0.258f, 0.742f)) {
             canvas.drawLine(seamU * sz, 0f, seamU * sz, sz.toFloat(), p)
         }
 
         val crRnd = Random(309)
 
-        // 1. Заплатки дорожного ремонта (прямоугольные карты свежего/выцветшего асфальта с тёмными битумными стыками)
+        // 1. Деликатные участки перекладки асфальта (едва заметный перепад тона, без грубых чёрных рамок)
         p.style = Paint.Style.FILL
-        for (pt in 0 until 6) {
+        for (pt in 0 until 5) {
             val px0 = (0.08f + crRnd.nextFloat() * 0.72f) * sz
             val py0 = crRnd.nextFloat() * (sz * 0.76f)
-            val pw = (70f + crRnd.nextFloat() * 140f) * sc
-            val ph = (90f + crRnd.nextFloat() * 190f) * sc
+            val pw = (68f + crRnd.nextFloat() * 120f) * sc
+            val ph = (85f + crRnd.nextFloat() * 165f) * sc
             val darker = crRnd.nextBoolean()
-            p.color = if (darker) Color.argb(58, 16, 17, 20) else Color.argb(38, 72, 74, 80)
+            p.color = if (darker) Color.argb(28, 24, 26, 30) else Color.argb(24, 68, 70, 76)
             canvas.drawRect(px0, py0, px0 + pw, py0 + ph, p)
             p.style = Paint.Style.STROKE
-            p.color = Color.argb(145, 12, 13, 15)
-            p.strokeWidth = 3.2f * sc
+            p.color = Color.argb(46, 26, 28, 32)
+            p.strokeWidth = 1.2f * sc
             canvas.drawRect(px0, py0, px0 + pw, py0 + ph, p)
             p.style = Paint.Style.FILL
         }
 
-        // 2. Характерная сеть битумных заливок трещин ("tar snakes", как на реальных японских трассах из референсов!)
+        // 2. Естественные тонкие волосяные трещины асфальта (без чрезмерно чёрных и грубых полос!)
         p.style = Paint.Style.STROKE
-        for (c in 0 until 34) {
-            var cx = (0.05f + crRnd.nextFloat() * 0.90f) * sz
+        for (c in 0 until 18) {
+            var cx = (0.07f + crRnd.nextFloat() * 0.86f) * sz
             var cy = crRnd.nextFloat() * sz
-            val mainThick = (2.2f + crRnd.nextFloat() * 2.8f) * sc
-            val segs = 7 + crRnd.nextInt(9)
+            val mainThick = (0.85f + crRnd.nextFloat() * 0.85f) * sc
+            val segs = 5 + crRnd.nextInt(6)
             for (s in 0 until segs) {
-                val nx = cx + (crRnd.nextFloat() - 0.5f) * 34f * sc
-                val ny = cy + (10f + crRnd.nextFloat() * 26f) * sc
-                // Светлая выщербленная кромка + чёрный глянцевый битум внутри
-                p.color = Color.argb(50, 62, 64, 68)
-                p.strokeWidth = mainThick + 2.2f * sc
+                val nx = cx + (crRnd.nextFloat() - 0.5f) * 26f * sc
+                val ny = cy + (9f + crRnd.nextFloat() * 20f) * sc
+                p.color = Color.argb(30, 58, 60, 64)
+                p.strokeWidth = mainThick + 1.1f * sc
                 canvas.drawLine(cx, cy, nx, ny, p)
-                p.color = Color.argb(175, 11, 12, 14)
+                p.color = Color.argb(76, 26, 28, 32)
                 p.strokeWidth = mainThick
                 canvas.drawLine(cx, cy, nx, ny, p)
-                // Короткое ответвление трещины
-                if (crRnd.nextFloat() < 0.35f) {
-                    p.strokeWidth = mainThick * 0.6f
-                    canvas.drawLine(nx, ny, nx + (crRnd.nextFloat() - 0.5f) * 28f * sc, ny + (crRnd.nextFloat() - 0.2f) * 20f * sc, p)
+                if (crRnd.nextFloat() < 0.28f) {
+                    p.strokeWidth = mainThick * 0.65f
+                    p.color = Color.argb(54, 28, 30, 34)
+                    canvas.drawLine(nx, ny, nx + (crRnd.nextFloat() - 0.5f) * 20f * sc, ny + (crRnd.nextFloat() - 0.2f) * 16f * sc, p)
                 }
                 cx = nx; cy = ny
             }
@@ -329,23 +331,23 @@ class CityTextures(
         canvas.drawCircle(mx, my, 17f * sc, p)
         canvas.drawCircle(mx, my, 10f * sc, p)
 
-        // Чёткая двойная янтарная осевая линия
+        // Чёткая японская двойная оранжево-янтарная осевая линия (запрет пересечения)
         p.style = Paint.Style.FILL
-        p.color = Color.argb(238, 224, 162, 42)
-        canvas.drawRect(sz * 0.4895f, 0f, sz * 0.4960f, sz.toFloat(), p)
-        canvas.drawRect(sz * 0.5040f, 0f, sz * 0.5105f, sz.toFloat(), p)
+        p.color = Color.argb(242, 228, 158, 38)
+        canvas.drawRect(sz * 0.4895f, 0f, sz * 0.4958f, sz.toFloat(), p)
+        canvas.drawRect(sz * 0.5042f, 0f, sz * 0.5105f, sz.toFloat(), p)
 
-        // Чёткие краевые белые линии
-        p.color = Color.argb(235, 224, 228, 234)
-        canvas.drawRect(sz * 0.031f, 0f, sz * 0.042f, sz.toFloat(), p)
-        canvas.drawRect(sz * 0.958f, 0f, sz * 0.969f, sz.toFloat(), p)
+        // Чёткие белые краевые линии проезжей части
+        p.color = Color.argb(238, 228, 232, 236)
+        canvas.drawRect(sz * 0.032f, 0f, sz * 0.042f, sz.toFloat(), p)
+        canvas.drawRect(sz * 0.958f, 0f, sz * 0.968f, sz.toFloat(), p)
 
-        // Чёткие пунктиры между полосами
+        // Ровные японские белые пунктирные разделители полос (правильный шаг 50/50 без разрывов на стыках тайла)
         for (dashU in floatArrayOf(0.256f, 0.744f)) {
-            val x0 = sz * (dashU - 0.0055f)
-            val x1 = sz * (dashU + 0.0055f)
-            canvas.drawRect(x0, 70f * sc, x1, 370f * sc, p)
-            canvas.drawRect(x0, 582f * sc, x1, 882f * sc, p)
+            val x0 = sz * (dashU - 0.0048f)
+            val x1 = sz * (dashU + 0.0048f)
+            canvas.drawRect(x0, 64f * sc, x1, 320f * sc, p)
+            canvas.drawRect(x0, 576f * sc, x1, 832f * sc, p)
         }
 
         // Лёгкие естественные потёртости краски (без размытия чёткости)
@@ -866,37 +868,73 @@ class CityTextures(
         val albedo = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val emissive = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val ca = Canvas(albedo); val ce = Canvas(emissive)
-        ca.drawColor(Color.rgb(68, 66, 66)); ce.drawColor(Color.BLACK)
+        ca.drawColor(Color.rgb(74, 70, 68)); ce.drawColor(Color.BLACK)
+        val sc = sz / 512f
+        val rnd = Random(701)
+        val pa = Paint(Paint.ANTI_ALIAS_FLAG)
+        val pe = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        val sc = sz / 1024f
-        val pa = Paint(Paint.ANTI_ALIAS_FLAG); val pe = Paint(Paint.ANTI_ALIAS_FLAG)
-        val rnd = Random(1237)
+        // Мелкая японская фасадная плитка и штукатурка + мягкие подтёки после дождя
         val cols = 10; val rows = 10
-        val cw = sz.toFloat() / cols; val ch = sz.toFloat() / rows
-
+        val cw = sz / cols.toFloat(); val ch = sz / rows.toFloat()
         for (r in 0 until rows) {
             val y0 = r * ch
-            val isGround = (r == rows - 1 || r == rows - 2)
+            // Межэтажный карнизный шов
+            pa.color = Color.rgb(52, 50, 52)
+            ca.drawRect(0f, y0, sz.toFloat(), y0 + 4f * sc, pa)
             for (c in 0 until cols) {
                 val x0 = c * cw
-                val shade = 58 + rnd.nextInt(20)
-                pa.color = Color.rgb(shade + 4, shade + 2, shade + 2)
-                ca.drawRect(x0 + 2f * sc, y0 + 2f * sc, x0 + cw - 2f * sc, y0 + ch - 2f * sc, pa)
+                val shade = 68 + rnd.nextInt(24)
+                val warmShift = if (rnd.nextBoolean()) 4 else -2
+                pa.color = Color.rgb(shade + 4 + warmShift, shade + 2, shade - warmShift)
+                ca.drawRect(x0 + 2f * sc, y0 + 4f * sc, x0 + cw - 2f * sc, y0 + ch - 2f * sc, pa)
 
-                val pad = if (isGround) 8f * sc else 18f * sc
-                val wx0 = x0 + pad; val wy0 = y0 + pad
-                val wx1 = x0 + cw - pad; val wy1 = y0 + ch - pad * 0.8f
-                pa.color = Color.rgb(28, 34, 42)
+                // Горизонтальные швы японской фасадной плитки внутри панели
+                pa.color = Color.argb(55, 36, 36, 40)
+                ca.drawRect(x0 + 2f * sc, y0 + ch * 0.34f, x0 + cw - 2f * sc, y0 + ch * 0.34f + 1.5f * sc, pa)
+                ca.drawRect(x0 + 2f * sc, y0 + ch * 0.68f, x0 + cw - 2f * sc, y0 + ch * 0.68f + 1.5f * sc, pa)
+
+                // Металлическая рама японского раздвижного окна (引き違い窓) + подоконник
+                val wx0 = x0 + 6f * sc; val wy0 = y0 + 11f * sc
+                val wx1 = x0 + cw - 6f * sc; val wy1 = y0 + ch - 8f * sc
+                pa.color = Color.rgb(42, 46, 52)
+                ca.drawRect(wx0 - 2f * sc, wy0 - 2f * sc, wx1 + 2f * sc, wy1 + 3f * sc, pa)
+                pa.color = Color.rgb(24, 30, 38)
                 ca.drawRect(wx0, wy0, wx1, wy1, pa)
+                // Центральная стойка раздвижной рамы
+                val midX = (wx0 + wx1) * 0.5f
+                pa.color = Color.rgb(58, 62, 70)
+                ca.drawRect(midX - 1.5f * sc, wy0, midX + 1.5f * sc, wy1, pa)
+                // Подоконник и едва заметный след дождя под окном
+                pa.color = Color.rgb(92, 90, 90)
+                ca.drawRect(wx0 - 3f * sc, wy1 + 1f * sc, wx1 + 3f * sc, wy1 + 4f * sc, pa)
+                pa.color = Color.argb(38, 22, 24, 28)
+                ca.drawRect(wx0, wy1 + 4f * sc, wx1, y0 + ch - 1f * sc, pa)
 
-                val litChance = if (isGround) 0.68f else 0.34f
-                if (rnd.nextFloat() < litChance) {
-                    val b = (if (isGround) 0.52f else 0.28f) + rnd.nextFloat() * 0.42f
-                    val cr = (238 * b).toInt().coerceAtMost(255)
-                    val cg = ((if (isGround) 208 else 214) * b).toInt().coerceAtMost(255)
-                    val cb = ((if (isGround) 164 else 192) * b).toInt().coerceAtMost(255)
-                    pe.color = Color.rgb(cr, cg, cb)
+                // Разнообразный живой ночной свет комнат (тёплый вольфрам, мягкий дневной, шторы/жалюзи)
+                val litRoll = rnd.nextFloat()
+                if (litRoll < 0.42f) {
+                    val b = 0.32f + rnd.nextFloat() * 0.62f
+                    val warm = litRoll < 0.28f
+                    val cr = ((if (warm) 252 else 218) * b).toInt()
+                    val cg = ((if (warm) 204 else 230) * b).toInt()
+                    val cb = ((if (warm) 138 else 244) * b).toInt()
+                    pe.shader = LinearGradient(
+                        wx0, wy0, wx0, wy1,
+                        Color.rgb(cr, cg, cb),
+                        Color.rgb((cr * 0.45f).toInt(), (cg * 0.42f).toInt(), (cb * 0.40f).toInt()),
+                        Shader.TileMode.CLAMP
+                    )
                     ce.drawRect(wx0 + 2f * sc, wy0 + 2f * sc, wx1 - 2f * sc, wy1 - 2f * sc, pe)
+                    pe.shader = null
+                    // Полузакрытая штора на части окон для реализма
+                    if (rnd.nextFloat() < 0.42f) {
+                        pe.color = Color.rgb((cr * 0.28f).toInt(), (cg * 0.26f).toInt(), (cb * 0.24f).toInt())
+                        ce.drawRect(midX, wy0 + 2f * sc, wx1 - 2f * sc, wy1 - 2f * sc, pe)
+                    }
+                    // Тёмная перекладина рамы поверх света
+                    pe.color = Color.rgb(24, 26, 30)
+                    ce.drawRect(midX - 1.5f * sc, wy0, midX + 1.5f * sc, wy1, pe)
                 }
             }
         }
@@ -1590,33 +1628,114 @@ class CityTextures(
         return bmp
     }
 
+    /** Текстура белой японской термопластиковой дорожной краски (зебра, стоп-линия, старт) с лёгким износом от шин. */
+    private fun buildRoadMarkingTexture(sz: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        val pixels = obtainScratch(sz * sz)
+        val rnd = Random(642)
+        for (y in 0 until sz) {
+            val v = y.toFloat() / sz
+            for (x in 0 until sz) {
+                val u = x.toFloat() / sz
+                val n1 = tileableNoise(u, v, 8, 8, 601)
+                val n2 = tileableNoise(u, v, 28, 28, 619)
+                val grit = (rnd.nextFloat() - 0.5f) * 0.08f
+                // Лёгкая потёртость по краям и мелкая фактура проступающего асфальта
+                val edgeSoft = min(min(u, 1f - u), min(v, 1f - v))
+                val edgeWear = if (edgeSoft < 0.06f) (edgeSoft / 0.06f) * 0.14f else 0.14f
+                val lum = (0.76f + (n1 - 0.5f) * 0.12f + (n2 - 0.5f) * 0.08f + grit + edgeWear - 0.06f).coerceIn(0.45f, 0.94f)
+                val r = (lum * 0.98f * 255f).toInt().coerceIn(0, 255)
+                val g = (lum * 0.99f * 255f).toInt().coerceIn(0, 255)
+                val b = (lum * 1.00f * 255f).toInt().coerceIn(0, 255)
+                pixels[y * sz + x] = Color.argb(255, r, g, b)
+            }
+        }
+        bmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
+        return bmp
+    }
+
+    /**
+     * 2x2 текстурный атлас (512x512) из 4 разных объёмных клубов дыма шин:
+     * - Domain-warped 4-октавный fBM в каждой ячейке с собственным сидом (никаких одинаковых штампованных кругов!)
+     * - R / G = запечённый 2D-градиент объёмных долей облака (для 3D-освещения от фонарей и стоп-сигналов)
+     * - B = внутренняя плотность клуба (мягкие светлые края и более плотное ядро)
+     * - A = мягкая рваная прозрачность со строгим обнулением за 12% до края ячейки (0% швов и перетекания на мипмапах)
+     */
     private fun buildSmokeSprite(sz: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val pixels = obtainScratch(sz * sz)
-        for (y in 0 until sz) {
-            val v = y.toFloat() / (sz - 1f)
-            val dy = v * 2f - 1f
-            for (x in 0 until sz) {
-                val u = x.toFloat() / (sz - 1f)
-                val dx = u * 2f - 1f
-                val r = sqrt(dx * dx + dy * dy)
-                if (r >= 0.98f) {
-                    pixels[y * sz + x] = 0
-                    continue
+        val half = sz / 2
+        val seeds = intArrayOf(601, 733, 881, 1019)
+
+        for (cellY in 0 until 2) {
+            for (cellX in 0 until 2) {
+                val cellIdx = cellY * 2 + cellX
+                val seed = seeds[cellIdx]
+                val ox = cellX * half
+                val oy = cellY * half
+                val invCell = 1f / (half - 1f)
+
+                // Разная асимметрия долей для каждого из 4 клубов дыма
+                val lobeAx = if (cellIdx % 2 == 0) -0.18f else 0.16f
+                val lobeAy = if (cellIdx < 2) -0.14f else 0.12f
+                val lobeBx = -lobeAx * 0.85f
+                val lobeBy = -lobeAy * 0.70f
+
+                for (ly in 0 until half) {
+                    val v = ly * invCell
+                    val dy = v * 2f - 1f
+                    for (lx in 0 until half) {
+                        val u = lx * invCell
+                        val dx = u * 2f - 1f
+                        val r = sqrt(dx * dx + dy * dy)
+                        val dst = (oy + ly) * sz + (ox + lx)
+                        if (r >= 0.88f) {
+                            pixels[dst] = 0
+                            continue
+                        }
+
+                        // Domain warping создаёт живые завихрения и рваные языки дыма
+                        val wx = tileableNoise(u, v, 3, 3, seed + 17) - 0.5f
+                        val wy = tileableNoise(u, v, 3, 3, seed + 43) - 0.5f
+                        val wu = (u + wx * 0.22f + 1f) % 1f
+                        val wv = (v + wy * 0.22f + 1f) % 1f
+
+                        val n1 = tileableNoise(wu, wv, 4, 4, seed)
+                        val n2 = tileableNoise(wu, wv, 8, 8, seed + 71)
+                        val n3 = tileableNoise(wu, wv, 16, 16, seed + 131)
+                        val n4 = tileableNoise(u, v, 28, 28, seed + 211)
+                        val fbm = n1 * 0.44f + n2 * 0.28f + n3 * 0.18f + n4 * 0.10f
+
+                        // Двухдольный силуэт облака + мягкое радиальное затухание строго до границы ячейки
+                        val rA = sqrt((dx - lobeAx) * (dx - lobeAx) + (dy - lobeAy) * (dy - lobeAy))
+                        val rB = sqrt((dx - lobeBx) * (dx - lobeBx) + (dy - lobeBy) * (dy - lobeBy))
+                        val lobeShape = max(
+                            (1f - rA / 0.74f).coerceIn(0f, 1f),
+                            (1f - rB / 0.68f).coerceIn(0f, 1f) * 0.90f
+                        )
+                        val outerFade = (1f - (r / 0.87f)).coerceIn(0f, 1f)
+                        val smoothOuter = outerFade * outerFade * (3f - 2f * outerFade)
+
+                        val rawDensity = (smoothOuter * (0.34f + 0.66f * lobeShape) * (0.48f + 0.96f * fbm) - 0.05f).coerceIn(0f, 1f)
+                        val alpha = (rawDensity * rawDensity * (3f - 2f * rawDensity) * 0.94f).coerceIn(0f, 1f)
+                        if (alpha < 0.004f) {
+                            pixels[dst] = 0
+                            continue
+                        }
+
+                        // Объёмные псевдонормали долей для направленного света фонарей и красного отсвета стопов
+                        val nxLobe = ((dx * 0.62f + (n2 - 0.5f) * 0.55f + (n3 - 0.5f) * 0.25f) * 0.5f + 0.5f).coerceIn(0f, 1f)
+                        val nyLobe = ((-dy * 0.62f + (n1 - 0.5f) * 0.50f + (n3 - 0.5f) * 0.25f) * 0.5f + 0.5f).coerceIn(0f, 1f)
+                        val coreDepth = (0.52f + 0.48f * fbm * (0.75f + 0.25f * (1f - dy * 0.5f))).coerceIn(0.35f, 1f)
+
+                        pixels[dst] = Color.argb(
+                            (alpha * 255f).toInt().coerceIn(0, 255),
+                            (nxLobe * 255f).toInt().coerceIn(0, 255),
+                            (nyLobe * 255f).toInt().coerceIn(0, 255),
+                            (coreDepth * 255f).toInt().coerceIn(0, 255)
+                        )
+                    }
                 }
-                val n1 = tileableNoise(u, v, 4, 4, 601)
-                val n2 = tileableNoise(u, v, 9, 9, 613)
-                val n3 = tileableNoise(u, v, 20, 20, 631)
-                val fbm = n1 * 0.52f + n2 * 0.32f + n3 * 0.16f
-
-                val edge = (1f - (r / 0.95f)).coerceIn(0f, 1f)
-                val radial = edge * edge * (3f - 2f * edge)
-                val cloud = (radial * (0.45f + 0.85f * fbm) - 0.08f).coerceIn(0f, 1f)
-                val alpha = (cloud * cloud * (3f - 2f * cloud) * 0.92f).coerceIn(0f, 1f)
-
-                val shade = (0.76f + 0.24f * (1f - dy * 0.45f) * (0.65f + 0.35f * fbm)).coerceIn(0.55f, 1.0f)
-                val c = (shade * 255f).toInt().coerceIn(0, 255)
-                pixels[y * sz + x] = Color.argb((alpha * 255f).toInt(), c, c, (min(1f, shade * 1.03f) * 255f).toInt())
             }
         }
         bmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
