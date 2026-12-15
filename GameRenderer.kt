@@ -943,23 +943,31 @@ float cookTorranceModel(float ndh, float ndv, float ndl, float rough) {
 // Чистая тёмная ночная карта окружения БЕЗ фальшивых белых полос сверху (блики идут от реальных фонарей и вывесок!)
 vec3 sampleMidnightEnv(vec3 refl, vec3 worldPos, int tier, float tunnelFac) {
     float ry = refl.y;
-    vec3 skyZen = vec3(0.002, 0.004, 0.012);
-    vec3 skyHor = vec3(0.012, 0.016, 0.026);
-    vec3 roadBounce = vec3(0.010, 0.009, 0.008);
+    vec3 skyZen = vec3(0.008, 0.014, 0.032);
+    vec3 skyHor = vec3(0.048, 0.058, 0.088);
+    vec3 roadBounce = vec3(0.016, 0.015, 0.018);
     vec3 env = (ry >= 0.0)
-        ? mix(skyHor, skyZen, pow(ry, 0.50))
-        : mix(skyHor * 0.50, roadBounce, clamp(-ry * 2.8, 0.0, 1.0));
+        ? mix(skyHor, skyZen, pow(ry, 0.46))
+        : mix(skyHor * 0.45, roadBounce, clamp(-ry * 2.8, 0.0, 1.0));
 
-    if (tier == 0) return env;
-
-    // Очень деликатный силуэт ночных огней города строго вдоль линии горизонта (на бортах и стёклах)
+    // Живые ночные отражения эстакады и огней Токио на лаке кузова, дисках и стёклах на всех уровнях (включая LOW!)
     float az = atan(refl.z, refl.x + 0.0001);
-    float horBand = exp(-abs(ry - 0.05) * 22.0);
+    float horBand = exp(-abs(ry - 0.06) * 14.0);
+    float softCity = 0.08 + 0.06 * sin(az * 6.0 + worldPos.z * 0.03);
+    vec3 cityCol = mix(vec3(0.86, 0.62, 0.34), vec3(0.42, 0.62, 0.92), 0.5 + 0.5 * sin(az * 7.0));
+    if (tier == 0) {
+        env += cityCol * horBand * softCity * (1.0 - tunnelFac * 0.85);
+        float overSoft = exp(-abs(ry - 0.52) * 7.0) * (0.5 + 0.5 * sin(worldPos.x * 0.18 + worldPos.z * 0.18 + refl.x * 2.5));
+        env += vec3(0.18, 0.16, 0.13) * overSoft;
+        return env;
+    }
+
     float winGrid = pow(0.5 + 0.5 * sin(az * 42.0 + worldPos.x * 0.04), 6.0) *
                     pow(0.5 + 0.5 * sin(ry * 90.0), 3.0);
-    vec3 cityCol = mix(vec3(0.68, 0.46, 0.22), vec3(0.38, 0.54, 0.78), 0.5 + 0.5 * sin(az * 9.0));
-    float gain = (tier >= 3) ? 0.22 : 0.12;
-    env += cityCol * horBand * (0.04 + gain * winGrid) * (1.0 - tunnelFac * 0.85);
+    float gain = (tier >= 3) ? 0.30 : 0.18;
+    env += cityCol * horBand * (softCity + gain * winGrid) * (1.0 - tunnelFac * 0.85);
+    float lampBand = exp(-abs(ry - 0.50) * 8.0) * pow(0.5 + 0.5 * sin(worldPos.x * 0.22 + worldPos.z * 0.22 + refl.x * 3.0), 6.0);
+    env += vec3(0.36, 0.30, 0.22) * lampBand * (1.0 - tunnelFac * 0.5);
 
     // В тоннеле — приглушённые верхние LED-полосы только при tunnelFac > 0
     if (tunnelFac > 0.05) {
@@ -1140,13 +1148,15 @@ void main() {
                    + propHeadlightBeam(vWorld, n, uHeadR, uHeadDir, uHeadLeft);
         diffLight += vec3(0.95, 0.97, 1.0) * hSum * 2.25;
     } else {
-        // Лёгкий естественный отсвет красных стоп-сигналов на задней кромке бампера/крышки багажника
-        vec3 toT = uTailPos - vWorld;
-        float dt2 = dot(toT, toT);
-        if (dt2 < 5.5) {
-            float tAtt = 1.0 / (1.0 + dt2 * 2.4);
-            vec3 tDir = toT * inversesqrt(max(dt2, 0.02));
-            diffLight += vec3(1.0, 0.04, 0.02) * max(dot(n, tDir), 0.0) * tAtt * mix(0.18, 0.55, uBrake);
+        // Лёгкий естественный отсвет красных стоп-сигналов строго на непрозрачном кузове (никогда на стёклах!)
+        if (uAlphaMode != 2) {
+            vec3 toT = uTailPos - vWorld;
+            float dt2 = dot(toT, toT);
+            if (dt2 < 5.5) {
+                float tAtt = 1.0 / (1.0 + dt2 * 2.4);
+                vec3 tDir = toT * inversesqrt(max(dt2, 0.02));
+                diffLight += vec3(1.0, 0.04, 0.02) * max(dot(n, tDir), 0.0) * tAtt * mix(0.18, 0.55, uBrake);
+            }
         }
         // Тончайший тёмно-синий контур силуэта от ночного неба для читаемости машины в самых тёмных переулках
         float rim = pow(1.0 - ndv, 4.5) * max(0.0, n.y * 0.6 + 0.4) * openSky;

@@ -1,6 +1,10 @@
 package com.example.shutoku
 
 import android.content.res.AssetManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -78,22 +82,23 @@ class CarAssembly private constructor(
             val revLevel = if (reversing) 1.85f else 0.0f
             setGroupEmissive(reverseLightsGroup, revLevel, 0.96f, 0.95f, 0.90f)
         } else {
-            val headLevel = if (headlightsOn) 1.55f else 0.0f
-            setGroupEmissive(headlightsGroup, headLevel, 0.94f, 0.97f, 1.0f)
+            // Toyota Supra MK4 A80: точечные ксеноновые линзы (без заливки всего корпуса фары!) и рубиновые секции стопов
+            val headLevel = if (headlightsOn) 1.35f else 0.0f
+            setGroupEmissive(headlightsGroup, headLevel, 0.92f, 0.96f, 1.0f)
 
             val tailLevel = when {
-                braking -> 2.25f
-                headlightsOn -> 0.95f
+                braking -> 1.55f
+                headlightsOn -> 0.42f
                 else -> 0.0f
             }
-            setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.045f, 0.020f)
+            setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.042f, 0.018f)
 
             val brakeLevel = when {
-                braking -> 2.45f
-                headlightsOn -> 0.72f
+                braking -> 1.75f
+                headlightsOn -> 0.50f
                 else -> 0.0f
             }
-            setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.036f, 0.015f)
+            setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.038f, 0.016f)
         }
 
         rootNode.updateWorldMatrices(null, false)
@@ -514,8 +519,29 @@ class CarAssembly private constructor(
         }
 
         // =========================================================================
-        // 2. TOYOTA SUPRA MK4 A80 (toyota_supra_mk4_a80.glb)
+        // 2. TOYOTA SUPRA MK4 A80 (toyota_supra_mk4_a80.glb) — v2.5 Visual Overhaul
+        //    - Сплошной капот в цвет кузова Midnight Purple Metallic (без прозрачной дыры!)
+        //    - Разделение передних фар по реальной яркости текстуры: чёрный корпус + хром-кольца + ксенон-линзы
+        //    - Разделение задних фонарей: чёрная маска + хром-ободки + рубиновые секции без пересвета
+        //    - Чистые тёмные стёкла кабины (убраны дублирующие *GlassInside, 0 красных артефактов!)
+        //    - Видимые двухтоновые диски (полированная хром-полка + серебристые спицы), стальные роторы и красные суппорты
         // =========================================================================
+        private fun sampleTextureLuma(bmp: Bitmap?, u: Float, v: Float): Float {
+            if (bmp == null) return 0.5f
+            val w = bmp.width
+            val h = bmp.height
+            if (w <= 0 || h <= 0) return 0.5f
+            val uu = u - floor(u)
+            val vv = v - floor(v)
+            val px = (uu * (w - 1)).toInt().coerceIn(0, w - 1)
+            val py = (vv * (h - 1)).toInt().coerceIn(0, h - 1)
+            val argb = bmp.getPixel(px, py)
+            val r = (argb ushr 16) and 0xFF
+            val g = (argb ushr 8) and 0xFF
+            val b = argb and 0xFF
+            return (r + g + b) / (3f * 255f)
+        }
+
         private fun buildToyotaSupra(model: ModelAsset, texManager: TextureManager): CarAssembly {
             val (glTexIds, ownedTexIds) = uploadUsedTextures(model, texManager)
             val runtimeMats = Array(model.materials.size) { idx ->
@@ -523,13 +549,47 @@ class CarAssembly private constructor(
             }
             val fallbackMat = MaterialRuntime("supra_fallback", texManager.whiteTexId, false)
 
+            // Единый эталонный материал кузова Midnight Purple Metallic под глубоким лаком (для кузова, дверей и капота!)
+            val supraBodyPaintMat = runtimeMats.firstOrNull { it.name.equals("Paint", ignoreCase = true) }
+                ?: MaterialRuntime(
+                    name = "supra_body_paint",
+                    textureId = texManager.whiteTexId,
+                    hasTexture = false,
+                    baseColor = floatArrayOf(0.22f, 0.115f, 0.36f),
+                    opacity = 1f,
+                    metallic = 0.28f,
+                    roughness = 0.13f,
+                    clearcoat = 0.96f,
+                    alphaMode = AlphaMode.OPAQUE,
+                    doubleSided = true,
+                    ignoreTextureAlpha = true
+                )
+
+            // Изолированный чистый материал тонированных стёкол кабины (лобовое, двери, заднее стекло) — 0% свечения!
+            val supraCabinGlassMat = MaterialRuntime(
+                name = "supra_cabin_glass_clean",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.010f, 0.014f, 0.024f),
+                opacity = 0.74f,
+                metallic = 0.04f,
+                roughness = 0.05f,
+                clearcoat = 0.94f,
+                emissiveColor = floatArrayOf(0f, 0f, 0f),
+                emissiveStrength = 0f,
+                alphaMode = AlphaMode.BLEND,
+                doubleSided = true,
+                ignoreTextureAlpha = true
+            )
+
+            // Прозрачные поликарбонатные колпаки передних фар и внешние линзы задних фонарей (0% свечения!)
             val supraHeadlightLensMat = MaterialRuntime(
                 name = "supra_headlight_lens_clear",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.84f, 0.90f, 0.98f),
-                opacity = 0.20f,
-                metallic = 0.06f,
+                baseColor = floatArrayOf(0.78f, 0.85f, 0.94f),
+                opacity = 0.18f,
+                metallic = 0.05f,
                 roughness = 0.04f,
                 clearcoat = 0.95f,
                 alphaMode = AlphaMode.BLEND,
@@ -540,8 +600,8 @@ class CarAssembly private constructor(
                 name = "supra_taillight_lens_clear",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.75f, 0.78f, 0.84f),
-                opacity = 0.22f,
+                baseColor = floatArrayOf(0.68f, 0.72f, 0.78f),
+                opacity = 0.20f,
                 metallic = 0.05f,
                 roughness = 0.04f,
                 clearcoat = 0.95f,
@@ -549,6 +609,151 @@ class CarAssembly private constructor(
                 doubleSided = true,
                 ignoreTextureAlpha = true
             )
+
+            // Детализированные материалы внутренней оптики Supra MK4 (без заливки всего корпуса!)
+            val lightHousingDarkMat = MaterialRuntime(
+                name = "supra_light_housing_black",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.045f, 0.048f, 0.056f),
+                opacity = 1f,
+                metallic = 0.24f,
+                roughness = 0.34f,
+                clearcoat = 0.45f,
+                alphaMode = AlphaMode.OPAQUE,
+                doubleSided = true,
+                ignoreTextureAlpha = true
+            )
+            val lightChromeBezelMat = MaterialRuntime(
+                name = "supra_light_chrome_reflector",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.84f, 0.87f, 0.92f),
+                opacity = 1f,
+                metallic = 0.78f,
+                roughness = 0.14f,
+                clearcoat = 0.75f,
+                emissiveColor = floatArrayOf(0.08f, 0.09f, 0.11f),
+                emissiveStrength = 1.0f,
+                alphaMode = AlphaMode.OPAQUE,
+                doubleSided = true,
+                ignoreTextureAlpha = true
+            )
+            val lightRearChromeMat = MaterialRuntime(
+                name = "supra_rear_light_chrome",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.76f, 0.78f, 0.82f),
+                opacity = 1f,
+                metallic = 0.76f,
+                roughness = 0.16f,
+                clearcoat = 0.65f,
+                alphaMode = AlphaMode.OPAQUE,
+                doubleSided = true,
+                ignoreTextureAlpha = true
+            )
+            val xenonBulbMat = MaterialRuntime(
+                name = "supra_xenon_projector_bulb",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.95f, 0.97f, 1.0f),
+                opacity = 1f,
+                metallic = 0.12f,
+                roughness = 0.10f,
+                clearcoat = 0.90f,
+                alphaMode = AlphaMode.OPAQUE,
+                doubleSided = true,
+                ignoreTextureAlpha = true
+            )
+            val bumperSignalAmberMat = MaterialRuntime(
+                name = "supra_bumper_signal_amber",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.92f, 0.56f, 0.16f),
+                opacity = 1f,
+                metallic = 0.16f,
+                roughness = 0.18f,
+                clearcoat = 0.80f,
+                emissiveColor = floatArrayOf(0.45f, 0.24f, 0.05f),
+                emissiveStrength = 1.0f,
+                alphaMode = AlphaMode.OPAQUE,
+                doubleSided = true,
+                ignoreTextureAlpha = true
+            )
+
+            // Двухтоновые колёсные диски, стальные тормозные роторы, красные суппорты Brembo и матовая резина
+            val rimLipChromeMat = MaterialRuntime(
+                name = "supra_rim_polished_lip",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.88f, 0.90f, 0.94f),
+                opacity = 1f,
+                metallic = 0.62f,
+                roughness = 0.14f,
+                clearcoat = 0.72f,
+                alphaMode = AlphaMode.OPAQUE,
+                doubleSided = true,
+                ignoreTextureAlpha = true
+            )
+            val rimSpokeAlloyMat = MaterialRuntime(
+                name = "supra_rim_brushed_spokes",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.62f, 0.65f, 0.72f),
+                opacity = 1f,
+                metallic = 0.52f,
+                roughness = 0.20f,
+                clearcoat = 0.48f,
+                alphaMode = AlphaMode.OPAQUE,
+                doubleSided = true,
+                ignoreTextureAlpha = true
+            )
+            val brakeRotorMat = MaterialRuntime(
+                name = "supra_brake_rotor_steel",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.56f, 0.58f, 0.63f),
+                opacity = 1f,
+                metallic = 0.56f,
+                roughness = 0.28f,
+                clearcoat = 0.18f,
+                alphaMode = AlphaMode.OPAQUE,
+                doubleSided = true,
+                ignoreTextureAlpha = true
+            )
+            val brakeCaliperRedMat = MaterialRuntime(
+                name = "supra_brake_caliper_red",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.78f, 0.11f, 0.08f),
+                opacity = 1f,
+                metallic = 0.36f,
+                roughness = 0.20f,
+                clearcoat = 0.75f,
+                alphaMode = AlphaMode.OPAQUE,
+                doubleSided = true,
+                ignoreTextureAlpha = true
+            )
+            val tireRubberMat = MaterialRuntime(
+                name = "supra_tire_rubber_matte",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.068f, 0.070f, 0.076f),
+                opacity = 1f,
+                metallic = 0.0f,
+                roughness = 0.90f,
+                clearcoat = 0.0f,
+                alphaMode = AlphaMode.OPAQUE,
+                doubleSided = true,
+                ignoreTextureAlpha = true
+            )
+
+            // Декодируем LightD_baseColor.png во временный Bitmap, чтобы точно отделить линзы ламп от чёрного корпуса
+            val lightDMatDef = model.materials.firstOrNull { it.name.equals("LightD", ignoreCase = true) }
+            val lightDBmp: Bitmap? = if (lightDMatDef != null && lightDMatDef.baseColorImageIndex in model.images.indices) {
+                val imgBytes = model.images[lightDMatDef.baseColorImageIndex].bytes
+                if (imgBytes.isNotEmpty()) BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.size) else null
+            } else null
 
             val normMat = floatArrayOf(
                 1f, 0f, 0f, 0f,
@@ -571,90 +776,189 @@ class CarAssembly private constructor(
                 SupraWheelCorner(WheelId.RR, -SUPRA_REAR_CAMBER_DEG)
             )
 
-            for (nodeData in model.nodes) {
-                if (nodeData.primitives.isEmpty()) continue
-                val worldM = model.computeWorldMatrix(nodeData.index)
-                val carM = MeshGeometryUtils.mulMat4(normMat, worldM)
-                val upper = nodeData.name.uppercase()
-                val parentUpper = if (nodeData.parentIndex in model.nodes.indices) {
-                    model.nodes[nodeData.parentIndex].name.uppercase()
-                } else ""
+            try {
+                for (nodeData in model.nodes) {
+                    if (nodeData.primitives.isEmpty()) continue
+                    val worldM = model.computeWorldMatrix(nodeData.index)
+                    val carM = MeshGeometryUtils.mulMat4(normMat, worldM)
+                    val upper = nodeData.name.uppercase()
+                    val parentUpper = if (nodeData.parentIndex in model.nodes.indices) {
+                        model.nodes[nodeData.parentIndex].name.uppercase()
+                    } else ""
 
-                val wheelCorner = when {
-                    parentUpper == "WHEEL_FL" || parentUpper == "CALIPER_FL" || upper.startsWith("WHEEL_FL") || upper.startsWith("CALIPER_FL") -> WheelId.FL
-                    parentUpper == "WHEEL_FR" || parentUpper == "CALIPER_FR" || upper.startsWith("WHEEL_FR") || upper.startsWith("CALIPER_FR") -> WheelId.FR
-                    parentUpper == "WHEEL_RL" || parentUpper == "CALIPER_RL" || upper.startsWith("WHEEL_RL") || upper.startsWith("CALIPER_RL") -> WheelId.RL
-                    parentUpper == "WHEEL_RR" || parentUpper == "CALIPER_RR" || upper.startsWith("WHEEL_RR") || upper.startsWith("CALIPER_RR") -> WheelId.RR
-                    else -> null
-                }
-
-                if (wheelCorner != null) {
-                    val bucket = corners[wheelCorner.index]
-                    for (prim in nodeData.primitives) {
-                        val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
-                        val mat = runtimeMats.getOrNull(baked.materialIndex) ?: fallbackMat
-                        when {
-                            upper.contains("CALIPER") -> bucket.caliperPrims.add(Pair(baked, mat))
-                            upper.contains("WHEEL2A") -> bucket.tirePrims.add(Pair(baked, mat))
-                            upper.contains("DISK2") -> bucket.rotorPrims.add(Pair(baked, mat))
-                            else -> bucket.rimPrims.add(Pair(baked, mat))
-                        }
+                    // 1. Все 4 группы колёс (WHEEL_FL/FR/RL/RR) и 4 суппорта (CALIPER_*)
+                    val wheelCorner = when {
+                        parentUpper == "WHEEL_FL" || parentUpper == "CALIPER_FL" || upper.startsWith("WHEEL_FL") || upper.startsWith("CALIPER_FL") -> WheelId.FL
+                        parentUpper == "WHEEL_FR" || parentUpper == "CALIPER_FR" || upper.startsWith("WHEEL_FR") || upper.startsWith("CALIPER_FR") -> WheelId.FR
+                        parentUpper == "WHEEL_RL" || parentUpper == "CALIPER_RL" || upper.startsWith("WHEEL_RL") || upper.startsWith("CALIPER_RL") -> WheelId.RL
+                        parentUpper == "WHEEL_RR" || parentUpper == "CALIPER_RR" || upper.startsWith("WHEEL_RR") || upper.startsWith("CALIPER_RR") -> WheelId.RR
+                        else -> null
                     }
-                    continue
-                }
 
-                if (parentUpper == "LIGHT" || upper.startsWith("LIGHT_LIGHTD")) {
-                    for (prim in nodeData.primitives) {
-                        val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
-                        val mat = runtimeMats.getOrNull(baked.materialIndex) ?: fallbackMat
-                        val (frontL, rearL) = MeshGeometryUtils.splitPrimitiveByZ(baked, 0f)
-                        if (frontL != null) {
-                            val fn = headlightsGroup.addChild(SceneNode("supra_headlights_core"))
-                            fn.addPart(IndexedMesh(frontL.vertices, frontL.indices), mat)
-                        }
-                        if (rearL != null) {
-                            val rn = taillightsGroup.addChild(SceneNode("supra_taillights_core"))
-                            rn.addPart(IndexedMesh(rearL.vertices, rearL.indices), mat)
-                        }
-                    }
-                    continue
-                }
-
-                if (upper == "GLASSS_GLASSMTL.002_0") {
-                    for (prim in nodeData.primitives) {
-                        val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
-                        val mat = runtimeMats.getOrNull(baked.materialIndex) ?: fallbackMat
-                        val (headLens, nonHead) = MeshGeometryUtils.splitPrimitiveByZ(baked, 1.35f)
-                        if (headLens != null) {
-                            val hn = headlightsGroup.addChild(SceneNode("supra_headlight_lens"))
-                            hn.addPart(IndexedMesh(headLens.vertices, headLens.indices), supraHeadlightLensMat)
-                        }
-                        if (nonHead != null) {
-                            val (cabGlass, tailLens) = MeshGeometryUtils.splitPrimitiveByZ(nonHead, -1.50f)
-                            if (cabGlass != null) {
-                                val cn = chassisGroup.addChild(SceneNode("supra_cabin_glass"))
-                                cn.addPart(IndexedMesh(cabGlass.vertices, cabGlass.indices), mat)
-                            }
-                            if (tailLens != null) {
-                                val tn = chassisGroup.addChild(SceneNode("supra_taillight_lens"))
-                                tn.addPart(IndexedMesh(tailLens.vertices, tailLens.indices), supraTaillightLensMat)
+                    if (wheelCorner != null) {
+                        val bucket = corners[wheelCorner.index]
+                        for (prim in nodeData.primitives) {
+                            val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
+                            when {
+                                upper.contains("CALIPER") -> bucket.caliperPrims.add(Pair(baked, brakeCaliperRedMat))
+                                upper.contains("WHEEL2A") -> bucket.tirePrims.add(Pair(baked, tireRubberMat))
+                                upper.contains("DISK2") -> bucket.rotorPrims.add(Pair(baked, brakeRotorMat))
+                                else -> bucket.rimPrims.add(Pair(baked, rimSpokeAlloyMat))
                             }
                         }
+                        continue
                     }
-                    continue
-                }
 
-                for (prim in nodeData.primitives) {
-                    val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
-                    val mat = runtimeMats.getOrNull(baked.materialIndex) ?: fallbackMat
-                    val targetGroup = when {
-                        upper.contains("TRUNKLIGHT") || upper.contains("GLASS_INSIDE_GLASSRED") -> brakeLightsGroup
-                        upper.contains("GLASSS_GLASSRED") -> taillightsGroup
-                        else -> chassisGroup
+                    // 2. Пропускаем дублирующие внутренние слои стёкол (*GlassInside / GLASS_INSIDE_GlassMtl),
+                    //    чтобы исключить двойной блендинг и Z-конфликты на боковых и заднем окнах!
+                    if (upper.contains("GLASSINSIDE") || upper == "GLASS_INSIDE_GLASSMTL.002_0") {
+                        continue
                     }
-                    val sn = targetGroup.addChild(SceneNode(nodeData.name))
-                    sn.addPart(IndexedMesh(baked.vertices, baked.indices), mat)
+
+                    // 3. Капот HoodCarbon1_GlassMtl_0 -> сплошной глянцевый капот в цвет кузова (без дыры!)
+                    if (parentUpper == "HOODCARBON1" || upper.startsWith("HOODCARBON1")) {
+                        for (prim in nodeData.primitives) {
+                            val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
+                            val hn = chassisGroup.addChild(SceneNode("supra_hood_center_paint"))
+                            hn.addPart(IndexedMesh(baked.vertices, baked.indices), supraBodyPaintMat)
+                        }
+                        continue
+                    }
+
+                    // 4. Внутренняя оптика LIGHT_LightD_0: точное разделение на чёрный корпус, хром-отражатели,
+                    //    ксеноновые линзы фар и нижние габариты бампера (0 белых наклеек!)
+                    if (parentUpper == "LIGHT" || upper.startsWith("LIGHT_LIGHTD")) {
+                        for (prim in nodeData.primitives) {
+                            val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
+                            val (frontAll, rearAll) = MeshGeometryUtils.splitPrimitiveByZ(baked, 0f)
+                            if (frontAll != null) {
+                                val (mainHead, bumperSig) = MeshGeometryUtils.splitPrimitiveByPredicate(frontAll) { _, cy, _ -> cy > 0.48f }
+                                if (mainHead != null) {
+                                    val (xenonBulbs, headNonBulb) = MeshGeometryUtils.splitPrimitiveByPosUvPredicate(mainHead) { _, _, _, cu, cv ->
+                                        sampleTextureLuma(lightDBmp, cu, cv) >= 0.36f
+                                    }
+                                    if (xenonBulbs != null) {
+                                        val bn = headlightsGroup.addChild(SceneNode("supra_xenon_bulbs"))
+                                        bn.addPart(IndexedMesh(xenonBulbs.vertices, xenonBulbs.indices), xenonBulbMat)
+                                    }
+                                    if (headNonBulb != null) {
+                                        val (chromeRings, darkHousing) = MeshGeometryUtils.splitPrimitiveByPosUvPredicate(headNonBulb) { _, _, _, cu, cv ->
+                                            sampleTextureLuma(lightDBmp, cu, cv) >= 0.19f
+                                        }
+                                        if (chromeRings != null) {
+                                            val rn = chassisGroup.addChild(SceneNode("supra_headlight_chrome"))
+                                            rn.addPart(IndexedMesh(chromeRings.vertices, chromeRings.indices), lightChromeBezelMat)
+                                        }
+                                        if (darkHousing != null) {
+                                            val dn = chassisGroup.addChild(SceneNode("supra_headlight_housing"))
+                                            dn.addPart(IndexedMesh(darkHousing.vertices, darkHousing.indices), lightHousingDarkMat)
+                                        }
+                                    }
+                                }
+                                if (bumperSig != null) {
+                                    val (sigLens, sigHouse) = MeshGeometryUtils.splitPrimitiveByPosUvPredicate(bumperSig) { _, _, _, cu, cv ->
+                                        sampleTextureLuma(lightDBmp, cu, cv) >= 0.25f
+                                    }
+                                    if (sigLens != null) {
+                                        val sn = chassisGroup.addChild(SceneNode("supra_front_bumper_signals"))
+                                        sn.addPart(IndexedMesh(sigLens.vertices, sigLens.indices), bumperSignalAmberMat)
+                                    }
+                                    if (sigHouse != null) {
+                                        val sh = chassisGroup.addChild(SceneNode("supra_front_bumper_sig_housing"))
+                                        sh.addPart(IndexedMesh(sigHouse.vertices, sigHouse.indices), lightHousingDarkMat)
+                                    }
+                                }
+                            }
+                            if (rearAll != null) {
+                                val (rearChrome, rearHousing) = MeshGeometryUtils.splitPrimitiveByPosUvPredicate(rearAll) { _, _, _, cu, cv ->
+                                    sampleTextureLuma(lightDBmp, cu, cv) >= 0.19f
+                                }
+                                if (rearChrome != null) {
+                                    val rc = chassisGroup.addChild(SceneNode("supra_taillight_chrome"))
+                                    rc.addPart(IndexedMesh(rearChrome.vertices, rearChrome.indices), lightRearChromeMat)
+                                }
+                                if (rearHousing != null) {
+                                    val rh = chassisGroup.addChild(SceneNode("supra_taillight_housing"))
+                                    rh.addPart(IndexedMesh(rearHousing.vertices, rearHousing.indices), lightHousingDarkMat)
+                                }
+                            }
+                        }
+                        continue
+                    }
+
+                    // 5. Внешние стёкла GLASSS_GlassMtl.002_0 -> 3 чистые зоны (линзы фар, лобовое, линзы задних фонарей)
+                    if (upper == "GLASSS_GLASSMTL.002_0") {
+                        for (prim in nodeData.primitives) {
+                            val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
+                            val (headLens, nonHead) = MeshGeometryUtils.splitPrimitiveByZ(baked, 1.35f)
+                            if (headLens != null) {
+                                val hn = chassisGroup.addChild(SceneNode("supra_headlight_lens"))
+                                hn.addPart(IndexedMesh(headLens.vertices, headLens.indices), supraHeadlightLensMat)
+                            }
+                            if (nonHead != null) {
+                                val (cabGlass, tailLens) = MeshGeometryUtils.splitPrimitiveByZ(nonHead, -1.50f)
+                                if (cabGlass != null) {
+                                    val cn = chassisGroup.addChild(SceneNode("supra_windshield_glass"))
+                                    cn.addPart(IndexedMesh(cabGlass.vertices, cabGlass.indices), supraCabinGlassMat)
+                                }
+                                if (tailLens != null) {
+                                    val tn = chassisGroup.addChild(SceneNode("supra_taillight_lens"))
+                                    tn.addPart(IndexedMesh(tailLens.vertices, tailLens.indices), supraTaillightLensMat)
+                                }
+                            }
+                        }
+                        continue
+                    }
+
+                    // 6. Заднее стекло багажника TrunkGlass -> отделяем само стекло (Z > -1.90) от линзы 3-го стопа
+                    if (upper == "TRUNKGLASS_GLASSMTL.002_0") {
+                        for (prim in nodeData.primitives) {
+                            val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
+                            val (rearWindow, thirdLens) = MeshGeometryUtils.splitPrimitiveByZ(baked, -1.90f)
+                            if (rearWindow != null) {
+                                val rw = chassisGroup.addChild(SceneNode("supra_rear_hatch_glass"))
+                                rw.addPart(IndexedMesh(rearWindow.vertices, rearWindow.indices), supraCabinGlassMat)
+                            }
+                            if (thirdLens != null) {
+                                val tl = chassisGroup.addChild(SceneNode("supra_third_brake_lens"))
+                                tl.addPart(IndexedMesh(thirdLens.vertices, thirdLens.indices), supraTaillightLensMat)
+                            }
+                        }
+                        continue
+                    }
+
+                    // 7. Боковые стёкла дверей и стекло 3-го стопа — строго изолированный чистый материал без свечения
+                    if (upper == "DOORLGLASS_GLASSMTL.002_0" || upper == "DOORRGLASS_GLASSMTL.002_0") {
+                        for (prim in nodeData.primitives) {
+                            val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
+                            val dn = chassisGroup.addChild(SceneNode(nodeData.name))
+                            dn.addPart(IndexedMesh(baked.vertices, baked.indices), supraCabinGlassMat)
+                        }
+                        continue
+                    }
+                    if (upper == "TRUNKDUCKTAILGLASS_GLASSMTL.002_0") {
+                        for (prim in nodeData.primitives) {
+                            val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
+                            val dn = chassisGroup.addChild(SceneNode(nodeData.name))
+                            dn.addPart(IndexedMesh(baked.vertices, baked.indices), supraTaillightLensMat)
+                        }
+                        continue
+                    }
+
+                    // 8. Все остальные детали кузова, обвеса, карбона, салона, эмблем и рубиновых секций задних фонарей
+                    for (prim in nodeData.primitives) {
+                        val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
+                        val mat = runtimeMats.getOrNull(baked.materialIndex) ?: fallbackMat
+                        val targetGroup = when {
+                            upper.contains("TRUNKLIGHT") || upper.contains("GLASS_INSIDE_GLASSRED") -> brakeLightsGroup
+                            else -> chassisGroup
+                        }
+                        val sn = targetGroup.addChild(SceneNode(nodeData.name))
+                        sn.addPart(IndexedMesh(baked.vertices, baked.indices), mat)
+                    }
                 }
+            } finally {
+                lightDBmp?.recycle()
             }
 
             val finalRigs = Array(4) { idx ->
@@ -662,7 +966,7 @@ class CarAssembly private constructor(
                 if (bucket.tirePrims.isEmpty() || bucket.rimPrims.isEmpty()) {
                     throw IllegalStateException("Отсутствует меш шины или диска для колеса ${bucket.id} в toyota_supra_mk4_a80.glb")
                 }
-                buildSupraWheelRig(bucket).also { rootNode.addChild(it.mountNode) }
+                buildSupraWheelRig(bucket, rimLipChromeMat, rimSpokeAlloyMat).also { rootNode.addChild(it.mountNode) }
             }
 
             rootNode.updateWorldMatrices(null, true)
@@ -686,7 +990,11 @@ class CarAssembly private constructor(
             )
         }
 
-        private fun buildSupraWheelRig(bucket: SupraWheelCorner): WheelRig {
+        private fun buildSupraWheelRig(
+            bucket: SupraWheelCorner,
+            rimLipMat: MaterialRuntime,
+            rimSpokeMat: MaterialRuntime
+        ): WheelRig {
             val unTiltDeg = -bucket.camberDeg
             val radPos = Math.toRadians(bucket.camberDeg.toDouble())
             val cosP = cos(radPos).toFloat()
@@ -729,9 +1037,14 @@ class CarAssembly private constructor(
             val spinNode = knuckleNode.addChild(SceneNode("wheelSpin_${bucket.id.name}"))
             val rotorNode = spinNode.addChild(SceneNode("rotor_${bucket.id.name}"))
 
-            for ((rp, mat) in bucket.rimPrims) {
+            // Разделяем диск на полированную полку (r > 0.215 м) и серебристые спицы — 100% читаемая геометрия колёс!
+            for ((rp, _) in bucket.rimPrims) {
                 val c = MeshGeometryUtils.bakeGroundRotZAndRecenter(rp, 0f, unTiltDeg, hubUX, hubUY, hubUZ)
-                spinNode.addPart(IndexedMesh(c.vertices, c.indices), mat)
+                val (lipPart, spokePart) = MeshGeometryUtils.splitPrimitiveByPredicate(c) { _, cy, cz ->
+                    hypot(cy, cz) > 0.215f
+                }
+                if (lipPart != null) spinNode.addPart(IndexedMesh(lipPart.vertices, lipPart.indices), rimLipMat)
+                if (spokePart != null) spinNode.addPart(IndexedMesh(spokePart.vertices, spokePart.indices), rimSpokeMat)
             }
             for ((tp, mat) in bucket.tirePrims) {
                 val c = MeshGeometryUtils.bakeGroundRotZAndRecenter(tp, 0f, unTiltDeg, hubUX, hubUY, hubUZ)
@@ -772,100 +1085,78 @@ class CarAssembly private constructor(
 
             when {
                 lower == "paint" -> {
-                    mat.baseColor[0] = 0.095f; mat.baseColor[1] = 0.048f; mat.baseColor[2] = 0.148f
-                    mat.metallic = 0.22f; mat.roughness = 0.19f; mat.clearcoat = 0.86f
+                    // Сочный глянцевый Midnight Purple Metallic под лаком clearcoat (чёткие грани и блики при ночном свете!)
+                    mat.baseColor[0] = 0.22f; mat.baseColor[1] = 0.115f; mat.baseColor[2] = 0.36f
+                    mat.metallic = 0.28f; mat.roughness = 0.13f; mat.clearcoat = 0.96f
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
-                lower == "glassmtl" -> {
-                    mat.baseColor[0] = 0.022f; mat.baseColor[1] = 0.026f; mat.baseColor[2] = 0.036f
-                    mat.opacity = 0.42f; mat.metallic = 0.05f; mat.roughness = 0.04f; mat.clearcoat = 0.95f
-                    mat.alphaMode = AlphaMode.BLEND; mat.ignoreTextureAlpha = true
-                }
-                lower.startsWith("glassmtl") -> {
-                    mat.baseColor[0] = 0.014f; mat.baseColor[1] = 0.018f; mat.baseColor[2] = 0.028f
-                    mat.opacity = 0.56f; mat.metallic = 0.04f; mat.roughness = 0.04f; mat.clearcoat = 0.95f
-                    mat.alphaMode = AlphaMode.BLEND; mat.ignoreTextureAlpha = true
-                }
                 lower.startsWith("glassred") -> {
-                    mat.baseColor[0] = 0.90f; mat.baseColor[1] = 0.06f; mat.baseColor[2] = 0.04f
-                    mat.opacity = 0.82f; mat.metallic = 0.14f; mat.roughness = 0.14f; mat.clearcoat = 0.85f
-                    mat.emissiveColor[0] = 0.34f; mat.emissiveColor[1] = 0.024f; mat.emissiveColor[2] = 0.012f
-                    mat.emissiveStrength = 1.0f; mat.alphaMode = AlphaMode.BLEND; mat.ignoreTextureAlpha = true
+                    // Насыщенные рубиновые рассеиватели задних секций и боковых габаритов (без пересвета!)
+                    mat.baseColor[0] = 0.86f; mat.baseColor[1] = 0.045f; mat.baseColor[2] = 0.025f
+                    mat.opacity = 0.88f; mat.metallic = 0.14f; mat.roughness = 0.12f; mat.clearcoat = 0.90f
+                    mat.emissiveColor[0] = 0.28f; mat.emissiveColor[1] = 0.018f; mat.emissiveColor[2] = 0.008f
+                    mat.emissiveStrength = 1.0f; mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower.startsWith("glassamber") -> {
-                    mat.baseColor[0] = 0.94f; mat.baseColor[1] = 0.32f; mat.baseColor[2] = 0.02f
-                    mat.opacity = 0.78f; mat.metallic = 0.14f; mat.roughness = 0.14f; mat.clearcoat = 0.80f
-                    mat.emissiveColor[0] = 0.24f; mat.emissiveColor[1] = 0.08f; mat.emissiveColor[2] = 0.01f
-                    mat.emissiveStrength = 1.0f; mat.alphaMode = AlphaMode.BLEND; mat.ignoreTextureAlpha = true
+                    // Янтарные секции поворотников в задних фонарях
+                    mat.baseColor[0] = 0.88f; mat.baseColor[1] = 0.30f; mat.baseColor[2] = 0.02f
+                    mat.opacity = 0.85f; mat.metallic = 0.14f; mat.roughness = 0.14f; mat.clearcoat = 0.85f
+                    mat.emissiveColor[0] = 0.16f; mat.emissiveColor[1] = 0.055f; mat.emissiveColor[2] = 0.006f
+                    mat.emissiveStrength = 1.0f; mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "lightd" -> {
-                    mat.baseColor[0] = 0.96f; mat.baseColor[1] = 0.96f; mat.baseColor[2] = 0.98f
-                    mat.metallic = 0.32f; mat.roughness = 0.16f; mat.clearcoat = 0.80f
+                    // 3-й стоп-сигнал TrunkLight (основная оптика LIGHT_LightD_0 разделяется выше!)
+                    mat.baseColor[0] = 0.88f; mat.baseColor[1] = 0.06f; mat.baseColor[2] = 0.03f
+                    mat.hasTexture = false; mat.textureId = whiteTexId
+                    mat.metallic = 0.16f; mat.roughness = 0.14f; mat.clearcoat = 0.85f
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "license" -> {
                     mat.baseColor[0] = 0.92f; mat.baseColor[1] = 0.94f; mat.baseColor[2] = 0.94f
-                    mat.metallic = 0.25f; mat.roughness = 0.28f; mat.clearcoat = 0.20f
-                    mat.emissiveColor[0] = 0.94f; mat.emissiveColor[1] = 0.96f; mat.emissiveColor[2] = 1.0f
-                    mat.emissiveStrength = 0.22f
-                }
-                lower == "wheel2a" -> {
-                    mat.baseColor[0] = 0.48f; mat.baseColor[1] = 0.48f; mat.baseColor[2] = 0.50f
-                    mat.metallic = 0.0f; mat.roughness = 0.92f; mat.clearcoat = 0.0f
-                    mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
-                }
-                lower == "disk1" -> {
-                    mat.baseColor[0] = 0.86f; mat.baseColor[1] = 0.88f; mat.baseColor[2] = 0.92f
-                    mat.metallic = 0.88f; mat.roughness = 0.18f; mat.clearcoat = 0.45f
-                }
-                lower == "disk2" -> {
-                    mat.baseColor[0] = 0.70f; mat.baseColor[1] = 0.72f; mat.baseColor[2] = 0.76f
-                    mat.metallic = 0.84f; mat.roughness = 0.28f; mat.clearcoat = 0.15f
-                }
-                lower.contains("caliper") -> {
-                    mat.baseColor[0] = 0.68f; mat.baseColor[1] = 0.70f; mat.baseColor[2] = 0.74f
-                    mat.metallic = 0.86f; mat.roughness = 0.16f; mat.clearcoat = 0.65f
+                    mat.metallic = 0.22f; mat.roughness = 0.28f; mat.clearcoat = 0.22f
+                    mat.emissiveColor[0] = 0.92f; mat.emissiveColor[1] = 0.95f; mat.emissiveColor[2] = 1.0f
+                    mat.emissiveStrength = 0.20f
                 }
                 lower.startsWith("carbon") -> {
-                    mat.metallic = 0.22f; mat.roughness = 0.28f; mat.clearcoat = 0.62f
-                    if (!mat.hasTexture) {
-                        mat.baseColor[0] = max(0.06f, mat.baseColor[0])
-                        mat.baseColor[1] = max(0.06f, mat.baseColor[1])
-                        mat.baseColor[2] = max(0.07f, mat.baseColor[2])
+                    // Глянцевый карбоновый обвес (сплиттер, пороги, спойлер, диффузор) с читаемым плетением!
+                    if (mat.hasTexture) {
+                        mat.baseColor[0] = 1.65f; mat.baseColor[1] = 1.65f; mat.baseColor[2] = 1.72f
+                    } else {
+                        mat.baseColor[0] = max(0.08f, mat.baseColor[0])
+                        mat.baseColor[1] = max(0.085f, mat.baseColor[1])
+                        mat.baseColor[2] = max(0.095f, mat.baseColor[2])
                     }
+                    mat.metallic = 0.18f; mat.roughness = 0.22f; mat.clearcoat = 0.78f
                 }
                 lower == "enginea.002" -> {
-                    mat.metallic = 0.72f; mat.roughness = 0.24f; mat.clearcoat = 0.35f
+                    mat.metallic = 0.60f; mat.roughness = 0.24f; mat.clearcoat = 0.35f
                 }
                 lower == "mirror" -> {
-                    mat.baseColor[0] = 0.82f; mat.baseColor[1] = 0.84f; mat.baseColor[2] = 0.88f
-                    mat.metallic = 0.92f; mat.roughness = 0.10f; mat.clearcoat = 0.50f
+                    mat.baseColor[0] = 0.86f; mat.baseColor[1] = 0.88f; mat.baseColor[2] = 0.92f
+                    mat.metallic = 0.88f; mat.roughness = 0.09f; mat.clearcoat = 0.60f
                 }
                 lower == "badged" || lower == "manufacturerplated" -> {
-                    mat.metallic = 0.82f; mat.roughness = 0.18f; mat.clearcoat = 0.45f
+                    mat.metallic = 0.78f; mat.roughness = 0.18f; mat.clearcoat = 0.50f
                 }
                 lower.startsWith("grille") || lower.contains("hood3bgrille") -> {
-                    mat.metallic = max(0.18f, mat.metallic * 0.65f)
-                    mat.roughness = max(0.45f, mat.roughness)
-                    mat.clearcoat = 0.08f
+                    mat.baseColor[0] = 0.22f; mat.baseColor[1] = 0.23f; mat.baseColor[2] = 0.26f
+                    mat.metallic = 0.32f; mat.roughness = 0.38f; mat.clearcoat = 0.15f
                 }
                 lower.startsWith("interior") -> {
                     if (!mat.hasTexture) {
-                        mat.baseColor[0] = max(0.048f, mat.baseColor[0])
-                        mat.baseColor[1] = max(0.048f, mat.baseColor[1])
-                        mat.baseColor[2] = max(0.055f, mat.baseColor[2])
+                        mat.baseColor[0] = 0.055f; mat.baseColor[1] = 0.056f; mat.baseColor[2] = 0.064f
                     }
-                    mat.metallic = 0.05f; mat.roughness = 0.68f; mat.clearcoat = 0.05f
+                    mat.metallic = 0.05f; mat.roughness = 0.68f; mat.clearcoat = 0.04f
                 }
                 lower.startsWith("base") || lower.startsWith("coloured") || lower.startsWith("material.") -> {
                     if (!mat.hasTexture) {
-                        mat.baseColor[0] = max(0.045f, mat.baseColor[0])
-                        mat.baseColor[1] = max(0.045f, mat.baseColor[1])
-                        mat.baseColor[2] = max(0.052f, mat.baseColor[2])
+                        mat.baseColor[0] = max(0.06f, mat.baseColor[0])
+                        mat.baseColor[1] = max(0.062f, mat.baseColor[1])
+                        mat.baseColor[2] = max(0.072f, mat.baseColor[2])
                     }
-                    mat.metallic = max(0.10f, mat.metallic * 0.6f)
-                    mat.roughness = max(0.32f, mat.roughness)
-                    mat.clearcoat = 0.22f
+                    mat.metallic = max(0.16f, mat.metallic * 0.55f)
+                    mat.roughness = max(0.28f, mat.roughness)
+                    mat.clearcoat = 0.32f
                 }
             }
             return mat
