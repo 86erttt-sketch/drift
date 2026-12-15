@@ -294,6 +294,7 @@ class Car(private val track: Track) {
     fun applyCarSpec(spec: CarSpec) {
         hullLocalX = spec.hullLocalX.copyOf()
         hullLocalZ = spec.hullLocalZ.copyOf()
+        physics.applyProfile(spec.physicsProfile)
         physics.applyUnderbodyBounds(spec.underbodyLocalX, spec.underbodyLocalY, spec.underbodyLocalZ)
     }
 

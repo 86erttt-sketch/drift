@@ -36,7 +36,8 @@ data class CarSpec(
     val underbodyLocalZ: FloatArray,
     val chaseCamDist: Float,
     val garageCamDist: Float,
-    val wheelCamFocusZ: Float
+    val wheelCamFocusZ: Float,
+    val physicsProfile: VehiclePhysicsProfile
 )
 
 object CarCatalog {
@@ -72,19 +73,20 @@ object CarCatalog {
         underbodyLocalZ = floatArrayOf(2.42f, 2.42f, 1.34f, 1.34f, -1.34f, -1.34f, -2.30f, -2.30f),
         chaseCamDist = 6.55f,
         garageCamDist = 5.45f,
-        wheelCamFocusZ = 1.34f
+        wheelCamFocusZ = 1.34f,
+        physicsProfile = VehiclePhysicsProfiles.SKYLINE_R34
     )
 
     val TOYOTA_SUPRA = CarSpec(
         id = CarId.TOYOTA_SUPRA,
         displayName = "TOYOTA SUPRA MK4 A80",
-        subtitle = "RZ Twin-Turbo • Widebody",
-        engineSpec = "3.0L 2JZ-GTE Twin-Turbo I6",
+        subtitle = "RZ 6MT • 2JZ-GTE Torsen LSD",
+        engineSpec = "3.0L 2JZ-GTE Sequential Twin-Turbo I6",
         year = 1997,
-        driveLabel = "RWD",
+        driveLabel = "RWD TORSEN",
         powerHp = 445,
-        torqueNm = 665,
-        weightKg = 1545,
+        torqueNm = 615,
+        weightKg = 1510,
         assetPaths = arrayOf(
             "toyota_supra_mk4_a80.glb",
             "models/toyota_supra_mk4_a80.glb"
@@ -105,7 +107,8 @@ object CarCatalog {
         underbodyLocalZ = floatArrayOf(2.22f, 2.22f, 1.26f, 1.26f, -1.26f, -1.26f, -2.18f, -2.18f),
         chaseCamDist = 6.40f,
         garageCamDist = 5.30f,
-        wheelCamFocusZ = 1.26f
+        wheelCamFocusZ = 1.26f,
+        physicsProfile = VehiclePhysicsProfiles.TOYOTA_SUPRA_MK4_RZ
     )
 
     val ALL: Array<CarSpec> = arrayOf(SKYLINE_R34, TOYOTA_SUPRA)
