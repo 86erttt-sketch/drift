@@ -22,7 +22,7 @@ enum class QualityLevel(
     val wetReflections: Boolean,
     val microSurfaceDetail: Boolean,
     val activeLamps: Int,           // 4 / 4 / 6 / 8
-    val activeNeons: Int,           // 0 / 2 / 2 / 4
+    val activeNeons: Int,           // 0 / 2 / 4 / 6
     val driftParticles: Boolean,
     val skidMarks: Boolean,
     val speedFx: Boolean,
@@ -103,7 +103,7 @@ enum class QualityLevel(
         wetReflections = true,
         microSurfaceDetail = true,
         activeLamps = 6,
-        activeNeons = 2,
+        activeNeons = 4,
         driftParticles = true,
         skidMarks = true,
         speedFx = true,
@@ -130,7 +130,7 @@ enum class QualityLevel(
         wetReflections = true,
         microSurfaceDetail = true,
         activeLamps = 8,
-        activeNeons = 4,
+        activeNeons = 6,
         driftParticles = true,
         skidMarks = true,
         speedFx = true,
