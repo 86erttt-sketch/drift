@@ -31,16 +31,9 @@ class MainActivity : Activity() {
     private lateinit var garageInfoCard: LinearLayout
     private lateinit var garageTitleView: TextView
     private lateinit var garageSubView: TextView
-    private lateinit var garageSpecLineView: TextView
+    private lateinit var garageSpecView: TextView
+    private lateinit var garageStatsView: TextView
     private lateinit var garageHintView: TextView
-    private lateinit var barPowerFill: View
-    private lateinit var barTorqueFill: View
-    private lateinit var barHandlingFill: View
-    private lateinit var barDriftFill: View
-    private lateinit var valPowerTxt: TextView
-    private lateinit var valTorqueTxt: TextView
-    private lateinit var valWeightTxt: TextView
-    private lateinit var valDriveTxt: TextView
     private lateinit var garagePrevBtn: TextView
     private lateinit var garageNextBtn: TextView
     private lateinit var garageBottomBox: LinearLayout
@@ -58,10 +51,10 @@ class MainActivity : Activity() {
                 applyModeUi(gMode)
                 lastUiMode = gMode
             }
-            val prof = renderer.selectedProfile
-            if (prof.id != lastUiCarId) {
-                updateGarageCard(prof)
-                lastUiCarId = prof.id
+            val spec = renderer.selectedCar
+            if (spec.id != lastUiCarId) {
+                updateGarageCard(spec)
+                lastUiCarId = spec.id
             }
             hudView.text = renderer.hud
             if (gMode == GameMode.DRIVING) {
@@ -121,14 +114,14 @@ class MainActivity : Activity() {
                     lastUiMode = GameMode.GARAGE
                 }
                 ControlAction.GARAGE_PREV -> {
-                    val prof = renderer.selectPrevCar()
-                    updateGarageCard(prof)
-                    lastUiCarId = prof.id
+                    val spec = renderer.selectPrevCar()
+                    updateGarageCard(spec)
+                    lastUiCarId = spec.id
                 }
                 ControlAction.GARAGE_NEXT -> {
-                    val prof = renderer.selectNextCar()
-                    updateGarageCard(prof)
-                    lastUiCarId = prof.id
+                    val spec = renderer.selectNextCar()
+                    updateGarageCard(spec)
+                    lastUiCarId = spec.id
                 }
                 ControlAction.GARAGE_DRIVE -> {
                     touchRoot.resetAll()
@@ -200,7 +193,7 @@ class MainActivity : Activity() {
             }.also { touchRoot.registerButton(action, it) }
         }
 
-        // Кнопки режима заезда
+        // Кнопки режима заезда (исходная раскладка сохранена!)
         val garOpenBtn = makeBtn("GAR", 56, 44, Color.argb(145, 76, 54, 118), ControlAction.GARAGE_OPEN)
         drvBtn = makeBtn("DRV", 56, 44, Color.argb(150, 28, 108, 72), ControlAction.CAM_DRIVE).apply {
             visibility = View.GONE
@@ -255,7 +248,7 @@ class MainActivity : Activity() {
             ).apply { setMargins(0, 0, dp(14), dp(14)) }
         )
 
-        // Компактный интерфейс 3D-гаража
+        // Компактный интерфейс 3D-гаража (Skyline R34 / Mazda RX-7 FD3S)
         val cardBg = GradientDrawable().apply {
             setColor(Color.argb(168, 12, 16, 26))
             cornerRadius = dp(16).toFloat()
@@ -277,76 +270,27 @@ class MainActivity : Activity() {
             setTextColor(Color.rgb(165, 195, 235))
             textSize = 12f
         }
-        garageSpecLineView = TextView(this).apply {
+        garageSpecView = TextView(this).apply {
             setTextColor(Color.rgb(218, 224, 236))
             textSize = 11.5f
             typeface = Typeface.MONOSPACE
-            setPadding(0, dp(4), 0, dp(6))
+            setPadding(0, dp(4), 0, dp(4))
         }
-        garageInfoCard.addView(garageTitleView)
-        garageInfoCard.addView(garageSubView)
-        garageInfoCard.addView(garageSpecLineView)
-
-        fun addStatRow(label: String, barColor: Int): Pair<View, TextView> {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(0, dp(2), 0, dp(2)) }
-            }
-            val lbl = TextView(this).apply {
-                text = label
-                setTextColor(Color.rgb(185, 194, 212))
-                textSize = 11f
-                typeface = Typeface.MONOSPACE
-                layoutParams = LinearLayout.LayoutParams(dp(86), LinearLayout.LayoutParams.WRAP_CONTENT)
-            }
-            val trackBg = FrameLayout(this).apply {
-                background = GradientDrawable().apply {
-                    setColor(Color.argb(120, 42, 48, 66))
-                    cornerRadius = dp(4).toFloat()
-                }
-                layoutParams = LinearLayout.LayoutParams(dp(110), dp(7)).apply {
-                    setMargins(dp(4), 0, dp(8), 0)
-                }
-            }
-            val fill = View(this).apply {
-                background = GradientDrawable().apply {
-                    setColor(barColor)
-                    cornerRadius = dp(4).toFloat()
-                }
-                layoutParams = FrameLayout.LayoutParams(dp(60), FrameLayout.LayoutParams.MATCH_PARENT)
-            }
-            trackBg.addView(fill)
-            val valTxt = TextView(this).apply {
-                setTextColor(Color.WHITE)
-                textSize = 11f
-                typeface = Typeface.MONOSPACE
-            }
-            row.addView(lbl)
-            row.addView(trackBg)
-            row.addView(valTxt)
-            garageInfoCard.addView(row)
-            return Pair(fill, valTxt)
+        garageStatsView = TextView(this).apply {
+            setTextColor(Color.rgb(236, 240, 248))
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
         }
-
-        val pRow = addStatRow("МОЩНОСТЬ", Color.rgb(236, 92, 68))
-        barPowerFill = pRow.first; valPowerTxt = pRow.second
-        val tRow = addStatRow("МОМЕНТ", Color.rgb(238, 168, 56))
-        barTorqueFill = tRow.first; valTorqueTxt = tRow.second
-        val hRow = addStatRow("УПРАВЛ.", Color.rgb(74, 178, 242))
-        barHandlingFill = hRow.first; valWeightTxt = hRow.second
-        val dRow = addStatRow("ДРИФТ", Color.rgb(174, 108, 242))
-        barDriftFill = dRow.first; valDriveTxt = dRow.second
-
         garageHintView = TextView(this).apply {
             text = "360° осмотр: 1 палец — вращение, 2 — зум"
             setTextColor(Color.argb(175, 195, 210, 232))
             textSize = 10.5f
             setPadding(0, dp(6), 0, 0)
         }
+        garageInfoCard.addView(garageTitleView)
+        garageInfoCard.addView(garageSubView)
+        garageInfoCard.addView(garageSpecView)
+        garageInfoCard.addView(garageStatsView)
         garageInfoCard.addView(garageHintView)
 
         touchRoot.addView(
@@ -407,10 +351,10 @@ class MainActivity : Activity() {
             ).apply { setMargins(0, 0, 0, dp(16)) }
         )
 
-        updateGarageCard(renderer.selectedProfile)
+        updateGarageCard(renderer.selectedCar)
         applyModeUi(renderer.gameMode)
         lastUiMode = renderer.gameMode
-        lastUiCarId = renderer.selectedProfile.id
+        lastUiCarId = renderer.selectedCar.id
 
         setContentView(touchRoot)
     }
@@ -431,30 +375,12 @@ class MainActivity : Activity() {
         garageBottomBox.visibility = garVis
     }
 
-    private fun updateGarageCard(profile: VehicleProfile) {
-        val density = resources.displayMetrics.density
-        fun setBar(v: View, pct: Int) {
-            val lp = v.layoutParams
-            lp.width = ((110f * (pct.coerceIn(10, 100) / 100f)) * density).toInt()
-            v.layoutParams = lp
-        }
-        garageTitleView.text = profile.displayName
-        garageSubView.text = "${profile.subtitle} (${profile.year})"
-        garageSpecLineView.text = "${profile.engineSpec} • ${profile.driveType.shortLabel}"
-
-        setBar(barPowerFill, profile.statPower)
-        valPowerTxt.text = "${profile.maxPowerHp} л.с."
-
-        setBar(barTorqueFill, profile.statTorque)
-        valTorqueTxt.text = "${profile.peakTorqueNm.toInt()} Нм"
-
-        setBar(barHandlingFill, profile.statHandling)
-        valWeightTxt.text = "${profile.massKg.toInt()} кг"
-
-        setBar(barDriftFill, profile.statDrift)
-        valDriveTxt.text = "${(profile.frontWeightBias * 100).toInt()}/${((1f - profile.frontWeightBias) * 100).toInt()}"
-
-        garageIndexView.text = "АВТО ${profile.id.index + 1} / ${CarCatalog.ALL.size}"
+    private fun updateGarageCard(spec: CarSpec) {
+        garageTitleView.text = spec.displayName
+        garageSubView.text = "${spec.subtitle} (${spec.year})"
+        garageSpecView.text = "${spec.engineSpec} • ${spec.driveLabel}"
+        garageStatsView.text = "${spec.powerHp} л.с.  |  ${spec.torqueNm} Нм  |  ${spec.weightKg} кг"
+        garageIndexView.text = "АВТО ${spec.id.index + 1} / ${CarCatalog.ALL.size}"
     }
 
     private fun hideSystemUI() {

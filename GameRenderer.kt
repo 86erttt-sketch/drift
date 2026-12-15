@@ -45,9 +45,7 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private var loadError: String? = null
     @Volatile var gameMode: GameMode = GameMode.GARAGE
         private set
-    @Volatile var selectedProfile: VehicleProfile = CarCatalog.SKYLINE_R34
-        private set
-    @Volatile var isSwitchingCar: Boolean = false
+    @Volatile var selectedCar: CarSpec = CarCatalog.SKYLINE_R34
         private set
     @Volatile private var pendingCarId: CarId? = null
     @Volatile private var pendingEnterGarage: Boolean = false
@@ -170,25 +168,20 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     fun pauseSound() = sound.stop()
     fun resumeSound() = sound.start()
 
-    fun selectNextCar(): VehicleProfile {
+    fun selectNextCar(): CarSpec {
         val all = CarCatalog.ALL
-        val next = all[(selectedProfile.id.index + 1) % all.size]
-        requestCar(next.id)
+        val next = all[(selectedCar.id.index + 1) % all.size]
+        selectedCar = next
+        pendingCarId = next.id
         return next
     }
 
-    fun selectPrevCar(): VehicleProfile {
+    fun selectPrevCar(): CarSpec {
         val all = CarCatalog.ALL
-        val prev = all[(selectedProfile.id.index + all.size - 1) % all.size]
-        requestCar(prev.id)
+        val prev = all[(selectedCar.id.index + all.size - 1) % all.size]
+        selectedCar = prev
+        pendingCarId = prev.id
         return prev
-    }
-
-    fun requestCar(carId: CarId) {
-        val prof = CarCatalog.byId(carId)
-        selectedProfile = prof
-        isSwitchingCar = true
-        pendingCarId = carId
     }
 
     fun enterGarageMode() {
@@ -203,24 +196,23 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
         pendingEnterGarage = false
     }
 
-    private fun applyCarProfileAndLoad(profile: VehicleProfile) {
+    private fun loadSelectedCar(spec: CarSpec) {
         val old = carAssembly
         carAssembly = null
         old?.release(texManager)
 
-        selectedProfile = profile
-        car.applyProfile(profile)
-        val vis = profile.visual
-        exhaustFlame.setExhaustTip(vis.exhaustTipX, vis.exhaustTipY, vis.exhaustTipZ)
-        orbitalCamera.setVehicleFraming(vis.chaseCamDist, vis.garageCamDist, vis.wheelCamFocusZ)
+        selectedCar = spec
+        car.applyCarSpec(spec)
+        exhaustFlame.setExhaustTip(spec.exhaustTipX, spec.exhaustTipY, spec.exhaustTipZ)
+        orbitalCamera.setVehicleFraming(spec.chaseCamDist, spec.garageCamDist, spec.wheelCamFocusZ)
 
         carAssembly = try {
             loadError = null
-            CarAssembly.load(context.assets, texManager, profile).also { assembly ->
+            CarAssembly.load(context.assets, texManager, spec).also { assembly ->
                 car.applyWheelMounts(assembly.wheelMounts)
             }
         } catch (t: Throwable) {
-            loadError = "GLB ERROR (${profile.displayName}): ${t.message}"
+            loadError = "GLB ERROR (${spec.displayName}): ${t.message}"
             null
         }
         car.reset()
@@ -229,7 +221,6 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
         sparksEffect.reset()
         exhaustFlame.reset()
         carAssembly?.syncFromPhysics(car.physics, braking = false, reversing = false, headlightsOn = true, dt = 0.016f)
-        isSwitchingCar = false
     }
 
     // === 1. ШЕЙДЕР НОЧНОГО НЕБА ТОКИО ===
@@ -1350,7 +1341,7 @@ void main() {
         cityWorld?.release()
         cityWorld = CityBuilder.build(track)
 
-        applyCarProfileAndLoad(selectedProfile)
+        loadSelectedCar(selectedCar)
         if (gameMode == GameMode.GARAGE) {
             orbitalCamera.enterGarage(car.h)
         } else {
@@ -1500,14 +1491,14 @@ void main() {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ct.roadNormalDetail)
 
-        val vis = selectedProfile.visual
-        val headY = vis.headlightY + car.y
-        GLES30.glUniform3f(wHeadL, car.x + fx * vis.headlightZ + lx * vis.headlightHalfX, headY, car.z + fz * vis.headlightZ + lz * vis.headlightHalfX)
-        GLES30.glUniform3f(wHeadR, car.x + fx * vis.headlightZ - lx * vis.headlightHalfX, headY, car.z + fz * vis.headlightZ - lz * vis.headlightHalfX)
+        val spc = selectedCar
+        val headY = spc.headlightY + car.y
+        GLES30.glUniform3f(wHeadL, car.x + fx * spc.headlightZ + lx * spc.headlightHalfX, headY, car.z + fz * spc.headlightZ + lz * spc.headlightHalfX)
+        GLES30.glUniform3f(wHeadR, car.x + fx * spc.headlightZ - lx * spc.headlightHalfX, headY, car.z + fz * spc.headlightZ - lz * spc.headlightHalfX)
         GLES30.glUniform3f(wHeadDir, fx, 0f, fz)
         GLES30.glUniform3f(wHeadLeft, lx, 0f, lz)
 
-        GLES30.glUniform3f(wTailPos, car.x + fx * vis.taillightZ, vis.taillightY + car.y, car.z + fz * vis.taillightZ)
+        GLES30.glUniform3f(wTailPos, car.x + fx * spc.taillightZ, spc.taillightY + car.y, car.z + fz * spc.taillightZ)
         GLES30.glUniform1f(wBrake, if (car.isBraking) 1f else 0f)
         GLES30.glUniform1f(wReverse, if (car.isReversing) 1f else 0f)
         GLES30.glUniform3f(wFlamePos, exhaustFlame.worldTipX, exhaustFlame.worldTipY, exhaustFlame.worldTipZ)
@@ -1754,7 +1745,7 @@ void main() {
         val nextCarId = pendingCarId
         if (nextCarId != null) {
             pendingCarId = null
-            applyCarProfileAndLoad(CarCatalog.byId(nextCarId))
+            loadSelectedCar(CarCatalog.byId(nextCarId))
             if (gameMode == GameMode.GARAGE) {
                 orbitalCamera.enterGarage(car.h)
             }
@@ -1910,13 +1901,13 @@ void main() {
             GLES30.glUniform3fv(mNeonCol, 4, neonColBuf, 0)
             val mFx = sin(car.h); val mFz = cos(car.h)
             val mLx = mFz; val mLz = -mFx
-            val mVis = selectedProfile.visual
-            val mHeadY = mVis.headlightY + car.y
-            GLES30.glUniform3f(mHeadL, car.x + mFx * mVis.headlightZ + mLx * mVis.headlightHalfX, mHeadY, car.z + mFz * mVis.headlightZ + mLz * mVis.headlightHalfX)
-            GLES30.glUniform3f(mHeadR, car.x + mFx * mVis.headlightZ - mLx * mVis.headlightHalfX, mHeadY, car.z + mFz * mVis.headlightZ - mLz * mVis.headlightHalfX)
+            val mSpc = selectedCar
+            val mHeadY = mSpc.headlightY + car.y
+            GLES30.glUniform3f(mHeadL, car.x + mFx * mSpc.headlightZ + mLx * mSpc.headlightHalfX, mHeadY, car.z + mFz * mSpc.headlightZ + mLz * mSpc.headlightHalfX)
+            GLES30.glUniform3f(mHeadR, car.x + mFx * mSpc.headlightZ - mLx * mSpc.headlightHalfX, mHeadY, car.z + mFz * mSpc.headlightZ - mLz * mSpc.headlightHalfX)
             GLES30.glUniform3f(mHeadDir, mFx, 0f, mFz)
             GLES30.glUniform3f(mHeadLeft, mLx, 0f, mLz)
-            GLES30.glUniform3f(mTailPos, car.x + mFx * mVis.taillightZ, mVis.taillightY + car.y, car.z + mFz * mVis.taillightZ)
+            GLES30.glUniform3f(mTailPos, car.x + mFx * mSpc.taillightZ, mSpc.taillightY + car.y, car.z + mFz * mSpc.taillightZ)
             GLES30.glUniform1f(mBrake, if (car.isBraking) 1f else 0f)
             GLES30.glUniform3f(mFlamePos, exhaustFlame.worldTipX, exhaustFlame.worldTipY, exhaustFlame.worldTipZ)
             GLES30.glUniform1f(mFlameInt, exhaustFlame.flameIntensity)
@@ -1956,21 +1947,21 @@ void main() {
         if (ct != null && quality.driftParticles) {
             val cFx = sin(car.h); val cFz = cos(car.h)
             val cLx = cFz; val cLz = -cFx
-            val sVis = selectedProfile.visual
-            val tailBaseX = car.x + cFx * sVis.taillightZ
-            val tailBaseY = sVis.taillightY + car.y
-            val tailBaseZ = car.z + cFz * sVis.taillightZ
+            val sSpc = selectedCar
+            val tailBaseX = car.x + cFx * sSpc.taillightZ
+            val tailBaseY = sSpc.taillightY + car.y
+            val tailBaseZ = car.z + cFz * sSpc.taillightZ
             driftEffects.drawSmoke(
                 vp = vp,
                 camX = ex, camY = ey, camZ = ez,
                 camRightX = rX, camRightY = 0f, camRightZ = rZ,
                 camUpX = uX, camUpY = uY, camUpZ = uZ,
-                tailLX = tailBaseX + cLx * sVis.taillightHalfX,
+                tailLX = tailBaseX + cLx * sSpc.taillightHalfX,
                 tailLY = tailBaseY,
-                tailLZ = tailBaseZ + cLz * sVis.taillightHalfX,
-                tailRX = tailBaseX - cLx * sVis.taillightHalfX,
+                tailLZ = tailBaseZ + cLz * sSpc.taillightHalfX,
+                tailRX = tailBaseX - cLx * sSpc.taillightHalfX,
                 tailRY = tailBaseY,
-                tailRZ = tailBaseZ - cLz * sVis.taillightHalfX,
+                tailRZ = tailBaseZ - cLz * sSpc.taillightHalfX,
                 lamp0X = lampPosBuf[0], lamp0Y = lampPosBuf[1], lamp0Z = lampPosBuf[2],
                 lamp0R = lampColBuf[0], lamp0G = lampColBuf[1], lamp0B = lampColBuf[2],
                 lamp1X = lampPosBuf[3], lamp1Y = lampPosBuf[4], lamp1Z = lampPosBuf[5],

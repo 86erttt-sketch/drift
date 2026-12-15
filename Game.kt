@@ -291,14 +291,10 @@ class Car(private val track: Track) {
 
     init { reset() }
 
-    var activeProfile: VehicleProfile = CarCatalog.SKYLINE_R34
-        private set
-
-    fun applyProfile(profile: VehicleProfile) {
-        activeProfile = profile
-        physics.applyProfile(profile)
-        hullLocalX = profile.visual.hullLocalX.copyOf()
-        hullLocalZ = profile.visual.hullLocalZ.copyOf()
+    fun applyCarSpec(spec: CarSpec) {
+        hullLocalX = spec.hullLocalX.copyOf()
+        hullLocalZ = spec.hullLocalZ.copyOf()
+        physics.applyUnderbodyBounds(spec.underbodyLocalX, spec.underbodyLocalY, spec.underbodyLocalZ)
     }
 
     fun applyWheelMounts(mounts: List<WheelMountSpec>) {
@@ -314,8 +310,9 @@ class Car(private val track: Track) {
         nearestIdx = 0
     }
 
-    private var hullLocalX = CarCatalog.SKYLINE_R34.visual.hullLocalX.copyOf()
-    private var hullLocalZ = CarCatalog.SKYLINE_R34.visual.hullLocalZ.copyOf()
+    // 6 контрольных точек периметра кузова активного автомобиля
+    private var hullLocalX = CarCatalog.SKYLINE_R34.hullLocalX.copyOf()
+    private var hullLocalZ = CarCatalog.SKYLINE_R34.hullLocalZ.copyOf()
 
     fun update(dt: Float) {
         physics.step(

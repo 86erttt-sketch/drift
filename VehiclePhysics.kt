@@ -73,54 +73,7 @@ data class HandlingConfig(
     var maxSpeedYawDamping: Float = 380.0f,
     var countersteerExtraYawDamp: Float = 0.0f,
     var straightCenterYawDamp: Float = 480.0f
-) {
-    fun copyFrom(src: HandlingConfig) {
-        maxSteerLowSpeedDeg = src.maxSteerLowSpeedDeg
-        steerSpeedLinear = src.steerSpeedLinear
-        steerSpeedQuad = src.steerSpeedQuad
-        minSteerHighSpeedDeg = src.minSteerHighSpeedDeg
-        steerTurnRateLow = src.steerTurnRateLow
-        steerTurnRateHigh = src.steerTurnRateHigh
-        steerReturnRateLow = src.steerReturnRateLow
-        steerReturnRateHigh = src.steerReturnRateHigh
-        driftTurnInBonusDeg = src.driftTurnInBonusDeg
-        driftCountersteerMaxDeg = src.driftCountersteerMaxDeg
-        driftCountersteerMarginDeg = src.driftCountersteerMarginDeg
-        casterSelfAlignGain = src.casterSelfAlignGain
-        casterOverAngleBonus = src.casterOverAngleBonus
-        casterMaxDeg = src.casterMaxDeg
-        throttleEngageRate = src.throttleEngageRate
-        throttleReleaseRate = src.throttleReleaseRate
-        handbrakeMaxTorque = src.handbrakeMaxTorque
-        handbrakeEngageRate = src.handbrakeEngageRate
-        handbrakeReleaseRate = src.handbrakeReleaseRate
-        handbrakeMinSpeed = src.handbrakeMinSpeed
-        driftEnterRate = src.driftEnterRate
-        driftSustainRate = src.driftSustainRate
-        driftRecoverySlowRate = src.driftRecoverySlowRate
-        driftRecoveryFastRate = src.driftRecoveryFastRate
-        driftSustainMinAngleDeg = src.driftSustainMinAngleDeg
-        driftGraceDuration = src.driftGraceDuration
-        frontMuLong = src.frontMuLong
-        frontMuLat = src.frontMuLat
-        frontBLat = src.frontBLat
-        frontDriftMuBonus = src.frontDriftMuBonus
-        rearMuLong = src.rearMuLong
-        rearMuLat = src.rearMuLat
-        rearBLat = src.rearBLat
-        rearHandbrakeMuLongDrop = src.rearHandbrakeMuLongDrop
-        rearHandbrakeMuLatDrop = src.rearHandbrakeMuLatDrop
-        rearDriftMuLatDrop = src.rearDriftMuLatDrop
-        rearMinMuLat = src.rearMinMuLat
-        rearDriftBLatDrop = src.rearDriftBLatDrop
-        gripYawDamping = src.gripYawDamping
-        driftYawDamping = src.driftYawDamping
-        speedYawDampingGain = src.speedYawDampingGain
-        maxSpeedYawDamping = src.maxSpeedYawDamping
-        countersteerExtraYawDamp = src.countersteerExtraYawDamp
-        straightCenterYawDamp = src.straightCenterYawDamp
-    }
-}
+)
 
 data class WheelMountSpec(
     val id: WheelId,
@@ -136,14 +89,14 @@ data class WheelConfig(
     var mountY: Float,
     var mountZ: Float,
     var radius: Float,
-    var maxTravel: Float,
-    var springStiffness: Float,
-    var damperCompression: Float,
-    var damperRebound: Float,
-    var antiRollStiffness: Float,
+    val maxTravel: Float,
+    val springStiffness: Float,
+    val damperCompression: Float,
+    val damperRebound: Float,
+    val antiRollStiffness: Float,
     val isSteerable: Boolean,
-    var isDriven: Boolean,
-    var brakeBias: Float,
+    val isDriven: Boolean,
+    val brakeBias: Float,
     val hasHandbrake: Boolean
 )
 
@@ -272,35 +225,21 @@ class PacejkaTireModel(
  *   защита от бесконтрольного разворота и плавный возврат сцепления при отпускании газа
  */
 class VehiclePhysics(
-    initialProfile: VehicleProfile = CarCatalog.SKYLINE_R34
-) {
-    var profile: VehicleProfile = initialProfile
-        private set
-    val handling: HandlingConfig = initialProfile.handling.copy()
+    val handling: HandlingConfig = HandlingConfig(),
     private val tireModel: TireModel = PacejkaTireModel(handling)
-
-    private var mass = initialProfile.massKg
+) {
+    // Параметры Nissan Skyline GT-R R34 V-Spec II (база 2.675 м, колея ~1.64 м, радиус колёс 0.34 м)
+    private val mass = 1480f
     private val gravity = 9.81f
-    private var cgHeight = initialProfile.cgHeight
-    private var cgOffsetZ = 0f
-    private var inertiaPitch = initialProfile.inertiaPitch
-    private var inertiaYaw = initialProfile.inertiaYaw
-    private var inertiaRoll = initialProfile.inertiaRoll
-    private var wheelInertia = initialProfile.wheelInertia
+    private val cgHeight = 0.44f
+    private val inertiaPitch = 2280f
+    private val inertiaYaw = 2320f
+    private val inertiaRoll = 590f
+    private val wheelInertia = 1.48f
 
-    private var gearRatios = initialProfile.gearRatios.copyOf()
-    private var reverseGearRatio = initialProfile.reverseGearRatio
-    private var finalDrive = initialProfile.finalDrive
-    private var idleRpm = initialProfile.idleRpm
-    private var redlineRpm = initialProfile.redlineRpm
-    private var upShiftRpmBase = initialProfile.upShiftRpm
-    private var downShiftRpmBase = initialProfile.downShiftRpm
-    private var brakeMaxTorque = initialProfile.brakeMaxTorque
-    private var lsdLockFactor = initialProfile.lsdLockFactor
-    private var dragCoeff = initialProfile.dragCoeff
-    private var rollingResistance = initialProfile.rollingResistance
-    private var downforceCoeff = initialProfile.downforceCoeff
-    private var frontDriveSplit = initialProfile.frontDriveSplit
+    private val gearRatios = floatArrayOf(3.30f, 2.08f, 1.48f, 1.14f, 0.90f, 0.72f)
+    private val reverseGearRatio = 3.18f
+    private val finalDrive = 3.70f
     private val maxReverseSpeed = 11.0f // ~39.6 км/ч
     private val reverseHoldDelay = 0.20f
 
@@ -370,87 +309,24 @@ class VehiclePhysics(
     var collisionNormalZ: Float = 0f
 
     // 8 контрольных точек 3D-коллайдера днища и бамперов Skyline GT-R R34 (локальные координаты кузова)
-    private var underbodyLocalX = initialProfile.visual.underbodyLocalX.copyOf()
-    private var underbodyLocalY = initialProfile.visual.underbodyLocalY.copyOf()
-    private var underbodyLocalZ = initialProfile.visual.underbodyLocalZ.copyOf()
+    private var underbodyLocalX = floatArrayOf( 0.92f, -0.92f,  0.84f, -0.84f,  0.84f, -0.84f,  0.92f, -0.92f)
+    private var underbodyLocalY = floatArrayOf( 0.165f, 0.165f, 0.155f, 0.155f, 0.155f, 0.155f, 0.175f, 0.175f)
+    private var underbodyLocalZ = floatArrayOf( 2.42f,  2.42f,  1.34f,  1.34f, -1.34f, -1.34f, -2.30f, -2.30f)
+
+    fun applyUnderbodyBounds(lx: FloatArray, ly: FloatArray, lz: FloatArray) {
+        if (lx.size == 8 && ly.size == 8 && lz.size == 8) {
+            underbodyLocalX = lx.copyOf()
+            underbodyLocalY = ly.copyOf()
+            underbodyLocalZ = lz.copyOf()
+        }
+    }
 
     private val newComps = FloatArray(4)
     private val prevOmegas = FloatArray(4)
     private val tireOut = FloatArray(2)
 
     init {
-        applyProfile(initialProfile)
         resetAt(0f, 0f, 0f)
-    }
-
-    fun applyProfile(newProfile: VehicleProfile) {
-        profile = newProfile
-        handling.copyFrom(newProfile.handling)
-        mass = newProfile.massKg
-        cgHeight = newProfile.cgHeight
-        cgOffsetZ = (newProfile.frontWeightBias - 0.50f) * newProfile.wheelbase
-        inertiaPitch = newProfile.inertiaPitch
-        inertiaYaw = newProfile.inertiaYaw
-        inertiaRoll = newProfile.inertiaRoll
-        wheelInertia = newProfile.wheelInertia
-
-        gearRatios = newProfile.gearRatios.copyOf()
-        reverseGearRatio = newProfile.reverseGearRatio
-        finalDrive = newProfile.finalDrive
-        idleRpm = newProfile.idleRpm
-        redlineRpm = newProfile.redlineRpm
-        upShiftRpmBase = newProfile.upShiftRpm
-        downShiftRpmBase = newProfile.downShiftRpm
-        brakeMaxTorque = newProfile.brakeMaxTorque
-        lsdLockFactor = newProfile.lsdLockFactor
-        dragCoeff = newProfile.dragCoeff
-        rollingResistance = newProfile.rollingResistance
-        downforceCoeff = newProfile.downforceCoeff
-        frontDriveSplit = if (newProfile.driveType == DriveType.AWD_REAR_BIASED) {
-            newProfile.frontDriveSplit.coerceIn(0f, 0.45f)
-        } else 0f
-
-        underbodyLocalX = newProfile.visual.underbodyLocalX.copyOf()
-        underbodyLocalY = newProfile.visual.underbodyLocalY.copyOf()
-        underbodyLocalZ = newProfile.visual.underbodyLocalZ.copyOf()
-
-        val halfWb = newProfile.wheelbase * 0.5f
-        val halfFrontT = newProfile.frontTrack * 0.5f
-        val halfRearT = newProfile.rearTrack * 0.5f
-        val frontDriven = frontDriveSplit > 0.01f
-
-        for (w in wheels) {
-            val c = w.config
-            c.maxTravel = newProfile.maxSuspensionTravel
-            c.damperCompression = newProfile.damperCompression
-            c.damperRebound = newProfile.damperRebound
-            if (c.isSteerable) {
-                c.mountX = if (c.id == WheelId.FL) halfFrontT else -halfFrontT
-                c.mountY = newProfile.frontWheelRadius
-                c.mountZ = halfWb
-                c.radius = newProfile.frontWheelRadius
-                c.springStiffness = newProfile.frontSpringStiffness
-                c.antiRollStiffness = newProfile.frontAntiRoll
-                c.brakeBias = newProfile.frontBrakeBias
-                c.isDriven = frontDriven
-            } else {
-                c.mountX = if (c.id == WheelId.RL) halfRearT else -halfRearT
-                c.mountY = newProfile.rearWheelRadius
-                c.mountZ = -halfWb
-                c.radius = newProfile.rearWheelRadius
-                c.springStiffness = newProfile.rearSpringStiffness
-                c.antiRollStiffness = newProfile.rearAntiRoll
-                c.brakeBias = 1f - newProfile.frontBrakeBias
-                c.isDriven = true
-            }
-        }
-        staticCompression = computeStaticCompression()
-        engineRpm = idleRpm
-        for (w in wheels) {
-            w.compression = staticCompression
-            w.suspensionOffsetY = 0f
-            w.normalLoad = (mass * gravity) * 0.25f
-        }
     }
 
     private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
@@ -494,7 +370,7 @@ class VehiclePhysics(
         throttleInput = 0f
         driftGraceTimer = 0f
         steerInput = 0f
-        engineRpm = idleRpm
+        engineRpm = 950f
         gear = 1
         forwardSpeed = 0f
         lateralSpeed = 0f
@@ -769,13 +645,11 @@ class VehiclePhysics(
                 fSpring += overTravel * overTravel * 950000f + max(0f, w.compressionVel) * 4200f
             }
             val fArb = cfg.antiRollStiffness * (c - newComps[i xor 1])
-            val weightBiasScale = if (cfg.isSteerable) (profile.frontWeightBias * 2f) else ((1f - profile.frontWeightBias) * 2f)
-            val aeroDownforce = downforceCoeff * sp * sp * (if (cfg.isSteerable) 0.44f else 0.56f) * 0.5f
-            val fzWheel = max(0f, (fSpring + fArb) * weightBiasScale + aeroDownforce)
+            val fzWheel = max(0f, fSpring + fArb)
             w.normalLoad = fzWheel
 
             totalVerticalForce += fzWheel
-            torquePitch += -(cfg.mountZ - cgOffsetZ) * fzWheel
+            torquePitch += -cfg.mountZ * fzWheel
             torqueRoll += cfg.mountX * fzWheel
         }
 
@@ -806,9 +680,9 @@ class VehiclePhysics(
             var totalRatio = gearRatios[gear - 1] * finalDrive
             val roadRpm = roadOmega * totalRatio * 9.5493f
             // Гистерезис переключений в дрифте, чтобы коробка не дёргалась посреди дуги
-            val upShiftRpm = if (driftBlend > 0.25f) (upShiftRpmBase + 150f) else upShiftRpmBase
-            val downShiftRpm = if (driftBlend > 0.25f) (downShiftRpmBase - 200f) else downShiftRpmBase
-            if (roadRpm > upShiftRpm && gear < gearRatios.size) {
+            val upShiftRpm = if (driftBlend > 0.25f) 7150f else 7000f
+            val downShiftRpm = if (driftBlend > 0.25f) 2700f else 2900f
+            if (roadRpm > upShiftRpm && gear < 6) {
                 gear++
                 totalRatio = gearRatios[gear - 1] * finalDrive
             } else if (roadRpm < downShiftRpm && gear > 1) {
@@ -817,11 +691,12 @@ class VehiclePhysics(
             }
 
             val wheelRpm = abs(avgRearOmega) * totalRatio * 9.5493f
-            val targetRpm = (wheelRpm + 350f * throttleInput).coerceIn(idleRpm, redlineRpm)
+            val targetRpm = (wheelRpm + 350f * throttleInput).coerceIn(950f, 7800f)
             engineRpm += (targetRpm - engineRpm) * min(1f, dt * 16f)
 
+            val rpmNorm = ((engineRpm - 1000f) / 6600f).coerceIn(0f, 1f)
             wheelDriveTorque = if (throttleInput > 0.01f && !serviceBrakeActive) {
-                val engTorque = profile.sampleEngineTorque(engineRpm)
+                val engTorque = if (engineRpm >= 7750f) 0f else (375f + 225f * sin(rpmNorm * PI.toFloat() * 0.85f))
                 var tcsScale = 1f
                 // Мягкий антибукс работает только в обычной езде и плавно выключается по мере входа в дрифт
                 if (driftBlend < 0.35f) {
@@ -889,16 +764,16 @@ class VehiclePhysics(
                 maxSlipMetric = max(maxSlipMetric, max(latExcess, longExcess))
             }
 
-            val axleDriveShare = if (cfg.isSteerable) frontDriveSplit else (1f - frontDriveSplit)
-            val tDrive = if (cfg.isDriven && axleDriveShare > 0.001f) wheelDriveTorque * axleDriveShare * 0.5f else 0f
+            val tDrive = if (cfg.isDriven) wheelDriveTorque * 0.5f else 0f
             var tBrakeMag = 0f
             if (serviceBrakeActive) {
                 if (cfg.isSteerable) {
+                    // Передний ABS при торможении с рулём или BRK+DRIFT: передние колёса не блокируются в ноль и сохраняют чёткую рулёжку!
                     val brkScale = if (trailBrakeDrift) 0.40f else 1.0f
                     val absCut = if (w.slipRatio < -0.18f && (trailBrakeDrift || abs(steerInput) > 0.10f)) 0.18f else 1.0f
-                    tBrakeMag = brakeMaxTorque * cfg.brakeBias * brkScale * absCut
+                    tBrakeMag = 5400f * cfg.brakeBias * brkScale * absCut
                 } else {
-                    tBrakeMag = brakeMaxTorque * cfg.brakeBias
+                    tBrakeMag = 5400f * cfg.brakeBias
                 }
             }
             if (handbrakeBlend > 0.01f && cfg.hasHandbrake) {
@@ -906,8 +781,8 @@ class VehiclePhysics(
                 tBrakeMag += handling.handbrakeMaxTorque * handbrakeBlend * hbTaper
             }
 
-            val tLsd = if (!cfg.isSteerable) {
-                (prevOmegas[if (i == 2) 3 else 2] - prevOmegas[i]) * lsdLockFactor
+            val tLsd = if (cfg.isDriven) {
+                (prevOmegas[if (i == 2) 3 else 2] - prevOmegas[i]) * 210f
             } else 0f
 
             val denomLong = max(abs(vLong), 2.5f)
@@ -939,7 +814,7 @@ class VehiclePhysics(
             val fCarX = wFx * sn + wFy * cs
             sumForceCarZ += fCarZ
             sumForceCarX += fCarX
-            torqueYaw += (cfg.mountZ - cgOffsetZ) * fCarX - cfg.mountX * fCarZ
+            torqueYaw += cfg.mountZ * fCarX - cfg.mountX * fCarZ
         }
 
         tireSlipAudio = maxSlipMetric
@@ -998,7 +873,7 @@ class VehiclePhysics(
         }
 
         // === 9. АЭРОДИНАМИКА, ПЕРЕНОС ВЕСА И ИНТЕГРИРОВАНИЕ 6-DOF ===
-        sumForceCarZ += -dragCoeff * vf * abs(vf) - rollingResistance * vf
+        sumForceCarZ += -0.34f * vf * abs(vf) - 14.0f * vf
         sumForceCarX += -0.30f * vl * abs(vl)
 
         torquePitch += -cgHeight * sumForceCarZ - pitchRate * 720f
