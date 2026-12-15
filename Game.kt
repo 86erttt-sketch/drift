@@ -355,7 +355,7 @@ class Car(private val track: Track) {
         }
 
         if (worstPen > 0f) {
-            physics.resolveBarrierContact(worstNx, worstNz, worstPen, worstCpX, worstCpZ)
+            physics.resolveBarrierContact(worstNx, worstNz, worstPen, worstCpX, worstCpZ, dt)
         }
 
         lapTime += dt

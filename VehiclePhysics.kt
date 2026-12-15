@@ -26,52 +26,52 @@ data class HandlingConfig(
     var steerSpeedLinear: Float = 0.108f,
     var steerSpeedQuad: Float = 0.00145f,
     var minSteerHighSpeedDeg: Float = 4.2f,
-    var steerTurnRateLow: Float = 10.5f,
-    var steerTurnRateHigh: Float = 6.7f,
+    var steerTurnRateLow: Float = 11.0f,
+    var steerTurnRateHigh: Float = 7.4f,
     var steerReturnRateLow: Float = 11.5f,
     var steerReturnRateHigh: Float = 9.5f,
-    var driftTurnInBonusDeg: Float = 5.5f,
-    var driftCountersteerMaxDeg: Float = 46.0f,
-    var driftCountersteerMarginDeg: Float = 6.5f,
-    var casterSelfAlignGain: Float = 0.62f,
-    var casterOverAngleBonus: Float = 0.36f,
+    var driftTurnInBonusDeg: Float = 6.5f,
+    var driftCountersteerMaxDeg: Float = 50.0f,
+    var driftCountersteerMarginDeg: Float = 8.5f,
+    var casterSelfAlignGain: Float = 0.72f,
+    var casterOverAngleBonus: Float = 0.24f,
     var casterMaxDeg: Float = 44.0f,
 
     // --- Плавный газ, ручной тормоз и переходы дрифта ---
     var throttleEngageRate: Float = 9.0f,
     var throttleReleaseRate: Float = 5.0f,
     var handbrakeMaxTorque: Float = 2150.0f,
-    var handbrakeEngageRate: Float = 4.2f,
+    var handbrakeEngageRate: Float = 4.4f,
     var handbrakeReleaseRate: Float = 5.8f,
-    var handbrakeMinSpeed: Float = 4.5f,
-    var driftEnterRate: Float = 1.85f,
+    var handbrakeMinSpeed: Float = 4.0f,
+    var driftEnterRate: Float = 2.0f,
     var driftSustainRate: Float = 3.0f,
-    var driftRecoverySlowRate: Float = 0.80f,
-    var driftRecoveryFastRate: Float = 1.65f,
-    var driftSustainMinAngleDeg: Float = 6.0f,
-    var driftGraceDuration: Float = 0.50f,
+    var driftRecoverySlowRate: Float = 0.78f,
+    var driftRecoveryFastRate: Float = 1.63f,
+    var driftSustainMinAngleDeg: Float = 5.5f,
+    var driftGraceDuration: Float = 0.55f,
 
     // --- Баланс сцепления шин (передняя и задняя оси) ---
     var frontMuLong: Float = 1.28f,
     var frontMuLat: Float = 1.24f,
     var frontBLat: Float = 8.4f,
-    var frontDriftMuBonus: Float = 0.06f,
+    var frontDriftMuBonus: Float = 0.08f,
 
     var rearMuLong: Float = 1.30f,
     var rearMuLat: Float = 1.48f,
     var rearBLat: Float = 9.8f,
     var rearHandbrakeMuLongDrop: Float = 0.18f,
     var rearHandbrakeMuLatDrop: Float = 0.34f,
-    var rearDriftMuLatDrop: Float = 0.36f,
-    var rearMinMuLat: Float = 0.94f,
-    var rearDriftBLatDrop: Float = 3.3f,
+    var rearDriftMuLatDrop: Float = 0.34f,
+    var rearMinMuLat: Float = 0.95f,
+    var rearDriftBLatDrop: Float = 3.2f,
 
     // --- Стабилизация и демпфирование рысканья ---
-    var gripYawDamping: Float = 360.0f,
-    var driftYawDamping: Float = 1080.0f,
-    var speedYawDampingGain: Float = 9.5f,
-    var maxSpeedYawDamping: Float = 420.0f,
-    var countersteerExtraYawDamp: Float = 520.0f,
+    var gripYawDamping: Float = 340.0f,
+    var driftYawDamping: Float = 1020.0f,
+    var speedYawDampingGain: Float = 8.5f,
+    var maxSpeedYawDamping: Float = 380.0f,
+    var countersteerExtraYawDamp: Float = 0.0f,
     var straightCenterYawDamp: Float = 480.0f
 )
 
@@ -189,8 +189,8 @@ class PacejkaTireModel(
             muLong = handling.rearMuLong - handling.rearHandbrakeMuLongDrop * hb - 0.08f * driftSmooth
             val gripDrop = handling.rearHandbrakeMuLatDrop * hb +
                 handling.rearDriftMuLatDrop * driftSmooth * (1f - 0.42f * hb)
-            // Прогрессивный подхват задней шины при чрезмерном угле (> 32°) предотвращает неконтролируемый разворот
-            val overAngleCatch = 0.16f * smoothstep(32f, 46f, absSaDeg) * (1f - 0.45f * hb)
+            // Мягкий подхват задней шины только при экстремальном угле (> 40°) и отпущенном ручнике
+            val overAngleCatch = 0.14f * smoothstep(40f, 56f, absSaDeg) * (1f - hb)
             muLat = max(handling.rearMinMuLat, handling.rearMuLat - gripDrop + overAngleCatch)
             bLat = handling.rearBLat - handling.rearDriftBLatDrop * slideBlend
             cLat = 1.20f + 0.12f * slideBlend
@@ -295,8 +295,8 @@ class VehiclePhysics(
 
     val speed: Float get() = hypot(vx, vz)
     val driftAngleDeg: Float
-        get() = if (forwardSpeed > 2.5f) {
-            Math.toDegrees(atan2(lateralSpeed.toDouble(), max(abs(forwardSpeed), 0.5f).toDouble())).toFloat()
+        get() = if (speed > 2.2f && forwardSpeed > -1.5f) {
+            Math.toDegrees(atan2(lateralSpeed.toDouble(), max(forwardSpeed, 0.25f).toDouble())).toFloat()
         } else 0f
 
     // Телеметрия реального столкновения (для физического отклика, звука и системы искр)
@@ -407,8 +407,8 @@ class VehiclePhysics(
         forwardSpeed = vf
         lateralSpeed = vl
 
-        val absDriftDeg = if (vf > 1.8f) {
-            Math.toDegrees(atan2(abs(vl).toDouble(), max(abs(vf), 1.0f).toDouble())).toFloat()
+        val absDriftDeg = if (sp > 2.0f) {
+            Math.toDegrees(atan2(abs(vl).toDouble(), max(vf, 0.25f).toDouble())).toFloat()
         } else 0f
         // +1 = левый дрифт (vl < 0, нос повёрнут влево), -1 = правый дрифт (vl > 0, нос повёрнут вправо)
         val driftSign = when {
@@ -496,7 +496,7 @@ class VehiclePhysics(
         val highSpeedFrac = ((sp - 12.0f) / 42.0f).coerceIn(0f, 1f)
         val turnRate = handling.steerTurnRateLow +
             (handling.steerTurnRateHigh - handling.steerTurnRateLow) * highSpeedFrac +
-            2.0f * driftBlend
+            3.0f * driftBlend
         val returnRate = handling.steerReturnRateLow +
             (handling.steerReturnRateHigh - handling.steerReturnRateLow) * highSpeedFrac
         val steerRate = if (abs(targetSteer) > 0.01f) turnRate else returnRate
@@ -505,10 +505,11 @@ class VehiclePhysics(
             steerInput = 0f
         }
         val steerAbs = abs(steerInput)
-        val shapedSteer = sign(steerInput) * (0.68f * steerAbs + 0.32f * steerAbs * steerAbs)
+        val shapedSteer = sign(steerInput) * (0.70f * steerAbs + 0.30f * steerAbs * steerAbs)
 
-        // === 3. ИНИЦИАЦИЯ, УДЕРЖАНИЕ И ПЛАВНЫЙ ВЫХОД ИЗ ДРИФТА ===
-        val hbActive = drift && !reversingActive && sp > 1.5f
+        // === 3. ИНИЦИАЦИЯ, УДЕРЖАНИЕ И ПЛАВНЫЙ ВЫХОД ИЗ ДРИФТА (включая BRK+DRIFT и перекладки) ===
+        val hbActive = drift && sp > 1.5f
+        val trailBrakeDrift = serviceBrakeActive && drift && sp > 4.0f
         val hbTarget = if (hbActive) 1f else 0f
         val hbRate = if (hbActive) handling.handbrakeEngageRate else handling.handbrakeReleaseRate
         handbrakeBlend += (hbTarget - handbrakeBlend) * min(1f, dt * hbRate)
@@ -517,33 +518,31 @@ class VehiclePhysics(
         }
 
         val speedFactor = ((sp - handling.handbrakeMinSpeed) / 10.0f).coerceIn(0f, 1f)
-        val latFactor = min(1f, abs(vl) / 2.8f)
-        val yawFactor = min(1f, abs(yawRate) / 0.75f)
+        val latFactor = min(1f, abs(vl) / 2.6f)
+        val yawFactor = min(1f, abs(yawRate) / 0.70f)
         val steerOrSlide = max(abs(steerInput), max(latFactor, yawFactor * 0.85f))
 
         if (hbActive && sp > handling.handbrakeMinSpeed) {
-            val entryTarget = min(1f, handbrakeBlend * speedFactor * (0.35f + 0.65f * steerOrSlide))
-            driftBlend += (max(driftBlend, entryTarget) - driftBlend) * min(1f, dt * 5.2f)
-            driftBlend = min(1f, driftBlend + dt * handling.driftEnterRate * speedFactor * (0.30f + 0.70f * steerOrSlide))
+            val entryTarget = min(1f, handbrakeBlend * speedFactor * (0.40f + 0.60f * steerOrSlide))
+            driftBlend += (max(driftBlend, entryTarget) - driftBlend) * min(1f, dt * 5.5f)
+            driftBlend = min(1f, driftBlend + dt * handling.driftEnterRate * speedFactor * (0.35f + 0.65f * steerOrSlide))
             driftGraceTimer = handling.driftGraceDuration
         } else {
             if (driftGraceTimer > 0f) {
                 driftGraceTimer = max(0f, driftGraceTimer - dt)
             }
             val angleAlive = (absDriftDeg > handling.driftSustainMinAngleDeg) ||
-                (driftGraceTimer > 0f && abs(yawRate) > 0.30f)
+                (driftGraceTimer > 0f && (abs(yawRate) > 0.25f || abs(steerInput) > 0.15f))
 
-            if (driftBlend > 0.02f && vf > 3.8f && angleAlive) {
-                // После отпускания ручника занос плавно поддерживается газом и углом, а короткий сброс газа не обрывает дрифт
+            if (driftBlend > 0.02f && sp > 3.5f && angleAlive) {
                 val effectiveAngle = max(absDriftDeg, if (driftGraceTimer > 0f) 16.0f else 0f)
                 val angleNorm = smoothstep(5.0f, 18.0f, effectiveAngle)
-                val gasFactor = 0.48f + 0.52f * throttleInput
-                val minGraceFloor = if (driftGraceTimer > 0f) 0.28f else 0f
+                val gasFactor = 0.52f + 0.48f * throttleInput
+                val minGraceFloor = if (driftGraceTimer > 0f) 0.32f else 0f
                 val targetSustain = max(minGraceFloor, angleNorm * gasFactor * 0.98f)
                 if (targetSustain >= driftBlend) {
                     driftBlend += (targetSustain - driftBlend) * min(1f, dt * handling.driftSustainRate)
                 } else {
-                    // Постепенное возвращение сцепления: медленнее на большом угле, быстрее при выравнивании машины
                     val recoveryRate = handling.driftRecoverySlowRate +
                         (handling.driftRecoveryFastRate - handling.driftRecoverySlowRate) *
                         (1f - smoothstep(8.0f, 24.0f, absDriftDeg))
@@ -555,50 +554,50 @@ class VehiclePhysics(
             }
         }
 
-        // === 4. СКОРОСТНАЯ КРИВАЯ РУЛЯ, ТОЧНОЕ КОНТРРУЛЕНИЕ И КАСТЕР ===
+        // === 4. СКОРОСТНАЯ КРИВАЯ РУЛЯ И КАСТЕР (КАСТЕР НИКОГДА НЕ БОРЕТСЯ С АКТИВНЫМ РУЛЕМ ИГРОКА!) ===
         val gripMaxDeg = max(
             handling.minSteerHighSpeedDeg,
             handling.maxSteerLowSpeedDeg / (1f + sp * handling.steerSpeedLinear + sp * sp * handling.steerSpeedQuad)
         )
 
-        val isSliding = (absDriftDeg > 6.0f) && (vf > 3.5f) && (sp > 5.0f)
-        // Контрруление: руль повёрнут в сторону скольжения (steerInput и vl одного знака)
-        val isCountersteering = (driftBlend > 0.05f || isSliding) && (abs(vl) > 0.9f) && (steerInput * vl > 0f)
-        val isDeepening = (driftBlend > 0.05f || isSliding) && (abs(vl) > 0.9f) && (steerInput * vl < 0f)
+        val isSliding = (absDriftDeg > 5.5f) && (sp > 4.5f)
+        // Контрруление / перекладка: руль повёрнут в сторону боковой скорости (steerInput и vl одного знака)
+        val isCountersteering = (driftBlend > 0.05f || isSliding) && (abs(vl) > 0.8f) && (steerInput * vl > 0f)
+        val isDeepening = (driftBlend > 0.05f || isSliding) && (abs(vl) > 0.8f) && (steerInput * vl < 0f)
 
         val maxDeg = when {
             isCountersteering -> {
-                // Плавное дозированное контрруление: чуть больше текущего угла (+6.5°), сходящее к gripMaxDeg у 0° (без рывка!)
-                val angBlend = smoothstep(3.5f, 16.0f, absDriftDeg)
-                val csCap = max(gripMaxDeg, min(handling.driftCountersteerMaxDeg, absDriftDeg + handling.driftCountersteerMarginDeg))
-                val csAuth = max(driftBlend, angBlend) * angBlend
+                val angBlend = smoothstep(2.5f, 14.0f, absDriftDeg)
+                val extraMargin = if (hbActive) 14.0f else handling.driftCountersteerMarginDeg
+                val csBase = gripMaxDeg + if (hbActive) 8.0f else 0f
+                val csCap = max(csBase, min(handling.driftCountersteerMaxDeg, absDriftDeg + extraMargin))
+                val csAuth = max(driftBlend, angBlend)
                 gripMaxDeg + (csCap - gripMaxDeg) * min(1f, csAuth)
             }
             isDeepening -> {
-                // На больших углах (>24°) мягко ограничиваем дополнительный докрут внутрь, чтобы не сорваться в разворот 180°
-                val deepTaper = 1f - 0.72f * smoothstep(24.0f, 40.0f, absDriftDeg)
-                (gripMaxDeg + handling.driftTurnInBonusDeg * driftBlend) * deepTaper
+                // При зажатом ручнике/BRK+DRIFT даём полный контроль над углом, без искусственного урезания руля
+                val deepTaper = if (hbActive) 1f else (1f - 0.45f * smoothstep(42.0f, 62.0f, absDriftDeg))
+                val bonus = if (hbActive) 10.0f else handling.driftTurnInBonusDeg
+                (gripMaxDeg + bonus * driftBlend) * deepTaper
             }
-            else -> gripMaxDeg + 4.0f * driftBlend
+            else -> gripMaxDeg + (if (hbActive) 9.0f else 4.5f) * driftBlend
         }
 
         val userSteer = shapedSteer * Math.toRadians(maxDeg.toDouble()).toFloat()
 
-        // Естественное самовыравнивание кастера (стабилизирует дугу на нейтральном руле и ловит перебор угла)
+        // Самовыравнивание кастера работает ТОЛЬКО когда игрок отпустил кнопки руля (handsOff^2 -> 0 при нажатии LEFT/RIGHT!)
+        // и полностью выключается при зажатом DRIFT, чтобы игра никогда не центрировала машину против воли игрока!
         var casterAlign = 0f
-        if (vf > 3.5f && sp > 5.0f && absDriftDeg > 4.0f) {
+        if (vf > 2.5f && sp > 4.5f && absDriftDeg > 4.0f && !hbActive) {
             val slideWeight = max(driftBlend, smoothstep(4.0f, 14.0f, absDriftDeg))
-            val slipAngleCar = atan2(vl, max(abs(vf), 2.5f))
+            val slipAngleCar = atan2(vl, max(vf, 2.0f))
             val overGain = handling.casterSelfAlignGain +
-                handling.casterOverAngleBonus * smoothstep(26.0f, 42.0f, absDriftDeg)
+                handling.casterOverAngleBonus * smoothstep(28.0f, 44.0f, absDriftDeg)
             val casterLimit = Math.toRadians(handling.casterMaxDeg.toDouble()).toFloat()
             casterAlign = (slipAngleCar * overGain * slideWeight).coerceIn(-casterLimit, casterLimit)
         }
-        val casterWeight = when {
-            isCountersteering -> 0.08f
-            isDeepening -> min(1f, (1f - 0.68f * abs(steerInput)) + 0.62f * smoothstep(28.0f, 44.0f, absDriftDeg))
-            else -> 1f - 0.55f * abs(steerInput)
-        }
+        val handsOff = (1f - abs(steerInput)).coerceIn(0f, 1f)
+        val casterWeight = handsOff * handsOff
         val lockLimit = Math.toRadians(52.0).toFloat()
         val baseSteer = (userSteer + casterAlign * casterWeight).coerceIn(-lockLimit, lockLimit)
 
@@ -706,7 +705,7 @@ class VehiclePhysics(
                         tcsScale *= (1f - latCut * gripStrength)
                     }
                 }
-                val driftDriveBoost = 1f + 0.18f * driftBlend * (1f - smoothstep(30.0f, 44.0f, absDriftDeg))
+                val driftDriveBoost = 1f + 0.16f * driftBlend * (1f - smoothstep(32.0f, 48.0f, absDriftDeg))
                 engTorque * totalRatio * 0.88f * throttleInput * tcsScale * driftDriveBoost
             } else {
                 val engBrake = -45f * tanh(avgRearOmega / 4.0f)
@@ -758,10 +757,19 @@ class VehiclePhysics(
             }
 
             val tDrive = if (cfg.isDriven) wheelDriveTorque * 0.5f else 0f
-            var tBrakeMag = if (serviceBrakeActive) 5400f * cfg.brakeBias else 0f
-            if (handbrakeBlend > 0.01f && cfg.hasHandbrake && !reversingActive) {
-                // Ослабляем блокирующий момент ручника после 20° заноса, чтобы он инициировал, а не разворачивал авто
-                val hbTaper = 1f - 0.58f * smoothstep(20.0f, 38.0f, absDriftDeg)
+            var tBrakeMag = 0f
+            if (serviceBrakeActive) {
+                if (cfg.isSteerable) {
+                    // Передний ABS при торможении с рулём или BRK+DRIFT: передние колёса не блокируются в ноль и сохраняют чёткую рулёжку!
+                    val brkScale = if (trailBrakeDrift) 0.40f else 1.0f
+                    val absCut = if (w.slipRatio < -0.18f && (trailBrakeDrift || abs(steerInput) > 0.10f)) 0.18f else 1.0f
+                    tBrakeMag = 5400f * cfg.brakeBias * brkScale * absCut
+                } else {
+                    tBrakeMag = 5400f * cfg.brakeBias
+                }
+            }
+            if (handbrakeBlend > 0.01f && cfg.hasHandbrake) {
+                val hbTaper = 1f - 0.45f * smoothstep(32.0f, 56.0f, absDriftDeg)
                 tBrakeMag += handling.handbrakeMaxTorque * handbrakeBlend * hbTaper
             }
 
@@ -806,47 +814,53 @@ class VehiclePhysics(
         // === 8. СТАБИЛИЗАЦИЯ РЫСКАНЬЯ, УДЕРЖАНИЕ УГЛА И ЗАЩИТА ОТ РАЗВОРОТА ===
         val driftSmooth = smoothstep(0f, 1f, driftBlend)
 
-        // A) Мягкий импульс инициации только при совместном нажатии ручника + руля на скорости
-        if (hbActive && sp > 5.5f && abs(steerInput) > 0.15f && absDriftDeg < 26.0f) {
-            val initWindow = 1f - smoothstep(14.0f, 26.0f, absDriftDeg)
-            torqueYaw += steerInput * handbrakeBlend * speedFactor * initWindow * 2450f
+        // A) Управляемый занос и смена направления при нажатии DRIFT (или BRK+DRIFT) + руль
+        if (hbActive && sp > 4.5f && abs(steerInput) > 0.12f) {
+            val sameDirAsDrift = (driftSign != 0f) && (steerInput * driftSign > 0f)
+            val initWindow = if (sameDirAsDrift) (1f - smoothstep(34.0f, 54.0f, absDriftDeg)) else 1.0f
+            val trailBonus = if (trailBrakeDrift) 1.25f else 1.0f
+            torqueYaw += steerInput * handbrakeBlend * speedFactor * initWindow * trailBonus * 2550f
         }
 
         // B) Поддержка управляемой дуги газом в рабочем диапазоне углов (6..34°); контрруление снимает эту тягу
-        if (driftSmooth > 0.12f && vf > 5.0f && driftSign != 0f && throttleInput > 0.05f) {
-            val sweetBand = smoothstep(4.5f, 12.0f, absDriftDeg) * (1f - smoothstep(26.0f, 36.0f, absDriftDeg))
+        if (driftSmooth > 0.12f && sp > 4.5f && driftSign != 0f && throttleInput > 0.05f) {
+            val sweetBand = smoothstep(4.5f, 12.0f, absDriftDeg) * (1f - smoothstep(24.0f, 34.0f, absDriftDeg))
             val csReduce = when {
                 isCountersteering -> 0.05f
                 isDeepening -> 1.15f
                 else -> 1.0f
             }
-            torqueYaw += driftSign * throttleInput * driftSmooth * sweetBand * csReduce * 2250f
+            torqueYaw += driftSign * throttleInput * driftSmooth * sweetBand * csReduce * 2150f
         }
 
-        // C) Прогрессивная защита от бесконтрольного разворота при превышении ~29..46°
-        if (vf > 3.5f && driftSign != 0f && absDriftDeg > 29.0f) {
-            val overFrac = smoothstep(29.0f, 46.0f, absDriftDeg)
-            torqueYaw -= driftSign * overFrac * 5200f
-            torqueYaw -= yawRate * overFrac * 2400f
-        }
-
-        // D) Демпфирование обратного хлыста (whip-back) при выходе из заноса через 0°
-        if (driftSmooth > 0.05f && absDriftDeg < 14.0f && vf > 4.0f) {
-            if (isCountersteering || abs(steerInput) < 0.15f) {
-                val whipZone = 1f - smoothstep(3.0f, 14.0f, absDriftDeg)
-                torqueYaw -= yawRate * whipZone * 1650f
+        // C) Мягкая защита от бесконтрольного спина ТОЛЬКО на экстремальных углах (>40°) и когда НЕ зажат ручник
+        // (никогда не выпрямляет машину насильно, если игрок сам держит угол или меняет направление!)
+        if (sp > 3.5f && driftSign != 0f && absDriftDeg > 40.0f && !hbActive) {
+            val overFrac = smoothstep(40.0f, 62.0f, absDriftDeg)
+            if (yawRate * driftSign > 0f) {
+                torqueYaw -= yawRate * overFrac * 2600f
+            }
+            if (absDriftDeg > 48.0f && !isDeepening) {
+                val extFrac = smoothstep(48.0f, 68.0f, absDriftDeg)
+                torqueYaw -= driftSign * extFrac * 2200f
             }
         }
 
-        // E) Скоростное демпфирование рысканья и курсовая устойчивость на прямой
+        // D) Демпфирование обратного хлыста у 0° ТОЛЬКО когда игрок отпустил руль (не мешает перекладке кнопками!)
+        if (driftSmooth > 0.05f && absDriftDeg < 12.0f && vf > 4.0f && !hbActive && abs(steerInput) < 0.15f) {
+            val whipZone = 1f - smoothstep(3.0f, 12.0f, absDriftDeg)
+            torqueYaw -= yawRate * whipZone * 1400f
+        }
+
+        // E) Скоростное демпфирование рысканья и курсовая устойчивость на прямой (только при отпущенном руле и ручнике)
         val speedYawDamp = min(handling.maxSpeedYawDamping, sp * handling.speedYawDampingGain)
-        val csExtraDamp = if (isCountersteering) handling.countersteerExtraYawDamp else 0f
+        val driftDampEff = if (hbActive && abs(steerInput) > 0.15f) 620f else handling.driftYawDamping
         val yawDamp = handling.gripYawDamping +
-            (handling.driftYawDamping - handling.gripYawDamping) * driftSmooth +
-            speedYawDamp + csExtraDamp
+            (driftDampEff - handling.gripYawDamping) * driftSmooth +
+            speedYawDamp
         torqueYaw -= yawRate * yawDamp
 
-        if (abs(steerInput) < 0.04f && absDriftDeg < 3.5f && sp > 8.0f && driftSmooth < 0.08f) {
+        if (abs(steerInput) < 0.04f && absDriftDeg < 3.5f && sp > 8.0f && driftSmooth < 0.08f && !hbActive) {
             torqueYaw -= yawRate * handling.straightCenterYawDamp
         }
 
@@ -929,36 +943,57 @@ class VehiclePhysics(
         outwardNz: Float,
         penetration: Float,
         cpX: Float,
-        cpZ: Float
+        cpZ: Float,
+        dt: Float = 1f / 240f
     ) {
         x -= outwardNx * penetration
         z -= outwardNz * penetration
 
         val rx = cpX - x
         val rz = cpZ - z
-        val vPtX = vx - yawRate * rz
-        val vPtZ = vz + yawRate * rx
+        // Точная кинематика в правой СК (+Z вперёд, +Y вверх, +X влево, +yaw влево):
+        // v_pt = (vx + yawRate * rz, vz - yawRate * rx)
+        val vPtX = vx + yawRate * rz
+        val vPtZ = vz - yawRate * rx
         val vn = vPtX * outwardNx + vPtZ * outwardNz
 
         val tx = -outwardNz
         val tz = outwardNx
-        val vt = abs(vPtX * tx + vPtZ * tz)
+        val vtSigned = vPtX * tx + vPtZ * tz
+        val vt = abs(vtSigned)
 
         if (vn > 0f) {
-            val restitution = 0.22f
+            // При лёгком касании борта (wall-tap) почти без отскока; при сильном лобовом ударе — естественный отбой
+            val restitution = if (vn < 3.0f) 0.04f else min(0.18f, 0.04f + (vn - 3.0f) * 0.015f)
             val rCrossN = rx * outwardNz - rz * outwardNx
             val invEffMass = (1f / mass) + (rCrossN * rCrossN) / inertiaYaw
             val jNormal = ((1f + restitution) * vn) / max(invEffMass, 1e-5f)
 
             vx -= outwardNx * (jNormal / mass)
             vz -= outwardNz * (jNormal / mass)
-            yawRate -= (rCrossN * jNormal) / inertiaYaw
 
-            val scrapeDamp = 1f - min(vn * 0.010f + vt * 0.002f, 0.24f)
-            vx *= scrapeDamp
-            vz *= scrapeDamp
-            yawRate *= 0.86f
+            // Исправленный знак момента импульса (плавно отводит бампер от борта, а не втягивает машину в стену!)
+            val yawImp = ((rCrossN * jNormal) / inertiaYaw) * 0.55f
+            yawRate += yawImp.coerceIn(-1.8f, 1.8f)
+
+            // Честное кулоновское трение строго вдоль борта (пропорционально силе удара jNormal, НЕ гасит скорость в ноль!)
+            if (vt > 0.05f) {
+                val muWall = 0.16f
+                val jTang = min(muWall * jNormal, mass * vt * 0.15f)
+                val sVt = if (vtSigned >= 0f) 1f else -1f
+                vx -= tx * sVt * (jTang / mass)
+                vz -= tz * sVt * (jTang / mass)
+            }
         }
+
+        // Непрерывное мягкое скольжение вдоль отбойника с учётом dt (при 240 Гц не убивает скорость и дрифт!)
+        if (vt > 0.10f) {
+            val vNorm = vx * outwardNx + vz * outwardNz
+            val vTang = (vx * tx + vz * tz) * max(0f, 1f - dt * 0.55f)
+            vx = outwardNx * vNorm + tx * vTang
+            vz = outwardNz * vNorm + tz * vTang
+        }
+        yawRate *= max(0f, 1f - dt * 2.2f)
 
         val contactEnergy = max(vn * 1.35f, if (penetration > 0.004f && vt > 4.5f) vt * 0.34f else 0f)
         if (contactEnergy > 0.85f && contactEnergy > collisionImpulse) {
