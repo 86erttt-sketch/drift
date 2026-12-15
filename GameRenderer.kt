@@ -141,6 +141,7 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private var aspect = 1.8f
     private var last = 0L
     private var startNs = 0L
+    private var physicsAccumulator = 0f
     private var glReady = false
     private var frameCounter = 0
     private var pendingLandmarkLoad = false
@@ -1679,17 +1680,21 @@ void main() {
 
         if (Input.reset) {
             car.reset()
+            physicsAccumulator = 0f
             driftEffects.reset()
             sparksEffect.reset()
             exhaustFlame.reset()
             orbitalCamera.resetToDriving(car.h)
             Input.reset = false
         }
-        var rem = dt
-        while (rem > 0f) {
-            val s = min(rem, 1f / 180f)
-            car.update(s)
-            rem -= s
+        // Фиксированный шаг физики 240 Гц (4.167 мс): одинаковая траектория на 30 / 60 / 90 / 120 FPS без микроостатков dt
+        val fixedDt = 1f / 240f
+        physicsAccumulator = min(physicsAccumulator + dt, fixedDt * 12f)
+        var substeps = 0
+        while (physicsAccumulator >= fixedDt && substeps < 12) {
+            car.update(fixedDt)
+            physicsAccumulator -= fixedDt
+            substeps++
         }
 
         carAssembly?.syncFromPhysics(car.physics, car.isBraking, car.isReversing, headlightsOn = true, dt = dt)
