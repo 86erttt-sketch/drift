@@ -53,18 +53,32 @@ void main() {
 }
 """
 
+    /**
+     * Сброс устаревших OpenGL-дескрипторов после потери EGL-контекста (без вызовов glDelete*).
+     */
+    fun resetGlHandles() {
+        fbo = 0
+        depthTexId = 0
+        mapSize = 0
+        ready = false
+        depthProg = 0
+        uLightVP = 0
+        uModel = 0
+    }
+
     fun init(linkProgram: (String, String) -> Int) {
+        resetGlHandles()
         depthProg = linkProgram(depthVS, depthFS)
         uLightVP = GLES30.glGetUniformLocation(depthProg, "uLightVP")
         uModel = GLES30.glGetUniformLocation(depthProg, "uModel")
     }
 
     fun ensureSize(desiredSize: Int) {
-        if (desiredSize <= 0) {
+        if (desiredSize <= 0 || depthProg == 0) {
             releaseTargets()
             return
         }
-        if (desiredSize == mapSize && ready) return
+        if (desiredSize == mapSize && ready && fbo != 0 && depthTexId != 0) return
         releaseTargets()
 
         val fbos = IntArray(1)
@@ -74,6 +88,10 @@ void main() {
         val texs = IntArray(1)
         GLES30.glGenTextures(1, texs, 0)
         depthTexId = texs[0]
+        if (fbo == 0 || depthTexId == 0) {
+            releaseTargets()
+            return
+        }
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, depthTexId)

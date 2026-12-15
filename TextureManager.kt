@@ -17,8 +17,19 @@ class TextureManager {
         private set
     private var maxAnisotropy: Float = 1f
 
+    /**
+     * Сброс устаревших OpenGL-дескрипторов после потери EGL-контекста (без вызовов glDelete*).
+     */
+    fun resetGlHandles() {
+        textures.clear()
+        whiteTexId = 0
+        blackTexId = 0
+        maxTexSize = 2048
+        maxAnisotropy = 1f
+    }
+
     fun init() {
-        release()
+        resetGlHandles()
         val maxSzBuf = IntArray(1)
         GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, maxSzBuf, 0)
         maxTexSize = if (maxSzBuf[0] > 0) maxSzBuf[0] else 2048
@@ -55,6 +66,10 @@ class TextureManager {
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
         val id = ids[0]
+        if (id == 0) {
+            if (recycleAfter) bitmap.recycle()
+            return whiteTexId
+        }
         val wrap = if (repeatWrap) GLES30.GL_REPEAT else GLES30.GL_CLAMP_TO_EDGE
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
@@ -89,6 +104,7 @@ class TextureManager {
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
         val id = ids[0]
+        if (id == 0) return 0
         val buf = ByteBuffer.allocateDirect(4)
         buf.put(r.toByte()).put(g.toByte()).put(b.toByte()).put(a.toByte())
         buf.position(0)

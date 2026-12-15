@@ -438,6 +438,17 @@ class LandmarkPropManager {
         return inst.bundle.parts
     }
 
+    /**
+     * Сброс устаревших OpenGL-дескрипторов после потери EGL-контекста (без вызовов glDelete*).
+     */
+    fun resetGlHandles() {
+        bundles.clear()
+        instances.clear()
+        lanternLights.clear()
+        loaded = false
+        statusNote = ""
+    }
+
     fun release() {
         for (b in bundles.values) b.release()
         bundles.clear()

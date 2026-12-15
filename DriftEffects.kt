@@ -342,7 +342,23 @@ void main() {
         return ((x and 0x7FFFFFFF) / 2147483647f)
     }
 
+    /**
+     * Сброс OpenGL-дескрипторов после потери EGL-контекста (без вызовов glDelete*, CPU-буферы сохраняются).
+     */
+    fun resetGlHandles() {
+        smokeProg = 0
+        skidProg = 0
+        shadowProg = 0
+        smokeVao = 0
+        smokeVbo = 0
+        skidVao = 0
+        skidVbo = 0
+        shadowVao = 0
+        shadowVbo = 0
+    }
+
     fun init(linkProgram: (String, String) -> Int) {
+        resetGlHandles()
         smokeProg = linkProgram(smokeVS, smokeFS)
         uSmokeVP = GLES30.glGetUniformLocation(smokeProg, "uVP")
         uSmokeTex = GLES30.glGetUniformLocation(smokeProg, "uTex")
@@ -427,6 +443,11 @@ void main() {
         GLES30.glEnableVertexAttribArray(1)
         GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, 16, 8)
         GLES30.glBindVertexArray(0)
+
+        if (skidCount > 0) {
+            skidDirtyMin = 0
+            skidDirtyMax = min(skidCount, MAX_SKID_QUADS) - 1
+        }
     }
 
     fun reset() {

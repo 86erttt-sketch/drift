@@ -166,8 +166,45 @@ void main() {
 }
 """
 
+    /**
+     * Сброс всех OpenGL-дескрипторов после потери EGL-контекста (без вызовов glDelete*).
+     */
+    fun resetGlHandles() {
+        quadVao = 0
+        quadVbo = 0
+        brightProg = 0
+        uBrightScene = 0
+        uBrightThreshold = 0
+        blurProg = 0
+        uBlurTex = 0
+        uBlurDir = 0
+        compProg = 0
+        uCompScene = 0
+        uCompBloom = 0
+        uCompBloomStr = 0
+        uCompExposure = 0
+        uCompContrast = 0
+        uCompSpeedFx = 0
+        uCompSharpen = 0
+        uCompTexelSize = 0
+        sceneFbo = 0
+        sceneColorTex = 0
+        sceneDepthRb = 0
+        bloomFboA = 0
+        bloomTexA = 0
+        bloomFboB = 0
+        bloomTexB = 0
+        width = 0
+        height = 0
+        bloomW = 0
+        bloomH = 0
+        currentHalfRes = false
+        ready = false
+        isHdrFbo = false
+    }
+
     fun init(linkProgram: (String, String) -> Int) {
-        releaseTargets()
+        resetGlHandles()
         brightProg = linkProgram(quadVS, brightFS)
         uBrightScene = GLES30.glGetUniformLocation(brightProg, "uScene")
         uBrightThreshold = GLES30.glGetUniformLocation(brightProg, "uThreshold")
@@ -205,7 +242,11 @@ void main() {
 
     fun resize(w: Int, h: Int, halfResBloom: Boolean = currentHalfRes) {
         if (w <= 0 || h <= 0) return
-        if (w == width && h == height && halfResBloom == currentHalfRes && ready) return
+        if (quadVao == 0 || brightProg == 0 || blurProg == 0 || compProg == 0) {
+            ready = false
+            return
+        }
+        if (w == width && h == height && halfResBloom == currentHalfRes && ready && sceneFbo != 0 && sceneColorTex != 0) return
         releaseTargets()
         width = w
         height = h
@@ -217,7 +258,15 @@ void main() {
         val ext = GLES30.glGetString(GLES30.GL_EXTENSIONS) ?: ""
         val tryFloat = ext.contains("EXT_color_buffer_float") || ext.contains("EXT_color_buffer_half_float")
 
-        ready = if (tryFloat && createAllFbos(useFloat = true)) {
+        val floatOk = if (tryFloat) {
+            val ok = createAllFbos(useFloat = true)
+            if (!ok) releaseTargets()
+            ok
+        } else {
+            false
+        }
+
+        ready = if (floatOk) {
             isHdrFbo = true
             true
         } else if (createAllFbos(useFloat = false)) {
@@ -225,6 +274,7 @@ void main() {
             true
         } else {
             releaseTargets()
+            isHdrFbo = false
             false
         }
     }
@@ -233,6 +283,7 @@ void main() {
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
         val id = ids[0]
+        if (id == 0) return 0
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
         val internalFmt = if (useFloat) GLES30.GL_RGBA16F else GLES30.GL_RGBA8
@@ -250,13 +301,17 @@ void main() {
         val fbos = IntArray(3)
         GLES30.glGenFramebuffers(3, fbos, 0)
         sceneFbo = fbos[0]; bloomFboA = fbos[1]; bloomFboB = fbos[2]
+        if (sceneFbo == 0 || bloomFboA == 0 || bloomFboB == 0) return false
 
         sceneColorTex = createColorTex(width, height, useFloat)
         val rbs = IntArray(1)
         GLES30.glGenRenderbuffers(1, rbs, 0)
         sceneDepthRb = rbs[0]
+        if (sceneColorTex == 0 || sceneDepthRb == 0) return false
+
         GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, sceneDepthRb)
         GLES30.glRenderbufferStorage(GLES30.GL_RENDERBUFFER, GLES30.GL_DEPTH_COMPONENT24, width, height)
+        GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, 0)
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sceneFbo)
         GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, sceneColorTex, 0)
@@ -264,11 +319,19 @@ void main() {
         val okScene = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE
 
         bloomTexA = createColorTex(bloomW, bloomH, useFloat)
+        if (bloomTexA == 0) {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            return false
+        }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboA)
         GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, bloomTexA, 0)
         val okA = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE
 
         bloomTexB = createColorTex(bloomW, bloomH, useFloat)
+        if (bloomTexB == 0) {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            return false
+        }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboB)
         GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, bloomTexB, 0)
         val okB = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE

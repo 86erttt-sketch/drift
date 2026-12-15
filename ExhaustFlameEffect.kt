@@ -115,7 +115,17 @@ void main() {
         return ((x and 0x7FFFFFFF) / 2147483647f)
     }
 
+    /**
+     * Сброс OpenGL-дескрипторов после потери EGL-контекста (без вызовов glDelete*).
+     */
+    fun resetGlHandles() {
+        prog = 0
+        vao = 0
+        vbo = 0
+    }
+
     fun init(linkProgram: (String, String) -> Int) {
+        resetGlHandles()
         prog = linkProgram(vs, fs)
         uVP = GLES30.glGetUniformLocation(prog, "uVP")
         uCarModel = GLES30.glGetUniformLocation(prog, "uCarModel")

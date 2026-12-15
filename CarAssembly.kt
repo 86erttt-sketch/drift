@@ -120,7 +120,11 @@ class CarAssembly private constructor(
         }
     }
 
+    private var released: Boolean = false
+
     fun release(texManager: TextureManager? = null) {
+        if (released) return
+        released = true
         rootNode.releaseMeshes()
         if (texManager != null) {
             for (tid in ownedTexIds) {

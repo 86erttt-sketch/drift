@@ -10,9 +10,9 @@ import java.nio.ByteOrder
  * вершина = pos(3) + normal(3) + uv(2) = 32 байта + индексный буфер (GL_UNSIGNED_INT).
  */
 class IndexedMesh(vertices: FloatArray, indices: IntArray) {
-    private val vao: Int
-    private val vbo: Int
-    private val ibo: Int
+    private var vao: Int = 0
+    private var vbo: Int = 0
+    private var ibo: Int = 0
     val indexCount: Int = indices.size
 
     init {
@@ -50,15 +50,23 @@ class IndexedMesh(vertices: FloatArray, indices: IntArray) {
     }
 
     fun draw() {
+        if (vao == 0 || indexCount <= 0) return
         GLES30.glBindVertexArray(vao)
         GLES30.glDrawElements(GLES30.GL_TRIANGLES, indexCount, GLES30.GL_UNSIGNED_INT, 0)
     }
 
     fun release() {
-        val vaos = intArrayOf(vao)
-        val bufs = intArrayOf(vbo, ibo)
-        GLES30.glDeleteVertexArrays(1, vaos, 0)
-        GLES30.glDeleteBuffers(2, bufs, 0)
+        if (vao != 0) {
+            val vaos = intArrayOf(vao)
+            GLES30.glDeleteVertexArrays(1, vaos, 0)
+            vao = 0
+        }
+        if (vbo != 0 || ibo != 0) {
+            val bufs = intArrayOf(vbo, ibo)
+            GLES30.glDeleteBuffers(2, bufs, 0)
+            vbo = 0
+            ibo = 0
+        }
     }
 }
 

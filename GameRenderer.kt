@@ -51,6 +51,7 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     @Volatile private var pendingEnterGarage: Boolean = false
     @Volatile private var pendingStartDrive: Boolean = false
     private var skyVao = 0
+    private var skyVbo = 0
 
     // Шейдер мира (GGX асфальт с нормал-мапой и анти-тайлингом, 6 фасадов, читаемые указатели)
     private var worldProg = 0
@@ -196,10 +197,12 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
         pendingEnterGarage = false
     }
 
-    private fun loadSelectedCar(spec: CarSpec) {
+    private fun loadSelectedCar(spec: CarSpec, releaseOldGlResources: Boolean = true) {
         val old = carAssembly
         carAssembly = null
-        old?.release(texManager)
+        if (releaseOldGlResources) {
+            old?.release(texManager)
+        }
 
         selectedCar = spec
         car.applyCarSpec(spec)
@@ -1213,24 +1216,74 @@ void main() {
         GLES30.glCompileShader(s)
         val ok = IntArray(1)
         GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0)
-        if (ok[0] == 0) throw RuntimeException("Shader error: " + GLES30.glGetShaderInfoLog(s))
+        if (ok[0] == 0) {
+            val log = GLES30.glGetShaderInfoLog(s)
+            GLES30.glDeleteShader(s)
+            throw RuntimeException("Shader error: $log")
+        }
         return s
     }
 
     private fun linkProgram(vSrc: String, fSrc: String): Int {
+        val vs = compile(GLES30.GL_VERTEX_SHADER, vSrc)
+        val fs = try {
+            compile(GLES30.GL_FRAGMENT_SHADER, fSrc)
+        } catch (t: Throwable) {
+            GLES30.glDeleteShader(vs)
+            throw t
+        }
         val p = GLES30.glCreateProgram()
-        GLES30.glAttachShader(p, compile(GLES30.GL_VERTEX_SHADER, vSrc))
-        GLES30.glAttachShader(p, compile(GLES30.GL_FRAGMENT_SHADER, fSrc))
+        GLES30.glAttachShader(p, vs)
+        GLES30.glAttachShader(p, fs)
         GLES30.glLinkProgram(p)
+        GLES30.glDetachShader(p, vs)
+        GLES30.glDetachShader(p, fs)
+        GLES30.glDeleteShader(vs)
+        GLES30.glDeleteShader(fs)
         val ok = IntArray(1)
         GLES30.glGetProgramiv(p, GLES30.GL_LINK_STATUS, ok, 0)
-        if (ok[0] == 0) throw RuntimeException("Link error: " + GLES30.glGetProgramInfoLog(p))
+        if (ok[0] == 0) {
+            val log = GLES30.glGetProgramInfoLog(p)
+            GLES30.glDeleteProgram(p)
+            throw RuntimeException("Link error: $log")
+        }
         return p
+    }
+
+    /**
+     * Сценарий A (потеря EGL-контекста и создание нового):
+     * Обнуляем все устаревшие OpenGL-идентификаторы и ссылки на объекты старого контекста
+     * СТРОГО без вызовов glDelete*, чтобы не затронуть ресурсы нового контекста.
+     * CPU-данные (кэш GLB-моделей в ModelLoaderRegistry, выбранный автомобиль, режим) сохраняются.
+     */
+    private fun resetAllGlHandlesForNewContext() {
+        skyVao = 0
+        skyVbo = 0
+        skyProg = 0
+        worldProg = 0
+        modelProg = 0
+
+        cityTextures = null
+        activeTexTier = -1
+        activeShadowSize = -1
+        cityWorld = null
+        carAssembly = null
+
+        texManager.resetGlHandles()
+        shadowMapper.resetGlHandles()
+        postProcessor.resetGlHandles()
+        driftEffects.resetGlHandles()
+        sparksEffect.resetGlHandles()
+        exhaustFlame.resetGlHandles()
+        landmarkProps.resetGlHandles()
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         glReady = false
         try {
+        // 0. Сначала сбрасываем все GL-дескрипторы старого контекста без glDelete*
+        resetAllGlHandlesForNewContext()
+
         GLES30.glClearColor(0.002f, 0.002f, 0.004f, 1f)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -1251,7 +1304,8 @@ void main() {
         GLES30.glBindVertexArray(skyVao)
         val skyVb = IntArray(1)
         GLES30.glGenBuffers(1, skyVb, 0)
-        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, skyVb[0])
+        skyVbo = skyVb[0]
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, skyVbo)
         val tri = floatArrayOf(-1f, -1f, 3f, -1f, -1f, 3f)
         val fb = ByteBuffer.allocateDirect(tri.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         fb.put(tri).position(0)
@@ -1348,10 +1402,16 @@ void main() {
         activeTexTier = initQ.texResolutionTier
         activeShadowSize = initQ.shadowTexSize
 
-        cityWorld?.release()
+        shadowMapper.ensureSize(initQ.shadowMapSize)
+        if (surfaceW > 1 && surfaceH > 1) {
+            postProcessor.resize(surfaceW, surfaceH, initQ.bloomHalfRes)
+        }
+
+        // В новом контексте cityWorld уже обнулён без glDelete* — создаём геометрию заново
         cityWorld = CityBuilder.build(track)
 
-        loadSelectedCar(selectedCar)
+        // В новом контексте carAssembly уже обнулён без glDelete* — пересоздаём меши и загружаем все текстуры из CPU-кэша GLB
+        loadSelectedCar(selectedCar, releaseOldGlResources = false)
         if (gameMode == GameMode.GARAGE) {
             orbitalCamera.enterGarage(car.h)
         } else {
