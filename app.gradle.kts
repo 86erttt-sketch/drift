@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 33
-        versionName = "2.3-skyline-rx7"
+        versionCode = 34
+        versionName = "2.4-skyline-supra"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

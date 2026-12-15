@@ -5,6 +5,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -101,11 +103,28 @@ class GlbLoader : ModelLoader {
             }
 
             var imgIndex = -1
+            var bcTexCoord = 0
+            var uvTransform: FloatArray? = null
             val bct = pbr?.optJSONObject("baseColorTexture")
             if (bct != null) {
                 val texIdx = bct.optInt("index", -1)
                 if (texIdx in 0 until texturesJson.length()) {
                     imgIndex = texturesJson.getJSONObject(texIdx).optInt("source", -1)
+                }
+                bcTexCoord = bct.optInt("texCoord", 0)
+                val bctExt = bct.optJSONObject("extensions")?.optJSONObject("KHR_texture_transform")
+                if (bctExt != null) {
+                    val offA = bctExt.optJSONArray("offset")
+                    val scA = bctExt.optJSONArray("scale")
+                    val offU = if (offA != null && offA.length() >= 2) offA.getDouble(0).toFloat() else 0f
+                    val offV = if (offA != null && offA.length() >= 2) offA.getDouble(1).toFloat() else 0f
+                    val scU = if (scA != null && scA.length() >= 2) scA.getDouble(0).toFloat() else 1f
+                    val scV = if (scA != null && scA.length() >= 2) scA.getDouble(1).toFloat() else 1f
+                    val rot = bctExt.optDouble("rotation", 0.0).toFloat()
+                    if (bctExt.has("texCoord")) {
+                        bcTexCoord = bctExt.optInt("texCoord", bcTexCoord)
+                    }
+                    uvTransform = floatArrayOf(offU, offV, scU, scV, rot)
                 }
             }
 
@@ -127,6 +146,8 @@ class GlbLoader : ModelLoader {
             val doubleSided = m.optBoolean("doubleSided", false)
             val extObj = m.optJSONObject("extensions")
             val isUnlit = extObj != null && extObj.has("KHR_materials_unlit")
+            val ccObj = extObj?.optJSONObject("KHR_materials_clearcoat")
+            val clearcoat = ccObj?.optDouble("clearcoatFactor", 0.0)?.toFloat() ?: 0f
 
             materials.add(
                 MaterialDef(
@@ -139,7 +160,10 @@ class GlbLoader : ModelLoader {
                     alphaCutoff = alphaCutoff,
                     doubleSided = doubleSided,
                     baseColorImageIndex = imgIndex,
-                    unlit = isUnlit
+                    unlit = isUnlit,
+                    clearcoat = clearcoat,
+                    baseColorTexCoord = bcTexCoord,
+                    baseColorUvTransform = uvTransform
                 )
             )
         }
@@ -163,9 +187,18 @@ class GlbLoader : ModelLoader {
                 val normals = if (attrs.has("NORMAL")) {
                     readFloatVecAccessor(binBuf, bufferViews, accessors, attrs.getInt("NORMAL"), 3)
                 } else null
-                val uvs = if (attrs.has("TEXCOORD_0")) {
-                    readFloatVecAccessor(binBuf, bufferViews, accessors, attrs.getInt("TEXCOORD_0"), 2)
+                val matIdx = p.optInt("material", -1)
+                val matDef = if (matIdx in materials.indices) materials[matIdx] else null
+                val uvKey = "TEXCOORD_${matDef?.baseColorTexCoord ?: 0}"
+                val resolvedUvKey = when {
+                    attrs.has(uvKey) -> uvKey
+                    attrs.has("TEXCOORD_0") -> "TEXCOORD_0"
+                    else -> null
+                }
+                val uvs = if (resolvedUvKey != null) {
+                    readFloatVecAccessor(binBuf, bufferViews, accessors, attrs.getInt(resolvedUvKey), 2)
                 } else null
+                val uvXform = matDef?.baseColorUvTransform
 
                 val indices = if (p.has("indices")) {
                     readIndexAccessor(binBuf, bufferViews, accessors, p.getInt("indices"))
@@ -175,6 +208,8 @@ class GlbLoader : ModelLoader {
 
                 val finalNormals = normals ?: computeNormals(positions, indices)
                 val packed = FloatArray(vertCount * 8)
+                val rotCos = if (uvXform != null) cos(uvXform[4].toDouble()).toFloat() else 1f
+                val rotSin = if (uvXform != null) sin(uvXform[4].toDouble()).toFloat() else 0f
                 for (v in 0 until vertCount) {
                     val dst = v * 8
                     packed[dst] = positions[v * 3]
@@ -184,12 +219,18 @@ class GlbLoader : ModelLoader {
                     packed[dst + 4] = finalNormals[v * 3 + 1]
                     packed[dst + 5] = finalNormals[v * 3 + 2]
                     if (uvs != null) {
-                        packed[dst + 6] = uvs[v * 2]
-                        packed[dst + 7] = uvs[v * 2 + 1]
+                        var u = uvs[v * 2]
+                        var vt = uvs[v * 2 + 1]
+                        if (uvXform != null) {
+                            val su = u * uvXform[2]
+                            val sv = vt * uvXform[3]
+                            u = su * rotCos + sv * rotSin + uvXform[0]
+                            vt = -su * rotSin + sv * rotCos + uvXform[1]
+                        }
+                        packed[dst + 6] = u
+                        packed[dst + 7] = vt
                     }
                 }
-
-                val matIdx = p.optInt("material", -1)
                 primList.add(PrimitiveData(packed, indices, matIdx, Aabb.fromVertices(packed, 8)))
             }
             parsedMeshes.add(primList)

@@ -72,7 +72,10 @@ class MaterialDef(
     val alphaCutoff: Float,
     val doubleSided: Boolean,
     val baseColorImageIndex: Int,
-    val unlit: Boolean = false
+    val unlit: Boolean = false,
+    val clearcoat: Float = 0f,
+    val baseColorTexCoord: Int = 0,
+    val baseColorUvTransform: FloatArray? = null // [offU, offV, scaleU, scaleV, rotRad]
 )
 
 /**
@@ -133,15 +136,30 @@ interface ModelLoader {
 
 object ModelLoaderRegistry {
     private val loaders = mutableListOf<ModelLoader>(GlbLoader())
+    private val cacheLock = Any()
+    private val assetCache = HashMap<String, ModelAsset>(4)
 
     fun register(loader: ModelLoader) {
         loaders.add(loader)
     }
 
     fun load(assets: AssetManager, path: String): ModelAsset {
+        synchronized(cacheLock) {
+            assetCache[path]?.let { return it }
+        }
         val loader = loaders.firstOrNull { it.canLoad(path) }
             ?: throw IllegalArgumentException("No ModelLoader registered for: $path")
-        return loader.load(assets, path)
+        val loaded = loader.load(assets, path)
+        synchronized(cacheLock) {
+            assetCache[path] = loaded
+        }
+        return loaded
+    }
+
+    fun clearCache() {
+        synchronized(cacheLock) {
+            assetCache.clear()
+        }
     }
 }
 

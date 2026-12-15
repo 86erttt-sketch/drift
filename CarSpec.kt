@@ -2,11 +2,11 @@ package com.example.shutoku
 
 enum class CarId(val index: Int) {
     SKYLINE_R34(0),
-    MAZDA_RX7(1)
+    TOYOTA_SUPRA(1)
 }
 
 /**
- * Индивидуальные визуальные и геометрические привязки для каждого автомобиля в гараже:
+ * Индивидуальные визуальные и геометрические привязки для каждого автомобиля:
  * путь к GLB-модели, координаты фар, задних фонарей, выхлопной трубы, контура коллайдеров и камеры.
  */
 data class CarSpec(
@@ -75,40 +75,40 @@ object CarCatalog {
         wheelCamFocusZ = 1.34f
     )
 
-    val MAZDA_RX7 = CarSpec(
-        id = CarId.MAZDA_RX7,
-        displayName = "MAZDA RX-7 FD3S",
-        subtitle = "Spirit R Type A • Rotary",
-        engineSpec = "1.3L 13B-REW Twin-Turbo Rotary",
-        year = 1999,
+    val TOYOTA_SUPRA = CarSpec(
+        id = CarId.TOYOTA_SUPRA,
+        displayName = "TOYOTA SUPRA MK4 A80",
+        subtitle = "RZ Twin-Turbo • Widebody",
+        engineSpec = "3.0L 2JZ-GTE Twin-Turbo I6",
+        year = 1997,
         driveLabel = "RWD",
-        powerHp = 335,
-        torqueNm = 485,
-        weightKg = 1260,
+        powerHp = 445,
+        torqueNm = 665,
+        weightKg = 1545,
         assetPaths = arrayOf(
-            "mazda_rx-7.glb",
-            "models/mazda_rx-7.glb"
+            "toyota_supra_mk4_a80.glb",
+            "models/toyota_supra_mk4_a80.glb"
         ),
-        headlightHalfX = 0.635f,
-        headlightY = 0.65f,
-        headlightZ = 1.88f,
-        taillightHalfX = 0.56f,
-        taillightY = 0.745f,
-        taillightZ = -2.14f,
-        exhaustTipX = -0.529f,
-        exhaustTipY = 0.277f,
-        exhaustTipZ = -2.237f,
-        hullLocalX = floatArrayOf(0.92f, -0.92f, 0.94f, -0.94f, 0.92f, -0.92f),
-        hullLocalZ = floatArrayOf(2.14f, 2.14f, 0.00f, 0.00f, -2.30f, -2.30f),
-        underbodyLocalX = floatArrayOf(0.88f, -0.88f, 0.80f, -0.80f, 0.80f, -0.80f, 0.88f, -0.88f),
-        underbodyLocalY = floatArrayOf(0.140f, 0.140f, 0.135f, 0.135f, 0.135f, 0.135f, 0.155f, 0.155f),
-        underbodyLocalZ = floatArrayOf(2.06f, 2.06f, 1.26f, 1.26f, -1.26f, -1.26f, -2.22f, -2.22f),
-        chaseCamDist = 6.20f,
-        garageCamDist = 5.10f,
-        wheelCamFocusZ = 1.27f
+        headlightHalfX = 0.64f,
+        headlightY = 0.56f,
+        headlightZ = 2.08f,
+        taillightHalfX = 0.46f,
+        taillightY = 0.79f,
+        taillightZ = -2.13f,
+        exhaustTipX = 0.457f,
+        exhaustTipY = 0.280f,
+        exhaustTipZ = -2.257f,
+        hullLocalX = floatArrayOf(0.94f, -0.94f, 0.96f, -0.96f, 0.94f, -0.94f),
+        hullLocalZ = floatArrayOf(2.30f, 2.30f, 0.00f, 0.00f, -2.26f, -2.26f),
+        underbodyLocalX = floatArrayOf(0.90f, -0.90f, 0.84f, -0.84f, 0.84f, -0.84f, 0.90f, -0.90f),
+        underbodyLocalY = floatArrayOf(0.145f, 0.145f, 0.140f, 0.140f, 0.140f, 0.140f, 0.160f, 0.160f),
+        underbodyLocalZ = floatArrayOf(2.22f, 2.22f, 1.26f, 1.26f, -1.26f, -1.26f, -2.18f, -2.18f),
+        chaseCamDist = 6.40f,
+        garageCamDist = 5.30f,
+        wheelCamFocusZ = 1.26f
     )
 
-    val ALL: Array<CarSpec> = arrayOf(SKYLINE_R34, MAZDA_RX7)
+    val ALL: Array<CarSpec> = arrayOf(SKYLINE_R34, TOYOTA_SUPRA)
 
     fun byId(id: CarId): CarSpec = ALL[id.index]
 }
