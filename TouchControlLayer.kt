@@ -18,7 +18,11 @@ enum class ControlAction(val isSteeringGroup: Boolean, val isPedalGroup: Boolean
     CAM_PRESET(false, false, false),
     CAM_DRIVE(false, false, false),
     FX_CYCLE(false, false, false),
-    RESET(false, false, false)
+    RESET(false, false, false),
+    GARAGE_OPEN(false, false, false),
+    GARAGE_PREV(false, false, false),
+    GARAGE_NEXT(false, false, false),
+    GARAGE_DRIVE(false, false, false)
 }
 
 /**

@@ -16,6 +16,7 @@ class ExhaustFlameEffect {
     private var uCarModel = 0
     private var uIntensity = 0
     private var uLength = 0
+    private var uTipLocal = 0
     private var uTime = 0
     private var uHdr = 0
 
@@ -43,15 +44,20 @@ class ExhaustFlameEffect {
     var worldTipZ: Float = 0f
         private set
 
-    private val tipLocalX = 0.409f
-    private val tipLocalY = 0.303f
-    private val tipLocalZ = -2.223f
+    private var tipLocalX = 0.409f
+    private var tipLocalY = 0.303f
+    private var tipLocalZ = -2.223f
+
+    fun setExhaustTip(x: Float, y: Float, z: Float) {
+        tipLocalX = x; tipLocalY = y; tipLocalZ = z
+    }
 
     private val vs = """#version 300 es
 uniform mat4 uVP;
 uniform mat4 uCarModel;
 uniform float uLength;
 uniform float uTime;
+uniform vec3 uTipLocal;
 layout(location = 0) in vec3 aLocalPos;
 layout(location = 1) in vec2 aUv;
 out vec2 vUv;
@@ -59,9 +65,9 @@ void main() {
     vUv = aUv;
     float flutter = sin(uTime * 85.0 + aLocalPos.z * 14.0) * 0.018 * aLocalPos.z;
     vec3 p = vec3(
-        0.409 + aLocalPos.x + flutter,
-        0.303 + aLocalPos.y + flutter * 0.6,
-        -2.223 - aLocalPos.z * uLength
+        uTipLocal.x + aLocalPos.x + flutter,
+        uTipLocal.y + aLocalPos.y + flutter * 0.6,
+        uTipLocal.z - aLocalPos.z * uLength
     );
     gl_Position = uVP * (uCarModel * vec4(p, 1.0));
 }
@@ -115,6 +121,7 @@ void main() {
         uCarModel = GLES30.glGetUniformLocation(prog, "uCarModel")
         uIntensity = GLES30.glGetUniformLocation(prog, "uIntensity")
         uLength = GLES30.glGetUniformLocation(prog, "uLength")
+        uTipLocal = GLES30.glGetUniformLocation(prog, "uTipLocal")
         uTime = GLES30.glGetUniformLocation(prog, "uTime")
         uHdr = GLES30.glGetUniformLocation(prog, "uHdr")
 
@@ -252,6 +259,7 @@ void main() {
         GLES30.glUniform1f(uIntensity, flameIntensity)
         GLES30.glUniform1f(uLength, activeFlashLen * (0.65f + 0.45f * flameIntensity))
         GLES30.glUniform1f(uTime, elapsed)
+        GLES30.glUniform3f(uTipLocal, tipLocalX, tipLocalY, tipLocalZ)
         GLES30.glUniform1f(uHdr, if (hdrOutput) 1f else 0f)
 
         GLES30.glBindVertexArray(vao)

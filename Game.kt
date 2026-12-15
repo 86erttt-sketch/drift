@@ -291,6 +291,16 @@ class Car(private val track: Track) {
 
     init { reset() }
 
+    var activeProfile: VehicleProfile = CarCatalog.SKYLINE_R34
+        private set
+
+    fun applyProfile(profile: VehicleProfile) {
+        activeProfile = profile
+        physics.applyProfile(profile)
+        hullLocalX = profile.visual.hullLocalX.copyOf()
+        hullLocalZ = profile.visual.hullLocalZ.copyOf()
+    }
+
     fun applyWheelMounts(mounts: List<WheelMountSpec>) {
         physics.applyWheelMounts(mounts)
     }
@@ -304,9 +314,8 @@ class Car(private val track: Track) {
         nearestIdx = 0
     }
 
-    // 6 контрольных точек периметра кузова Skyline GT-R R34 (передний сплиттер, борта, задний бампер)
-    private val hullLocalX = floatArrayOf( 0.94f, -0.94f,  0.96f, -0.96f,  0.94f, -0.94f)
-    private val hullLocalZ = floatArrayOf( 2.48f,  2.48f,  0.00f,  0.00f, -2.34f, -2.34f)
+    private var hullLocalX = CarCatalog.SKYLINE_R34.visual.hullLocalX.copyOf()
+    private var hullLocalZ = CarCatalog.SKYLINE_R34.visual.hullLocalZ.copyOf()
 
     fun update(dt: Float) {
         physics.step(

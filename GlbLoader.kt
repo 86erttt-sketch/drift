@@ -222,7 +222,9 @@ class GlbLoader : ModelLoader {
             val scale = floatArrayOf(1f, 1f, 1f)
 
             val matArr = nObj.optJSONArray("matrix")
+            val localMatrix: FloatArray
             if (matArr != null && matArr.length() == 16) {
+                localMatrix = FloatArray(16) { k -> matArr.getDouble(k).toFloat() }
                 decomposeMatrix(matArr, translation, rotation, scale)
             } else {
                 val tArr = nObj.optJSONArray("translation")
@@ -237,6 +239,7 @@ class GlbLoader : ModelLoader {
                 if (sArr != null && sArr.length() == 3) {
                     for (k in 0 until 3) scale[k] = sArr.getDouble(k).toFloat()
                 }
+                localMatrix = MeshGeometryUtils.composeTrsMatrix(translation, rotation, scale)
             }
 
             val meshIdx = nObj.optInt("mesh", -1)
@@ -251,7 +254,8 @@ class GlbLoader : ModelLoader {
                     translation = translation,
                     rotation = rotation,
                     scale = scale,
-                    primitives = prims
+                    primitives = prims,
+                    localMatrix = localMatrix
                 )
             )
         }

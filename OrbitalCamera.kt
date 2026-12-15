@@ -15,7 +15,8 @@ enum class CameraMode(val label: String) {
     PRESET_LEFT("ЛЕВО"),
     PRESET_RIGHT("ПРАВО"),
     PRESET_TOP("ВЕРХ"),
-    PRESET_WHEEL("КОЛЕСО")
+    PRESET_WHEEL("КОЛЕСО"),
+    GARAGE("ГАРАЖ")
 }
 
 /**
@@ -47,6 +48,10 @@ class OrbitalCamera {
     private var chaseHeading: Float = 0f
     private var chaseLatOffset: Float = 0f
     private var initialized: Boolean = false
+    @Volatile private var baseChaseDist: Float = 6.55f
+    @Volatile private var garageBaseDist: Float = 5.45f
+    @Volatile private var wheelFocusZ: Float = 1.34f
+    @Volatile private var garageUserPause: Float = 0f
 
     var eyeX: Float = 0f; private set
     var eyeY: Float = 2.15f; private set
@@ -59,12 +64,42 @@ class OrbitalCamera {
     private val projBuf = FloatArray(5)
 
     val isDrivingMode: Boolean get() = mode == CameraMode.CHASE
+    val isGarageMode: Boolean get() = mode == CameraMode.GARAGE
+
+    fun setVehicleFraming(chaseDist: Float, garageDist: Float, wheelZ: Float) {
+        baseChaseDist = chaseDist
+        garageBaseDist = garageDist
+        wheelFocusZ = wheelZ
+        if (mode == CameraMode.GARAGE) {
+            targetDist = garageDist
+        } else if (mode == CameraMode.CHASE) {
+            targetDist = chaseDist
+        }
+    }
+
+    fun enterGarage(carHeading: Float? = null) {
+        mode = CameraMode.GARAGE
+        targetYawRel = 2.48f
+        targetPitch = 0.21f
+        targetDist = garageBaseDist
+        targetLookX = 0f; targetLookY = 0.72f; targetLookZ = 0.08f
+        smoothYawRel = targetYawRel
+        smoothPitch = targetPitch
+        smoothDist = targetDist
+        smoothLookX = targetLookX; smoothLookY = targetLookY; smoothLookZ = targetLookZ
+        garageUserPause = 0f
+        if (carHeading != null) {
+            chaseHeading = carHeading
+            chaseLatOffset = 0f
+            initialized = true
+        }
+    }
 
     fun resetToDriving(carHeading: Float? = null) {
         mode = CameraMode.CHASE
         targetYawRel = 0f
         targetPitch = 0.24f
-        targetDist = 6.55f
+        targetDist = baseChaseDist
         targetLookX = 0f; targetLookY = 0.85f; targetLookZ = 0f
         if (carHeading != null) {
             chaseHeading = carHeading
@@ -82,6 +117,7 @@ class OrbitalCamera {
             CameraMode.PRESET_RIGHT -> CameraMode.PRESET_TOP
             CameraMode.PRESET_TOP -> CameraMode.PRESET_WHEEL
             CameraMode.PRESET_WHEEL -> CameraMode.CHASE
+            CameraMode.GARAGE -> CameraMode.GARAGE
         }
         applyPreset(next)
         return next
@@ -91,7 +127,7 @@ class OrbitalCamera {
         mode = preset
         when (preset) {
             CameraMode.CHASE -> {
-                targetYawRel = 0f; targetPitch = 0.24f; targetDist = 6.55f
+                targetYawRel = 0f; targetPitch = 0.24f; targetDist = baseChaseDist
                 targetLookX = 0f; targetLookY = 0.85f; targetLookZ = 0f
             }
             CameraMode.PRESET_REAR -> {
@@ -116,9 +152,9 @@ class OrbitalCamera {
             }
             CameraMode.PRESET_WHEEL -> {
                 targetYawRel = 1.18f; targetPitch = 0.06f; targetDist = 3.15f
-                targetLookX = 0.68f; targetLookY = 0.38f; targetLookZ = 1.34f
+                targetLookX = 0.68f; targetLookY = 0.38f; targetLookZ = wheelFocusZ
             }
-            CameraMode.ORBIT -> {}
+            CameraMode.ORBIT, CameraMode.GARAGE -> {}
         }
     }
 
@@ -134,6 +170,8 @@ class OrbitalCamera {
             smoothPitch = targetPitch
             smoothDist = targetDist
             smoothLookX = targetLookX; smoothLookY = targetLookY; smoothLookZ = targetLookZ
+        } else if (mode == CameraMode.GARAGE) {
+            garageUserPause = 4.5f
         } else if (mode != CameraMode.ORBIT) {
             mode = CameraMode.ORBIT
             targetLookX = 0f; targetLookY = 0.76f; targetLookZ = 0f
@@ -150,6 +188,8 @@ class OrbitalCamera {
             targetPitch = 0.24f
             targetDist = 5.8f
             targetLookX = 0f; targetLookY = 0.76f; targetLookZ = 0f
+        } else if (mode == CameraMode.GARAGE) {
+            garageUserPause = 4.5f
         } else if (mode != CameraMode.ORBIT) {
             mode = CameraMode.ORBIT
         }
@@ -184,7 +224,7 @@ class OrbitalCamera {
             val clx = cfz
             val clz = -cfx
 
-            val camDist = 6.55f + speedNorm * 0.65f
+            val camDist = baseChaseDist + speedNorm * 0.65f
             eyeX = car.x - cfx * camDist + clx * chaseLatOffset
             eyeY = 2.15f - speedNorm * 0.14f + speedShake
             eyeZ = car.z - cfz * camDist + clz * chaseLatOffset
@@ -193,6 +233,13 @@ class OrbitalCamera {
             lookZ = car.z + cfz * 5.8f
             fovDeg = 56f + min(car.speed * 0.28f, 18f)
         } else {
+            if (mode == CameraMode.GARAGE) {
+                if (garageUserPause > 0f) {
+                    garageUserPause = max(0f, garageUserPause - dt)
+                } else {
+                    targetYawRel += dt * 0.22f
+                }
+            }
             val k = min(1f, dt * 10.5f)
             smoothYawRel += (targetYawRel - smoothYawRel) * k
             smoothPitch += (targetPitch - smoothPitch) * k
