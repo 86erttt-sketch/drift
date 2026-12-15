@@ -163,20 +163,6 @@ private class BuildingTransform(
         quad(b, x0, y0, lz, u0, v1, x1, y0, lz, u1, v1, x1, y1, lz, u1, v0, x0, y1, lz, u0, v0, 0f, 0f, 1f)
     }
 
-    /** Японская выступающая консольная вывеска (袖看板) на двойных стальных кронштейнах над тротуаром. */
-    fun sodeKanban(
-        neonB: WorldBatchBuilder,
-        metalB: WorldBatchBuilder,
-        wallX: Float, dirX: Float, yCenter: Float, zPos: Float,
-        signHeight: Float, signDepth: Float, atlasIndex: Int
-    ) {
-        val sx = wallX + dirX * (0.48f + signDepth * 0.20f)
-        neonSign(neonB, sx, yCenter, zPos, 0.34f, signHeight, signDepth, atlasIndex)
-        val brX = wallX + dirX * 0.24f
-        box(metalB, brX, yCenter + signHeight * 0.34f, zPos, 0.52f, 0.10f, 0.12f, 0.25f)
-        box(metalB, brX, yCenter - signHeight * 0.34f, zPos, 0.52f, 0.10f, 0.12f, 0.25f)
-    }
-
     fun prism(
         b: WorldBatchBuilder,
         polyX: FloatArray,
@@ -645,38 +631,36 @@ object TokyoArchitecture {
             val roll = rnd.nextFloat()
             val archetype = if (isFrontPass) {
                 when (effectiveZone) {
-                    // Участок A — Japanese Residential & Backstreet (жилые дома, матия, гаражи, кофейни, изакаи, парковки)
+                    // Участок A — Japanese Residential & Backstreet (дома, матия, гаражи, кофейни, парковки, жилые дома)
                     0 -> when {
-                        roll < 0.18f -> 2  // Tokyo Residential Mansion (балконы + наружная лестница + кондиционеры)
-                        roll < 0.34f -> 3  // Showa Machiya Townhouse (скатная крыша кавара + решётки коси)
-                        roll < 0.47f -> 5  // JDM Auto Garage / Workshop (рольставни + навес + офис наверху)
-                        roll < 0.59f -> 13 // Traditional Timber Izakaya / Yakitori с гирляндой фонарей и верандой
-                        roll < 0.70f -> 11 // Kissaten Cafe / Bakery (珈琲 CAFE)
-                        roll < 0.79f -> 6  // Open-Air Coin Parking 24H
-                        roll < 0.88f -> 0  // Neighborhood Ramen-ya
+                        roll < 0.20f -> 2  // Tokyo Residential Mansion (балконы + наружная лестница + кондиционеры)
+                        roll < 0.38f -> 3  // Showa Machiya Townhouse (скатная крыша кавара + решётки коси)
+                        roll < 0.52f -> 5  // JDM Auto Garage / Workshop (рольставни + навес + офис наверху)
+                        roll < 0.64f -> 11 // Kissaten Cafe / Bakery (珈琲 CAFE)
+                        roll < 0.74f -> 6  // Open-Air Coin Parking 24H
+                        roll < 0.86f -> 0  // Neighborhood Ramen-ya / Izakaya
                         roll < 0.94f -> 4  // Narrow Pencil Building + Fire Escape
                         else -> 1          // Corner Konbini 24H + Apartments
                     }
-                    // Участок B — Japanese Shopping & Ramen Street (раменные, Shotengai, Заккё-билдинги, изакаи, Konbini, кафе)
+                    // Участок B — Japanese Shopping & Ramen Street (раменные, Shotengai, Konbini, кафе, узкие здания с вывесками)
                     1 -> when {
-                        roll < 0.18f -> 0  // Ramen-ya (скатный навес + фонари Чочин + вывески)
-                        roll < 0.35f -> 7  // Twin-Unit Shotengai Shop Row (две разные лавки рядом)
-                        roll < 0.51f -> 12 // Corner Multi-Tenant Zakkyo-Bldg (стопка вывесок арендаторов + угловая витрина)
-                        roll < 0.65f -> 13 // Timber Yakitori / Izakaya с деревянной верандой и гирляндой фонарей
-                        roll < 0.77f -> 1  // Konbini 24H + Apartments
-                        roll < 0.87f -> 11 // Kissaten Cafe / Bakery
-                        roll < 0.94f -> 4  // Narrow Pencil Building с вертикальными вывесками и пожарной лестницей
-                        else -> 6          // Coin Parking 24H
+                        roll < 0.24f -> 0  // Ramen-ya / Izakaya (скатный навес + фонари Чочин + вывески)
+                        roll < 0.44f -> 7  // Twin-Unit Shotengai Shop Row (две разные лавки рядом!)
+                        roll < 0.58f -> 1  // Konbini 24H + Apartments
+                        roll < 0.72f -> 11 // Kissaten Cafe / Bakery
+                        roll < 0.86f -> 4  // Narrow Pencil Building с вертикальными вывесками и пожарной лестницей
+                        roll < 0.93f -> 6  // Coin Parking 24H
+                        else -> 2          // Residential Mansion over Shops
                     }
-                    // Участок C — Urban Night Road (4-7 этажные городские дома, Заккё-билдинги, аркады, паркинги)
+                    // Участок C — Urban Night Road (4-7 этажные городские дома, угловые аркады, паркинги, кирпичные дома)
                     else -> when {
-                        roll < 0.20f -> 9  // Corner Commercial & Arcade Mid-Rise (глубокая 3D-сетка)
-                        roll < 0.38f -> 12 // Multi-Tenant Urban Zakkyo-Bldg (скошенный угол + стопка вывесок)
-                        roll < 0.54f -> 2  // Mid-Rise Tokyo Residential Mansion (4-6 этажей)
-                        roll < 0.68f -> 10 // Modern Terracotta Step-Back Apartment
-                        roll < 0.79f -> 1  // Urban Konbini 24H + Mid-Rise
-                        roll < 0.89f -> 8  // Multi-Level Urban Parking Tower
-                        else -> 4          // Narrow Urban Pencil Building
+                        roll < 0.22f -> 9  // Corner Commercial & Arcade Mid-Rise (глубокая 3D-сетка)
+                        roll < 0.42f -> 2  // Mid-Rise Tokyo Residential Mansion (4-6 этажей)
+                        roll < 0.56f -> 10 // Modern Terracotta Step-Back Apartment
+                        roll < 0.68f -> 1  // Urban Konbini 24H + Mid-Rise
+                        roll < 0.80f -> 8  // Multi-Level Urban Parking Tower
+                        roll < 0.90f -> 4  // Narrow Urban Pencil Building
+                        else -> 0          // Corner Izakaya / Ramen
                     }
                 }
             } else {
@@ -707,8 +691,6 @@ object TokyoArchitecture {
                 8 -> { bw = 14.0f + rnd.nextFloat() * 5.0f; bd = 11.5f + rnd.nextFloat() * 3.5f; bh = (12.5f + rnd.nextFloat() * 6.5f) * zoneH }
                 9 -> { bw = 13.5f + rnd.nextFloat() * 5.5f; bd = 11.0f + rnd.nextFloat() * 4.0f; bh = (14.5f + rnd.nextFloat() * 8.5f) * zoneH }
                 10 -> { bw = 12.0f + rnd.nextFloat() * 5.0f; bd = 10.0f + rnd.nextFloat() * 3.8f; bh = (12.0f + rnd.nextFloat() * 7.0f) * zoneH }
-                12 -> { bw = 10.5f + rnd.nextFloat() * 4.2f; bd = 9.5f + rnd.nextFloat() * 3.5f;  bh = (13.0f + rnd.nextFloat() * 6.5f) * zoneH }
-                13 -> { bw = 9.8f + rnd.nextFloat() * 3.8f;  bd = 8.5f + rnd.nextFloat() * 3.0f;  bh = (6.8f + rnd.nextFloat() * 2.8f) * zoneH }
                 else -> { bw = 9.0f + rnd.nextFloat() * 4.0f; bd = 8.2f + rnd.nextFloat() * 3.2f; bh = (7.0f + rnd.nextFloat() * 3.4f) * zoneH }
             }
 
@@ -1135,81 +1117,6 @@ object TokyoArchitecture {
                     tr.box(metalDet, 0f, midH + 0.95f, hd - 0.25f, bw * 0.94f, 0.10f, 0.10f, 0.22f)
                     buildAcAndPipesCluster(tr, metalDet, metalUltra, -hw, 0.5f, midH - 0.4f, -0.3f, -1f, isFrontRow)
                     buildRooftopDeck(tr, concCore, concDet, metalDet, metalUltra, 0f, bh, topZ, bw * 0.88f, topD, isFrontRow, rnd)
-                }
-
-                12 -> {
-                    // === ТИП 12: МНОГОАРЕНАТОРНЫЙ ЯПОНСКИЙ ЗАККЁ-БИЛДИНГ (СКОШЕННЫЙ УГОЛ, СТОПКА ВЫВЕСОК, ВНЕШНЯЯ ЛЕСТНИЦА) ===
-                    val podH = 4.0f
-                    val chC = min(bw, bd) * 0.22f
-                    val (cInX, cInZ) = chamferPoly(hw - 0.35f, hd - 0.35f, chC)
-                    // 1-й этаж: светлая угловая витрина и вход
-                    tr.prism(concCore, cInX, cInZ, 0f, 0f, 0f, podH, 0.14f)
-                    tr.propAtlasFront(propB, 0f, 1.92f, hd - 0.32f, (bw - chC * 2f) * 0.92f, 3.65f, slotIdx = if (rnd.nextBoolean()) 2 else 7)
-                    tr.slopedAwning(metalCore, 0f, podH + 0.14f, podH - 0.42f, hd - 0.30f, hd + 1.15f, bw - chC * 1.4f, 0.14f)
-                    // Верхние этажи: 8-гранный корпус со скошенными углами и горизонтальными поясами перекрытий
-                    tr.prism(bodyB, cInX, cInZ, 0f, 0f, podH, bh, uvScale, uvOx, uvOy)
-                    val (cOutX, cOutZ) = chamferPoly(hw + 0.08f, hd + 0.08f, chC)
-                    val floorBands = ((bh - podH) / 3.3f).toInt().coerceIn(2, 6)
-                    for (fb in 1..floorBands) {
-                        val fy = podH + fb * ((bh - podH) / (floorBands + 1))
-                        tr.prism(concDet, cOutX, cOutZ, 0f, 0f, fy - 0.22f, fy + 0.22f, 0.15f)
-                    }
-                    // Знаковая японская стопка из 3-4 разных вывесок арендаторов (袖看板) по боковой грани!
-                    val stackCount = if (bh > 14f) 3 else 2
-                    for (st in 0 until stackCount) {
-                        val sy = podH + 2.2f + st * 3.1f
-                        if (sy + 1.2f > bh) break
-                        val sIdx = (8 + st * 2 + rnd.nextInt(4)) % 16
-                        tr.sodeKanban(neonB, metalDet, hw - 0.15f, 1f, sy, hd * 0.42f, 2.35f, 1.35f, sIdx)
-                    }
-                    if (isFrontRow) {
-                        buildFireEscape(tr, metalDet, metalUltra, -hw - 0.05f, podH, bh - 1.2f, -0.3f, -1f)
-                        buildAcAndPipesCluster(tr, metalDet, metalUltra, hw - 0.1f, podH, bh - 0.6f, -hd * 0.35f, 1f, true)
-                        val lc = signLightPalette[rnd.nextInt(signLightPalette.size)]
-                        neonLights.add(WorldPointLight(tr.wx(hw * 0.4f, hd + 2.0f), 4.2f, tr.wz(hw * 0.4f, hd + 2.0f), lc[0], lc[1], lc[2]))
-                    }
-                    buildRooftopDeck(tr, concCore, concDet, metalDet, metalUltra, 0f, bh, 0f, bw - chC * 0.8f, bd - chC * 0.8f, isFrontRow, rnd)
-                }
-
-                13 -> {
-                    // === ТИП 13: ДЕРЕВЯННАЯ ЯПОНСКАЯ ИЗАКАЯ / ЯКИТОРИ С 2-ЭТАЖНОЙ ВЕРАНДОЙ И ГИРЛЯНДОЙ ФОНАРЕЙ ===
-                    val gH = 3.5f
-                    val uH = max(2.9f, bh - gH)
-                    // Тёплый 1-й этаж с утопленной дверью Хикидо и занавеской Норен
-                    tr.box(concCore, 0f, gH * 0.5f, -0.35f, bw, gH, bd - 0.7f, 0.15f)
-                    tr.propAtlasFront(propB, 0f, 1.72f, hd - 0.66f, bw * 0.84f, 3.30f, slotIdx = 3)
-                    // Несущие деревянные колонны входа + наклонный черепичный навес
-                    for (cxp in floatArrayOf(-hw + 0.32f, -hw * 0.34f, hw * 0.34f, hw - 0.32f)) {
-                        tr.box(metalCore, cxp, gH * 0.5f, hd - 0.25f, 0.24f, gH, 0.24f, 0.22f)
-                    }
-                    tr.slopedAwning(metalCore, 0f, gH + 0.22f, gH - 0.42f, hd - 0.55f, hd + 1.25f, bw + 0.65f, 0.14f)
-                    // Гирлянда из 5 тёплых японских бумажных фонарей Чочин вдоль карниза
-                    if (isFrontRow) {
-                        for (k in 0 until 5) {
-                            val lx = -bw * 0.38f + (bw * 0.76f) * (k / 4f)
-                            tr.emissive(emiB, lx, gH - 0.72f, hd + 0.68f, 0.24f, 0.42f, 0.24f, 0.45f)
-                        }
-                    }
-                    // 2-й этаж с выступающей деревянной верандой (энгава) и решётчатыми перилами
-                    tr.box(bodyB, 0f, gH + uH * 0.5f, -0.30f, bw - 0.4f, uH, bd - 0.7f, uvScale, uvOx, uvOy)
-                    tr.box(concCore, 0f, gH + 0.22f, hd + 0.28f, bw + 0.15f, 0.20f, 1.05f, 0.15f, includeBottom = true)
-                    tr.box(metalCore, 0f, gH + 1.02f, hd + 0.76f, bw + 0.15f, 0.10f, 0.10f, 0.22f)
-                    if (isFrontRow) {
-                        val balusters = max(6, (bw * 1.2f).toInt())
-                        for (b in 0 until balusters) {
-                            val bx = -hw + 0.2f + (bw - 0.4f) * (b.toFloat() / max(1, balusters - 1))
-                            tr.box(metalDet, bx, gH + 0.64f, hd + 0.74f, 0.07f, 0.68f, 0.07f, 0.24f)
-                        }
-                        buildAcAndPipesCluster(tr, metalDet, metalUltra, -hw, 0.4f, gH + uH - 0.3f, -0.2f, -1f, true)
-                    }
-                    // Вывеска якитори/изакаи на кронштейне + двускатная крыша кавара с широким выносом
-                    val signIdx = if (rnd.nextBoolean()) 4 else 10
-                    tr.sodeKanban(neonB, metalDet, hw - 0.05f, 1f, gH + uH * 0.48f, hd - 0.1f, 3.0f, 1.25f, signIdx)
-                    tr.pitchedRoof(metalCore, concCore, 0f, gH + uH, 1.75f, -0.25f, bw + 0.2f, bd - 0.3f, 0.75f)
-                    if (isFrontRow) {
-                        val lc = signLightPalette[0]
-                        neonLights.add(WorldPointLight(tr.wx(0f, hd + 2.2f), 3.0f, tr.wz(0f, hd + 2.2f), lc[0], lc[1], lc[2]))
-                    }
                 }
 
                 else -> {

@@ -30,8 +30,7 @@ enum class WorldMaterialType(val id: Int) {
     SIDEWALK(17),
     PROP_ATLAS(18),
     FOLIAGE(19),
-    CURVE_CHEVRON(20),
-    ROAD_MARKING(21)
+    CURVE_CHEVRON(20)
 }
 
 class WorldPointLight(
@@ -88,20 +87,8 @@ class WorldBatchBuilder {
         val b = pushVert(x1, y1, z1, nx, ny, nz, u1, v1)
         val c = pushVert(x2, y2, z2, nx, ny, nz, u2, v2)
         val d = pushVert(x3, y3, z3, nx, ny, nz, u3, v3)
-        // Автоматически приводим порядок обхода к CCW по внешней нормали (nx, ny, nz),
-        // чтобы ни один тротуар, переход, отбойник или скат крыши не получил инвертированную нормаль!
-        val e1x = x1 - x0; val e1y = y1 - y0; val e1z = z1 - z0
-        val e2x = x2 - x0; val e2y = y2 - y0; val e2z = z2 - z0
-        val gx = e1y * e2z - e1z * e2y
-        val gy = e1z * e2x - e1x * e2z
-        val gz = e1x * e2y - e1y * e2x
-        if (gx * nx + gy * ny + gz * nz >= 0f) {
-            pushIndex(a); pushIndex(b); pushIndex(c)
-            pushIndex(a); pushIndex(c); pushIndex(d)
-        } else {
-            pushIndex(a); pushIndex(c); pushIndex(b)
-            pushIndex(a); pushIndex(d); pushIndex(c)
-        }
+        pushIndex(a); pushIndex(b); pushIndex(c)
+        pushIndex(a); pushIndex(c); pushIndex(d)
     }
 
     fun cable(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, r: Float = 0.08f) {
@@ -357,35 +344,13 @@ object CityBuilder {
             )
 
             if (i == 0) {
-                val markB = lodB(0, ch, WorldMaterialType.ROAD_MARKING)
-                val txi = t.tx[0]; val tzi = t.tz[0]
-                val hwStart = w0 - 0.85f
-                val cells = 12
-                val cellW = (hwStart * 2f) / cells
-                // Аккуратная двухрядная стартовая линия из белой дорожной краски (без пересвеченного неона!)
-                for (row in 0 until 2) {
-                    val zOff = -0.35f + row * 0.70f
-                    for (c in 0 until cells) {
-                        if ((c + row) % 2 != 0) continue
-                        val x0Off = -hwStart + c * cellW
-                        val x1Off = x0Off + cellW
-                        val p0x = t.cx[0] + li * x0Off + txi * (zOff - 0.34f)
-                        val p0z = t.cz[0] + lzi * x0Off + tzi * (zOff - 0.34f)
-                        val p1x = t.cx[0] + li * x1Off + txi * (zOff - 0.34f)
-                        val p1z = t.cz[0] + lzi * x1Off + tzi * (zOff - 0.34f)
-                        val p2x = t.cx[0] + li * x1Off + txi * (zOff + 0.34f)
-                        val p2z = t.cz[0] + lzi * x1Off + tzi * (zOff + 0.34f)
-                        val p3x = t.cx[0] + li * x0Off + txi * (zOff + 0.34f)
-                        val p3z = t.cz[0] + lzi * x0Off + tzi * (zOff + 0.34f)
-                        markB.quadUv(
-                            p0x, 0.006f, p0z, 0f, 0f,
-                            p1x, 0.006f, p1z, 1f, 0f,
-                            p2x, 0.006f, p2z, 1f, 1f,
-                            p3x, 0.006f, p3z, 0f, 1f,
-                            0f, 1f, 0f
-                        )
-                    }
-                }
+                emiB.quadUv(
+                    t.cx[0] - li * (w0 - 0.6f), 0.028f, t.cz[0] - lzi * (w0 - 0.6f), 0.25f, 0.5f,
+                    t.cx[0] + li * (w0 - 0.6f), 0.028f, t.cz[0] + lzi * (w0 - 0.6f), 0.25f, 0.5f,
+                    t.cx[1] + lj * (w1 - 0.6f), 0.028f, t.cz[1] + lzj * (w1 - 0.6f), 0.25f, 0.5f,
+                    t.cx[1] - lj * (w1 - 0.6f), 0.028f, t.cz[1] - lzj * (w1 - 0.6f), 0.25f, 0.5f,
+                    0f, 1f, 0f
+                )
             }
 
             // Профилированные отбойники Jersey + стойки поручня на ULTRA
@@ -597,10 +562,10 @@ object CityBuilder {
                 val chOut0 = outerSide * (w0 - 0.12f); val chOut1 = outerSide * (w1 - 0.12f)
                 val chV0 = t.cumDist[i] / 5.5f; val chV1 = t.cumDist[i + 1] / 5.5f
                 chevronB.quadUv(
-                    t.cx[i] + li * chIn0, 0.007f, t.cz[i] + lzi * chIn0, 0f, chV0,
-                    t.cx[i] + li * chOut0, 0.007f, t.cz[i] + lzi * chOut0, 1f, chV0,
-                    t.cx[j] + lj * chOut1, 0.007f, t.cz[j] + lzj * chOut1, 1f, chV1,
-                    t.cx[j] + lj * chIn1, 0.007f, t.cz[j] + lzj * chIn1, 0f, chV1,
+                    t.cx[i] + li * chIn0, 0.014f, t.cz[i] + lzi * chIn0, 0f, chV0,
+                    t.cx[i] + li * chOut0, 0.014f, t.cz[i] + lzi * chOut0, 1f, chV0,
+                    t.cx[j] + lj * chOut1, 0.014f, t.cz[j] + lzj * chOut1, 1f, chV1,
+                    t.cx[j] + lj * chIn1, 0.014f, t.cz[j] + lzj * chIn1, 0f, chV1,
                     0f, 1f, 0f
                 )
                 val oWall0 = outerSide * (w0 + 0.92f)
@@ -824,48 +789,28 @@ object CityBuilder {
                 }
             }
 
-            // Правильные японские пешеходные переходы «зебра» (横断歩道) + стоп-линии (停止線) из белой дорожной краски
+            // Пешеходные переходы «зебра» перед светофорными перекрёстками
             val crosswalkSegs = intArrayOf(10, 73, 131, 221, 354, 454, 559, 744, 817, 925)
             for (cs in crosswalkSegs) {
                 if (t.isBridge[cs] || t.isTunnel[cs]) continue
                 val chC = (cs / segsPerChunk).coerceIn(0, NUM_CHUNKS - 1)
-                val markB = lodB(0, chC, WorldMaterialType.ROAD_MARKING)
+                val swB = lodB(0, chC, WorldMaterialType.CONCRETE)
                 val li = t.lx(cs); val lzi = t.lz(cs)
                 val txi = t.tx[cs]; val tzi = t.tz[cs]
-                val hw = t.halfWidth[cs] - 1.15f
-                val stripes = (hw * 2f / 1.02f).toInt().coerceIn(8, 18)
-                val stepW = (hw * 2f) / stripes
-                val stripeHalfW = 0.22f
-                val stripeHalfL = 1.60f
-                val yMark = 0.006f
-
+                val hw = t.halfWidth[cs] - 1.4f
+                val stripes = (hw * 2f / 1.45f).toInt().coerceIn(6, 14)
                 for (k in 0 until stripes) {
-                    val off = -hw + (k + 0.5f) * stepW
-                    // Не накладываем полосу перехода прямо на центр двойной жёлтой осевой линии
-                    if (abs(off) < 0.34f) continue
+                    val off = -hw + (k + 0.5f) * (hw * 2f / stripes)
                     val bx = t.cx[cs] + li * off; val bz = t.cz[cs] + lzi * off
-                    markB.quadUv(
-                        bx - li * stripeHalfW - txi * stripeHalfL, yMark, bz - lzi * stripeHalfW - tzi * stripeHalfL, 0f, 0f,
-                        bx + li * stripeHalfW - txi * stripeHalfL, yMark, bz + lzi * stripeHalfW - tzi * stripeHalfL, 1f, 0f,
-                        bx + li * stripeHalfW + txi * stripeHalfL, yMark, bz + lzi * stripeHalfW + tzi * stripeHalfL, 1f, 1f,
-                        bx - li * stripeHalfW + txi * stripeHalfL, yMark, bz - lzi * stripeHalfW + tzi * stripeHalfL, 0f, 1f,
+                    val stripeHalfW = 0.28f; val stripeHalfL = 1.65f
+                    swB.quadUv(
+                        bx - li * stripeHalfW - txi * stripeHalfL, 0.012f, bz - lzi * stripeHalfW - tzi * stripeHalfL, 0f, 0f,
+                        bx + li * stripeHalfW - txi * stripeHalfL, 0.012f, bz + lzi * stripeHalfW - tzi * stripeHalfL, 1f, 0f,
+                        bx + li * stripeHalfW + txi * stripeHalfL, 0.012f, bz + lzi * stripeHalfW + tzi * stripeHalfL, 1f, 1f,
+                        bx - li * stripeHalfW + txi * stripeHalfL, 0.012f, bz - lzi * stripeHalfW + tzi * stripeHalfL, 0f, 1f,
                         0f, 1f, 0f
                     )
                 }
-
-                // Японская белая стоп-линия (停止線) на левой стороне движения в 2.7м перед зеброй
-                val stopBx = t.cx[cs] - txi * 2.75f
-                val stopBz = t.cz[cs] - tzi * 2.75f
-                val stopIn = 0.42f
-                val stopOut = t.halfWidth[cs] - 0.65f
-                val stopHalfT = 0.22f
-                markB.quadUv(
-                    stopBx + li * stopIn - txi * stopHalfT, yMark, stopBz + lzi * stopIn - tzi * stopHalfT, 0f, 0f,
-                    stopBx + li * stopOut - txi * stopHalfT, yMark, stopBz + lzi * stopOut - tzi * stopHalfT, 2f, 0f,
-                    stopBx + li * stopOut + txi * stopHalfT, yMark, stopBz + lzi * stopOut + tzi * stopHalfT, 2f, 1f,
-                    stopBx + li * stopIn + txi * stopHalfT, yMark, stopBz + lzi * stopIn + tzi * stopHalfT, 0f, 1f,
-                    0f, 1f, 0f
-                )
             }
         }
 
