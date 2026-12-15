@@ -82,11 +82,12 @@ class CityTextures(
 
     init {
         val maxGpu = tex.maxTexSize
-        val roadSz = min(maxGpu, when (resolutionTier) { 0 -> 512; 1 -> 1024; else -> 2048 })
-        val auxSz = min(maxGpu, when (resolutionTier) { 0 -> 256; 1 -> 512; else -> 1024 })
-        val concSz = min(maxGpu, when (resolutionTier) { 0 -> 256; 1 -> 512; else -> 1024 })
-        val facadeSz = min(maxGpu, 512)
-        val signSz = min(maxGpu, when (resolutionTier) { 0 -> 512; else -> 1024 })
+        val roadSz = min(maxGpu, when (resolutionTier) { 0 -> 512; 1 -> 1024; 2 -> 1024; else -> 2048 })
+        val auxSz = min(maxGpu, when (resolutionTier) { 0 -> 256; 1 -> 512; 2 -> 512; else -> 1024 })
+        val concSz = min(maxGpu, when (resolutionTier) { 0 -> 256; 1 -> 512; 2 -> 512; else -> 1024 })
+        val facadeSz = min(maxGpu, when (resolutionTier) { 0 -> 256; else -> 512 })
+        val signSz = min(maxGpu, when (resolutionTier) { 0 -> 512; 1 -> 512; else -> 1024 })
+        val smokeSz = min(maxGpu, when (resolutionTier) { 0 -> 256; else -> 512 })
         val shSz = min(maxGpu, shadowTexSize.coerceIn(128, 512))
 
         fun up(bmp: Bitmap, repeat: Boolean = true, mip: Boolean = true): Int {
@@ -135,7 +136,7 @@ class CityTextures(
         neonSignAtlas = up(buildNeonSignAtlas(signSz), repeat = false)
         gantrySignAtlas = up(buildGantrySignAtlas(signSz), repeat = false)
 
-        smokeSprite = up(buildSmokeSprite(512), repeat = false)
+        smokeSprite = up(buildSmokeSprite(smokeSz), repeat = false)
         carShadowTex = up(buildCarShadowTexture(shSz), repeat = false, mip = false)
     }
 

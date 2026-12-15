@@ -2,25 +2,32 @@ package com.example.shutoku
 
 import android.opengl.GLES30
 import android.opengl.Matrix
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.floor
 
 /**
  * Реальная карта теней OpenGL ES 3.0 (Depth FBO 512 / 1024 / 2048px):
- * - Плотный каскад вокруг автомобиля (32м MED / 28м HIGH / 24м ULTRA) и узкий диапазон глубины (4..92м)
- *   дают высокую плотность текселей и исключают отрыв теней от колёс и зданий (peter-panning)
+ * - Аппаратная фильтрация sampler2DShadow (GL_LINEAR + GL_COMPARE_REF_TO_TEXTURE + GL_LEQUAL):
+ *   бесплатный 2x2 hardware PCF на каждую выборку даёт мягкие края без зерна при меньшем числе выборок
+ * - Плотный каскад вокруг автомобиля (32м MED / 28м HIGH / 24м ULTRA) и узкий диапазон глубины (4..96м)
  * - Texel snapping в пространстве света полностью убирает мерцание краёв теней в движении
- * - GL_DEPTH_COMPONENT24 + GL_NEAREST + PCF-фильтрация (4-tap MED / 9-tap HIGH / 16-tap Vogel-disk ULTRA)
+ * - Вспомогательная 1x1 depth-compare заглушка гарантирует валидную привязку sampler2DShadow даже на LOW
  */
 class ShadowMapper {
     private var fbo = 0
     var depthTexId = 0
         private set
+    private var dummyDepthTexId = 0
     var mapSize = 0
         private set
     var currentExtent = 28f
         private set
     var ready = false
         private set
+
+    val bindTexId: Int
+        get() = if (ready && depthTexId != 0) depthTexId else dummyDepthTexId
 
     private var depthProg = 0
     private var uLightVP = 0
@@ -59,6 +66,7 @@ void main() {
     fun resetGlHandles() {
         fbo = 0
         depthTexId = 0
+        dummyDepthTexId = 0
         mapSize = 0
         ready = false
         depthProg = 0
@@ -71,6 +79,31 @@ void main() {
         depthProg = linkProgram(depthVS, depthFS)
         uLightVP = GLES30.glGetUniformLocation(depthProg, "uLightVP")
         uModel = GLES30.glGetUniformLocation(depthProg, "uModel")
+        createDummyDepthTexture()
+    }
+
+    private fun createDummyDepthTexture() {
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        val id = ids[0]
+        if (id == 0) return
+        val buf = ByteBuffer.allocateDirect(2).order(ByteOrder.nativeOrder()).asShortBuffer()
+        buf.put(0xFFFF.toShort()).position(0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_DEPTH_COMPONENT16,
+            1, 1, 0,
+            GLES30.GL_DEPTH_COMPONENT, GLES30.GL_UNSIGNED_SHORT, buf
+        )
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_MODE, GLES30.GL_COMPARE_REF_TO_TEXTURE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_FUNC, GLES30.GL_LEQUAL)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        dummyDepthTexId = id
     }
 
     fun ensureSize(desiredSize: Int) {
@@ -100,11 +133,12 @@ void main() {
             desiredSize, desiredSize, 0,
             GLES30.GL_DEPTH_COMPONENT, GLES30.GL_UNSIGNED_INT, null as java.nio.Buffer?
         )
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_MODE, GLES30.GL_NONE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_MODE, GLES30.GL_COMPARE_REF_TO_TEXTURE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_FUNC, GLES30.GL_LEQUAL)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo)
@@ -128,7 +162,7 @@ void main() {
 
     /** Обновляет ортографическую матрицу света вокруг центра сцены с точной привязкой к текселям. */
     fun updateLightMatrix(centerX: Float, centerZ: Float, orthoHalfExtent: Float) {
-        if (!ready || mapSize <= 0) return
+        if (!ready || mapSize <= 0 || orthoHalfExtent <= 0f) return
         currentExtent = orthoHalfExtent
         val dist = 48f
         val eyeX = centerX + lightDirX * dist
