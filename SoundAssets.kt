@@ -32,6 +32,10 @@ class SoundAssetBank {
         private set
     var cityAmbience: PcmSample? = null
         private set
+    var tireDriftLoop: PcmSample? = null
+        private set
+    var tireScrubLoop: PcmSample? = null
+        private set
 
     @Volatile
     var loaded: Boolean = false
@@ -45,6 +49,8 @@ class SoundAssetBank {
         handbrakePull = loadWavOptional(assets, "handbrake_pull.wav")
         barrierImpact = loadWavOptional(assets, "barrier_impact.wav")
         cityAmbience = loadWavOptional(assets, "city_night_ambience.wav")
+        tireDriftLoop = loadWavOptional(assets, "tire_drift_loop.wav")
+        tireScrubLoop = loadWavOptional(assets, "tire_scrub_loop.wav")
         loaded = true
     }
 

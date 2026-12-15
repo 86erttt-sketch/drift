@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 27
-        versionName = "1.7-rb26-audio"
+        versionCode = 28
+        versionName = "1.8-rb26-audio-v2"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
