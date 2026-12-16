@@ -69,36 +69,34 @@ class CarAssembly private constructor(
         }
 
         if (carId == CarId.SKYLINE_R34) {
-            val headLevel = if (headlightsOn) 2.25f else 0.0f
-            setGroupEmissive(headlightsGroup, headLevel, 0.94f, 0.97f, 1.0f)
+            // Nissan Skyline GT-R R34: чистый белый свет передних фар + чёткая реакция задних стоп-сигналов на тормоз
+            val headLevel = if (headlightsOn) 2.55f else 0.0f
+            setGroupEmissive(headlightsGroup, headLevel, 0.95f, 0.98f, 1.0f)
 
             val tailLevel = when {
-                braking -> 2.85f
-                headlightsOn -> 1.12f
+                braking -> 3.25f
+                headlightsOn -> 0.78f
                 else -> 0.0f
             }
-            setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.042f, 0.018f)
+            setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.036f, 0.015f)
 
-            val revLevel = if (reversing) 1.85f else 0.0f
+            val revLevel = if (reversing) 1.95f else 0.0f
             setGroupEmissive(reverseLightsGroup, revLevel, 0.96f, 0.95f, 0.90f)
         } else {
-            // Toyota Supra MK4 A80: точечные ксеноновые линзы (без заливки всего корпуса фары!) и рубиновые секции стопов
-            val headLevel = if (headlightsOn) 1.35f else 0.0f
-            setGroupEmissive(headlightsGroup, headLevel, 0.92f, 0.96f, 1.0f)
+            // Toyota Supra MK4 A80: яркие белые ксеноновые фары + раздельные ночные габариты и яркие красные стоп-сигналы
+            val headLevel = if (headlightsOn) 2.40f else 0.0f
+            setGroupEmissive(headlightsGroup, headLevel, 0.95f, 0.98f, 1.0f)
 
             val tailLevel = when {
-                braking -> 1.55f
-                headlightsOn -> 0.42f
+                braking -> 2.95f
+                headlightsOn -> 0.62f
                 else -> 0.0f
             }
-            setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.042f, 0.018f)
+            setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.036f, 0.015f)
 
-            val brakeLevel = when {
-                braking -> 1.75f
-                headlightsOn -> 0.50f
-                else -> 0.0f
-            }
-            setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.038f, 0.016f)
+            // 3-й стоп-сигнал на спойлере (brakeLightsGroup) загорается строго при торможении
+            val brakeLevel = if (braking) 3.10f else 0.0f
+            setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.032f, 0.014f)
         }
 
         rootNode.updateWorldMatrices(null, false)
@@ -112,7 +110,7 @@ class CarAssembly private constructor(
         for (i in 0 until group.children.size) {
             val ch = group.children[i]
             val upper = ch.name.uppercase()
-            val lensScale = if (upper.contains("GLASSLIGHT") || upper.contains("HEADLIGHT_LENS")) 0.08f else 1.0f
+            val lensScale = if (upper.contains("GLASSLIGHT") || upper.contains("HEADLIGHT_LENS")) 0.14f else 1.0f
             ch.emissiveBoost = boost * lensScale
             ch.emissiveBoostColor[0] = r
             ch.emissiveBoostColor[1] = g
@@ -943,7 +941,7 @@ class CarAssembly private constructor(
                                 val (mainHead, bumperSig) = MeshGeometryUtils.splitPrimitiveByPredicate(frontAll) { _, cy, _ -> cy > 0.48f }
                                 if (mainHead != null) {
                                     val (xenonBulbs, headNonBulb) = MeshGeometryUtils.splitPrimitiveByPosUvPredicate(mainHead) { _, _, _, cu, cv ->
-                                        sampleTextureLuma(lightDBmp, cu, cv) >= 0.36f
+                                        sampleTextureLuma(lightDBmp, cu, cv) >= 0.30f
                                     }
                                     if (xenonBulbs != null) {
                                         val bn = headlightsGroup.addChild(SceneNode("supra_xenon_bulbs"))
@@ -1058,7 +1056,8 @@ class CarAssembly private constructor(
                         val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
                         val mat = runtimeMats.getOrNull(baked.materialIndex) ?: fallbackMat
                         val targetGroup = when {
-                            upper.contains("TRUNKLIGHT") || upper.contains("GLASS_INSIDE_GLASSRED") -> brakeLightsGroup
+                            upper.contains("TRUNKLIGHT") -> brakeLightsGroup
+                            upper.contains("GLASS_INSIDE_GLASSRED") -> taillightsGroup
                             else -> chassisGroup
                         }
                         val sn = targetGroup.addChild(SceneNode(nodeData.name))
@@ -1227,10 +1226,10 @@ class CarAssembly private constructor(
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower.startsWith("glassred") -> {
-                    // Насыщенные рубиновые рассеиватели задних секций и боковых габаритов (без пересвета!)
-                    mat.baseColor[0] = 0.86f; mat.baseColor[1] = 0.045f; mat.baseColor[2] = 0.025f
+                    // Насыщенные рубиновые рассеиватели задних секций (яркость габарита/стопа управляется динамически через syncFromPhysics)
+                    mat.baseColor[0] = 0.84f; mat.baseColor[1] = 0.038f; mat.baseColor[2] = 0.020f
                     mat.opacity = 0.88f; mat.metallic = 0.10f; mat.roughness = 0.12f; mat.clearcoat = 0.95f; mat.clearcoatRoughness = 0.045f
-                    mat.emissiveColor[0] = 0.28f; mat.emissiveColor[1] = 0.018f; mat.emissiveColor[2] = 0.008f
+                    mat.emissiveColor[0] = 0.08f; mat.emissiveColor[1] = 0.004f; mat.emissiveColor[2] = 0.002f
                     mat.emissiveStrength = 1.0f; mat.materialClass = 5
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }

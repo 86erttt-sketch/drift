@@ -482,24 +482,25 @@ float headlightBeam(vec3 worldPos, vec3 n, vec3 headPos, vec3 headFwd, vec3 head
     float latTan = lat / fwd;
     float vertTan = toP.y / fwd;
 
-    // Горизонтальная светотеневая граница (СТГ): чуть вниз справа (-0.015), мягкий подъём на левую обочину (+0.025)
-    float cutoffY = -0.015 + 0.040 * smoothstep(-0.04, 0.16, latTan);
-    float topCutoff = 1.0 - smoothstep(cutoffY - 0.016, cutoffY + 0.020, vertTan);
+    // Горизонтальная светотеневая граница (СТГ): лёгкий наклон ближнего света вниз (-0.018), ступенька вверх на левую обочину (+0.032)
+    float cutoffY = -0.018 + 0.050 * smoothstep(-0.04, 0.16, latTan);
+    float topCutoff = 1.0 - smoothstep(cutoffY - 0.018, cutoffY + 0.024, vertTan);
     if (topCutoff <= 0.001) return 0.0;
-    float bottomFade = smoothstep(-0.78, -0.22, vertTan);
+    float bottomFade = smoothstep(-0.85, -0.16, vertTan);
 
-    float coreH = 1.0 - smoothstep(0.08, 0.25, abs(latTan));
-    float wideH = 1.0 - smoothstep(0.22, 0.58, abs(latTan));
-    float hotV = smoothstep(cutoffY - 0.22, cutoffY - 0.02, vertTan);
+    float coreH = 1.0 - smoothstep(0.09, 0.28, abs(latTan));
+    float wideH = 1.0 - smoothstep(0.24, 0.66, abs(latTan));
+    float hotV = smoothstep(cutoffY - 0.26, cutoffY - 0.015, vertTan);
+    float nearFill = smoothstep(18.0, 2.5, dist) * (1.0 - smoothstep(0.18, 0.62, abs(latTan)));
 
-    float pattern = (coreH * (0.95 + 0.65 * hotV) + wideH * 0.46) * topCutoff * bottomFade;
-    float rangeFade = smoothstep(78.0, 22.0, dist);
-    float att = rangeFade / (1.0 + dist * 0.055 + dist * dist * 0.0022);
+    float pattern = (coreH * (1.05 + 0.75 * hotV) + wideH * 0.56 + nearFill * 0.55) * topCutoff * bottomFade;
+    float rangeFade = smoothstep(84.0, 24.0, dist);
+    float att = rangeFade / (1.0 + dist * 0.038 + dist * dist * 0.0014);
 
     vec3 dir = toP / max(dist, 0.001);
     float ndlRaw = max(dot(n, -dir), 0.0);
-    // Каменная крошка асфальта улавливает свет фар даже при скользящем падении (в отличие от идеального зеркала)
-    float ndl = isRoadSurf ? (pow(ndlRaw, 0.34) * 0.72) : ndlRaw;
+    // Каменная крошка асфальта эффективно рассеивает свет фар даже при скользящем падении
+    float ndl = isRoadSurf ? (0.34 + 0.66 * pow(ndlRaw, 0.28)) : ndlRaw;
     return pattern * att * ndl;
 }
 
@@ -924,23 +925,25 @@ void main() {
         specTotal += streetRefl * openSky * wetness * (0.16 + 0.84 * roadFres) * wetReflScale;
     }
 
-    // 4. РЕАЛИСТИЧНЫЕ ПЕРЕДНИЕ ФАРЫ SILVIA S15 (направленный свет с чёткой СТГ и естественным затуханием)
+    // 4. РЕАЛИСТИЧНЫЕ ПЕРЕДНИЕ ФАРЫ (Skyline R34 & Supra MK4: белый ксеноновый пучок освещает дорогу и разметку)
     bool isRoadLike = (uMatType == 0 || uMatType == 17 || uMatType == 20 || uMatType == 21);
     float headSum = headlightBeam(vWorld, n, uHeadL, uHeadDir, uHeadLeft, isRoadLike)
                   + headlightBeam(vWorld, n, uHeadR, uHeadDir, uHeadLeft, isRoadLike);
-    float retroBoost = (uMatType == 0 || uMatType == 21) ? (1.0 + paintMask * 0.78) : ((uMatType == 14) ? 1.55 : 1.0);
-    vec3 headCol = vec3(0.95, 0.97, 1.0);
-    light += headSum * headCol * 2.45 * retroBoost;
-    if (uMatType == 0 && headSum > 0.01) {
-        specTotal += headCol * headSum * (wetness * 0.20 + sparkle * 0.65);
+    float retroBoost = (uMatType == 0 || uMatType == 21) ? (1.0 + paintMask * 0.95) : ((uMatType == 14) ? 1.65 : 1.0);
+    vec3 headCol = vec3(0.95, 0.98, 1.0);
+    light += headSum * headCol * 3.85 * retroBoost;
+    if (uMatType == 0 && headSum > 0.005) {
+        // Зеркальный отблеск пучка фар на мокром асфальте и зерне щебня
+        float wetBeamSheen = (0.12 + wetness * 0.52) * (0.35 + 0.65 * roadFres) + sparkle * 0.75;
+        specTotal += headCol * headSum * wetBeamSheen;
     }
 
-    // 5. Задние фонари и стоп-сигналы (освещают дорогу позади машины)
+    // 5. Задние фонари и стоп-сигналы (ярко загораются красным при торможении)
     vec3 toT = uTailPos - vWorld;
     float dt2 = dot(toT, toT);
     float tailAtt = 1.0 / (1.0 + dt2 * 0.22);
-    float tailBoost = mix(0.75, 2.15, uBrake);
-    vec3 tailCol = mix(vec3(1.0, 0.042, 0.020), vec3(0.95, 0.92, 0.86), uReverse * 0.75);
+    float tailBoost = mix(0.55, 2.55, uBrake);
+    vec3 tailCol = mix(vec3(1.0, 0.036, 0.016), vec3(0.95, 0.92, 0.86), uReverse * 0.75);
     vec3 tailDir = toT * inversesqrt(max(dt2, 0.01));
     light += tailCol * max(dot(n, tailDir), 0.0) * tailAtt * tailBoost;
     if (uMatType == 0 && wetness > 0.08) {
@@ -1502,7 +1505,7 @@ void main() {
             if (dt2 < 5.5) {
                 float tAtt = 1.0 / (1.0 + dt2 * 2.4);
                 vec3 tDir = toT * inversesqrt(max(dt2, 0.02));
-                diffTotal += (1.0 - metallic) * albedo * vec3(1.0, 0.04, 0.02) * max(dot(n, tDir), 0.0) * tAtt * mix(0.18, 0.55, uBrake);
+                diffTotal += (1.0 - metallic) * albedo * vec3(1.0, 0.035, 0.015) * max(dot(n, tDir), 0.0) * tAtt * mix(0.12, 0.68, uBrake);
             }
         }
         // Тонкий естественный силуэтный отблеск ночного неба на верхних кромках кузова (не на резине!)
@@ -1531,25 +1534,8 @@ void main() {
     }
     vec3 dynEmissive = uEmissiveBoost;
     if (isOpticalLight) {
-        float opticFocus = 0.68 + 0.38 * pow(ndv, 1.35);
-        float ax = abs(vLocalPos.x);
-        if (vLocalPos.z > 0.0) {
-            // Передние фары: выделяем две отдельные оптические секции (линза ближнего + дальний рефлектор) с тёмной перегородкой
-            float dOuter = length(vec2((ax - 0.66) * 1.25, (vLocalPos.y - 0.68) * 1.45));
-            float dInner = length(vec2((ax - 0.49) * 1.35, (vLocalPos.y - 0.67) * 1.55));
-            float bowlOuter = exp(-dOuter * dOuter * 68.0);
-            float bowlInner = exp(-dInner * dInner * 78.0) * 0.82;
-            float reflectorRings = 0.46 + 0.78 * clamp(bowlOuter + bowlInner, 0.0, 1.15);
-            opticFocus *= reflectorRings;
-        } else {
-            // Задние фонари: чёткие кольцевые/секционные световоды (фирменные круги GT-R R34 и секции Supra)
-            float dTailOuter = length(vec2((ax - 0.62) * 1.20, (vLocalPos.y - 0.86) * 1.25));
-            float dTailInner = length(vec2((ax - 0.44) * 1.30, (vLocalPos.y - 0.86) * 1.30));
-            float ringO = exp(-abs(dTailOuter - 0.068) * 34.0) + exp(-dTailOuter * dTailOuter * 95.0) * 0.55;
-            float ringI = exp(-abs(dTailInner - 0.056) * 38.0) * 0.85 + exp(-dTailInner * dTailInner * 110.0) * 0.45;
-            float tailDetail = 0.58 + 0.62 * clamp(ringO + ringI, 0.0, 1.10);
-            opticFocus *= tailDetail;
-        }
+        // Естественная направленность автомобильной оптики: яркое ядро линзы/рефлектора без паразитного затухания на Supra
+        float opticFocus = 0.86 + 0.34 * pow(ndv, 1.25);
         emissivePart *= opticFocus;
         dynEmissive *= opticFocus;
     }
@@ -2000,9 +1986,10 @@ void main() {
 
         val spc = selectedCar
         val headY = spc.headlightY + car.y
+        val beamPitchY = (-0.018f - sin(car.physics.pitch)).coerceIn(-0.18f, 0.14f)
         GLES30.glUniform3f(wHeadL, car.x + fx * spc.headlightZ + lx * spc.headlightHalfX, headY, car.z + fz * spc.headlightZ + lz * spc.headlightHalfX)
         GLES30.glUniform3f(wHeadR, car.x + fx * spc.headlightZ - lx * spc.headlightHalfX, headY, car.z + fz * spc.headlightZ - lz * spc.headlightHalfX)
-        GLES30.glUniform3f(wHeadDir, fx, 0f, fz)
+        GLES30.glUniform3f(wHeadDir, fx, beamPitchY, fz)
         GLES30.glUniform3f(wHeadLeft, lx, 0f, lz)
 
         GLES30.glUniform3f(wTailPos, car.x + fx * spc.taillightZ, spc.taillightY + car.y, car.z + fz * spc.taillightZ)
@@ -2440,12 +2427,13 @@ void main() {
                 substeps++
             }
 
+            val gasActive = Input.gas && !car.isBraking && !car.isReversing
             carAssembly?.syncFromPhysics(car.physics, car.isBraking, car.isReversing, headlightsOn = true, dt = dt)
-            exhaustFlame.update(dt, car, Input.gas, carAssembly?.rootNode?.worldMatrix)
+            exhaustFlame.update(dt, car, gasActive, carAssembly?.rootNode?.worldMatrix)
 
             sound.updateFromGame(
                 car = car,
-                gasPressed = Input.gas,
+                gasPressed = gasActive,
                 handbrakePressed = Input.drift,
                 flameInt = exhaustFlame.flameIntensity,
                 dt = dt

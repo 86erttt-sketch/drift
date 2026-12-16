@@ -33,6 +33,8 @@ class ExhaustFlameEffect {
     private var activeFlashDur = 0f
     private var activeFlashPeak = 0f
     private var activeFlashLen = 0.65f
+    private var throttleFlame = 0f
+    private var flamePhase = 0f
     private var rng = 987654321
 
     var flameIntensity: Float = 0f
@@ -177,6 +179,8 @@ void main() {
         overrunTimer = 0f
         activeFlashAge = 0f
         activeFlashDur = 0f
+        throttleFlame = 0f
+        flamePhase = 0f
         flameIntensity = 0f
     }
 
@@ -238,13 +242,34 @@ void main() {
         prevGear = gear
         prevGas = gasPressed
 
+        var popIntensity = 0f
+        var popLength = activeFlashLen
         if (activeFlashDur > 0f && activeFlashAge < activeFlashDur) {
             activeFlashAge += dt
             val t = (activeFlashAge / activeFlashDur).coerceIn(0f, 1f)
             val env = min(1f, t * 7.5f) * (1f - t) * (1f - t)
-            flameIntensity = activeFlashPeak * env
+            popIntensity = activeFlashPeak * env
+        }
+
+        // Непрерывный синий форсажный факел из выхлопной трубы при нажатии газа (не срабатывает на тормозе и заднем ходе)
+        val canBurnGas = gasPressed && !car.isReversing && !car.isBraking
+        val rpmNorm = ((rpm - 1100f) / 6200f).coerceIn(0f, 1f)
+        val targetThrottleFlame = if (canBurnGas) (0.50f + 0.48f * rpmNorm) else 0f
+        val rate = if (targetThrottleFlame > throttleFlame) 14f else 11f
+        throttleFlame += (targetThrottleFlame - throttleFlame) * min(1f, dt * rate)
+        if (!canBurnGas && throttleFlame < 0.01f) throttleFlame = 0f
+
+        flamePhase += dt * (28f + 22f * rpmNorm)
+        val pulse = 0.86f + 0.14f * kotlin.math.sin(flamePhase)
+        val gasFlameInt = throttleFlame * pulse
+        val gasFlameLen = 0.42f + 0.36f * rpmNorm
+
+        if (popIntensity >= gasFlameInt) {
+            flameIntensity = popIntensity
+            activeFlashLen = popLength
         } else {
-            flameIntensity = 0f
+            flameIntensity = gasFlameInt
+            activeFlashLen = gasFlameLen
         }
 
         if (carWorldMatrix != null) {
