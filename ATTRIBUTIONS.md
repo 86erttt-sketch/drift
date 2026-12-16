@@ -14,3 +14,8 @@
   - Author: -Arthur- (https://sketchfab.com/.arthur)
   - License: CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
   - Source: https://sketchfab.com/3d-models/asphalt-wet-flat-pbr-seamless-9d95f96c46a44854a1cbc0e5a0b10543
+
+- **Car Painting Shader** (`assets/textures/car_paint_mr.png`, `assets/textures/car_paint_normal.webp`)
+  - Author: monsieurmo (https://sketchfab.com/monsieurmo)
+  - License: CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+  - Source: https://sketchfab.com/3d-models/car-painting-shader-1ade6d3261ee4544aa3036d6536c2524

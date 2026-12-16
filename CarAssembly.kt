@@ -171,8 +171,8 @@ class CarAssembly private constructor(
             val assetPath = findModelPath(assets, spec.assetPaths)
             val model = ModelLoaderRegistry.load(assets, assetPath)
             return when (spec.id) {
-                CarId.SKYLINE_R34 -> buildSkylineR34(model, texManager)
-                CarId.TOYOTA_SUPRA -> buildToyotaSupra(model, texManager)
+                CarId.SKYLINE_R34 -> buildSkylineR34(assets, model, texManager)
+                CarId.TOYOTA_SUPRA -> buildToyotaSupra(assets, model, texManager)
             }
         }
 
@@ -225,13 +225,44 @@ class CarAssembly private constructor(
             return glTexIds[imageIdx]
         }
 
+        /**
+         * Загружает эталонные бесшовные PBR-карты автомобильного металлика (Metallic-Roughness + Normal Map)
+         * из car_painting_shader и регистрирует их в ownedTexIds автомобиля для чистой выгрузки и EGL-восстановления.
+         */
+        private fun loadCarPaintRefTextures(
+            assets: AssetManager,
+            texManager: TextureManager,
+            baseOwned: IntArray
+        ): Triple<Int, Int, IntArray> {
+            fun loadLinear(path: String): Int {
+                return try {
+                    val bytes = assets.open(path).use { it.readBytes() }
+                    texManager.uploadEncodedImageOrZero(bytes, linearData = true)
+                } catch (_: Throwable) {
+                    0
+                }
+            }
+            val paintMrId = loadLinear("textures/car_paint_mr.png")
+            val paintNmId = loadLinear("textures/car_paint_normal.webp")
+            val owned = ArrayList<Int>(baseOwned.size + 2)
+            for (id in baseOwned) owned.add(id)
+            if (paintMrId != 0 && paintMrId != texManager.whiteTexId && paintMrId != texManager.blackTexId) {
+                owned.add(paintMrId)
+            }
+            if (paintNmId != 0 && paintNmId != texManager.whiteTexId && paintNmId != texManager.blackTexId) {
+                owned.add(paintNmId)
+            }
+            return Triple(paintMrId, paintNmId, owned.toIntArray())
+        }
+
         // =========================================================================
-        // 1. NISSAN SKYLINE GT-R R34 V-SPEC II (сохранён 100% без изменений!)
+        // 1. NISSAN SKYLINE GT-R R34 V-SPEC II
         // =========================================================================
-        private fun buildSkylineR34(model: ModelAsset, texManager: TextureManager): CarAssembly {
-            val (glTexIds, ownedTexIds) = uploadUsedTextures(model, texManager)
+        private fun buildSkylineR34(assets: AssetManager, model: ModelAsset, texManager: TextureManager): CarAssembly {
+            val (glTexIds, baseOwned) = uploadUsedTextures(model, texManager)
+            val (paintMrTexId, paintNmTexId, ownedTexIds) = loadCarPaintRefTextures(assets, texManager, baseOwned)
             val runtimeMats = Array(model.materials.size) { idx ->
-                buildSkylineMaterial(model.materials[idx], glTexIds, texManager.whiteTexId)
+                buildSkylineMaterial(model.materials[idx], glTexIds, texManager.whiteTexId, paintMrTexId, paintNmTexId)
             }
             val fallbackMat = MaterialRuntime("fallback", texManager.whiteTexId, false)
 
@@ -475,7 +506,13 @@ class CarAssembly private constructor(
             return WheelRig(bucket.id, mountSpec, mountNode, knuckleNode, caliperNode, spinNode, rotorNode, bucket.camberDeg)
         }
 
-        private fun buildSkylineMaterial(def: MaterialDef, glTexIds: IntArray, whiteTexId: Int): MaterialRuntime {
+        private fun buildSkylineMaterial(
+            def: MaterialDef,
+            glTexIds: IntArray,
+            whiteTexId: Int,
+            paintMrTexId: Int,
+            paintNmTexId: Int
+        ): MaterialRuntime {
             val bcTexId = resolveGpuTex(def.baseColorImageIndex, glTexIds)
             val hasTex = bcTexId != 0
             val texId = if (hasTex) bcTexId else whiteTexId
@@ -520,9 +557,26 @@ class CarAssembly private constructor(
             )
             when {
                 lower == "carpaint" -> {
-                    // Двухслойный металлик Bayside Blue R34: насыщенная металлическая база + отдельный глянцевый полиуретановый лак
-                    mat.baseColor[0] = 0.86f; mat.baseColor[1] = 0.90f; mat.baseColor[2] = 0.98f
-                    mat.metallic = 0.56f; mat.roughness = 0.28f; mat.clearcoat = 1.0f; mat.clearcoatRoughness = 0.036f
+                    // Эталонный автолак (car_painting_shader): высокий металлик (0.96) + карта микро-зерна roughness (~0.247)
+                    // + tangent-space normal map (scale 0.05) под кристально-гладким Clearcoat (1.0 / 0.04); AO и базовый цвет R34 сохранены!
+                    mat.baseColor[0] = 0.92f; mat.baseColor[1] = 0.94f; mat.baseColor[2] = 0.98f
+                    mat.metallic = 0.96f
+                    if (paintMrTexId != 0) {
+                        mat.metallicRoughnessTexId = paintMrTexId
+                        mat.hasMetallicRoughnessTex = true
+                        mat.roughness = 1.0f
+                    } else {
+                        mat.roughness = 0.247f
+                    }
+                    if (paintNmTexId != 0) {
+                        mat.normalTexId = paintNmTexId
+                        mat.hasNormalTex = true
+                        mat.normalScale = 0.05f
+                    }
+                    mat.clearcoat = 1.0f
+                    mat.clearcoatRoughness = 0.04f
+                    mat.hasClearcoatRoughnessTex = false
+                    mat.detailUvScale = 4.0f
                     mat.occlusionStrength = 0.54f
                     mat.isCarPaint = true
                     mat.materialClass = 1
@@ -619,10 +673,11 @@ class CarAssembly private constructor(
             return (r + g + b) / (3f * 255f)
         }
 
-        private fun buildToyotaSupra(model: ModelAsset, texManager: TextureManager): CarAssembly {
-            val (glTexIds, ownedTexIds) = uploadUsedTextures(model, texManager)
+        private fun buildToyotaSupra(assets: AssetManager, model: ModelAsset, texManager: TextureManager): CarAssembly {
+            val (glTexIds, baseOwned) = uploadUsedTextures(model, texManager)
+            val (paintMrTexId, paintNmTexId, ownedTexIds) = loadCarPaintRefTextures(assets, texManager, baseOwned)
             val runtimeMats = Array(model.materials.size) { idx ->
-                buildSupraMaterial(model.materials[idx], glTexIds, texManager.whiteTexId)
+                buildSupraMaterial(model.materials[idx], glTexIds, texManager.whiteTexId, paintMrTexId, paintNmTexId)
             }
             val fallbackMat = MaterialRuntime("supra_fallback", texManager.whiteTexId, false)
 
@@ -632,14 +687,23 @@ class CarAssembly private constructor(
                     name = "supra_body_paint",
                     textureId = texManager.whiteTexId,
                     hasTexture = false,
-                    baseColor = floatArrayOf(0.22f, 0.115f, 0.36f),
+                    baseColor = floatArrayOf(0.24f, 0.095f, 0.42f),
                     opacity = 1f,
-                    metallic = 0.28f,
-                    roughness = 0.13f,
-                    clearcoat = 0.96f,
+                    metallic = 0.96f,
+                    roughness = if (paintMrTexId != 0) 1.0f else 0.247f,
+                    clearcoat = 1.0f,
+                    clearcoatRoughness = 0.04f,
                     alphaMode = AlphaMode.OPAQUE,
                     doubleSided = true,
-                    ignoreTextureAlpha = true
+                    ignoreTextureAlpha = true,
+                    metallicRoughnessTexId = paintMrTexId,
+                    hasMetallicRoughnessTex = (paintMrTexId != 0),
+                    normalTexId = paintNmTexId,
+                    hasNormalTex = (paintNmTexId != 0),
+                    normalScale = 0.05f,
+                    detailUvScale = 4.0f,
+                    isCarPaint = true,
+                    materialClass = 1
                 )
 
             // Изолированный чистый материал тонированных стёкол кабины (лобовое, двери, заднее стекло) — 0% свечения!
@@ -1249,7 +1313,13 @@ class CarAssembly private constructor(
             return WheelRig(bucket.id, mountSpec, mountNode, knuckleNode, caliperNode, spinNode, rotorNode, exactCamberDeg)
         }
 
-        private fun buildSupraMaterial(def: MaterialDef, glTexIds: IntArray, whiteTexId: Int): MaterialRuntime {
+        private fun buildSupraMaterial(
+            def: MaterialDef,
+            glTexIds: IntArray,
+            whiteTexId: Int,
+            paintMrTexId: Int,
+            paintNmTexId: Int
+        ): MaterialRuntime {
             val bcTexId = resolveGpuTex(def.baseColorImageIndex, glTexIds)
             val hasTex = bcTexId != 0
             val texId = if (hasTex) bcTexId else whiteTexId
@@ -1295,12 +1365,26 @@ class CarAssembly private constructor(
 
             when {
                 lower == "paint" -> {
-                    // Глубокий двухслойный металлик Midnight Purple + отдельный верхний лак Clearcoat (0% пластика!)
-                    mat.baseColor[0] = 0.23f; mat.baseColor[1] = 0.095f; mat.baseColor[2] = 0.40f
-                    mat.metallic = 0.58f; mat.roughness = 0.27f
+                    // Эталонный автолак (car_painting_shader) на глубоком Midnight Purple Supra MK4:
+                    // высокий металлик (0.96) + карта микро-зерна roughness (~0.247) + normal map (scale 0.05) + Clearcoat (1.0 / 0.04)
+                    mat.baseColor[0] = 0.24f; mat.baseColor[1] = 0.095f; mat.baseColor[2] = 0.42f
+                    mat.metallic = 0.96f
+                    if (paintMrTexId != 0) {
+                        mat.metallicRoughnessTexId = paintMrTexId
+                        mat.hasMetallicRoughnessTex = true
+                        mat.roughness = 1.0f
+                    } else {
+                        mat.roughness = 0.247f
+                    }
+                    if (paintNmTexId != 0) {
+                        mat.normalTexId = paintNmTexId
+                        mat.hasNormalTex = true
+                        mat.normalScale = 0.05f
+                    }
                     mat.clearcoat = 1.0f
-                    // Поддерживаем KHR_materials_clearcoat + карту clearcoatRoughnessTexture в глянцевом авто-диапазоне 0.034..0.054
-                    mat.clearcoatRoughness = if (mat.hasClearcoatRoughnessTex) 0.056f else 0.036f
+                    mat.clearcoatRoughness = 0.04f
+                    mat.hasClearcoatRoughnessTex = false
+                    mat.detailUvScale = 4.0f
                     mat.isCarPaint = true
                     mat.materialClass = 1
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true

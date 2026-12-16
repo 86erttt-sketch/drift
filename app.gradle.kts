@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 46
-        versionName = "2.16-realistic-car-paint"
+        versionCode = 47
+        versionName = "2.17-car-paint-shader"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

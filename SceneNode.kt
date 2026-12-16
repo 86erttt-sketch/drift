@@ -129,6 +129,8 @@ class MaterialRuntime(
     var hasClearcoatRoughnessTex: Boolean = false,
     var clearcoatUvScaleX: Float = 1.0f,
     var clearcoatUvScaleY: Float = 1.0f,
+    // Масштаб тайлинга детальных карт Metallic-Roughness и Normal (4.0 для микро-зерна автокраски)
+    var detailUvScale: Float = 1.0f,
     // Явный признак автокраски кузова (чтобы не путать с карбоном и суппортами)
     var isCarPaint: Boolean = false,
     // Класс автомобильного материала: 0 = стандартный PBR, 1 = автокраска+лак, 2 = стекло/линза, 3 = резина, 4 = металл/хром, 5 = оптика фар/фонарей, 6 = сатиновый пластик/обвес
