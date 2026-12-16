@@ -75,7 +75,25 @@ class MaterialDef(
     val unlit: Boolean = false,
     val clearcoat: Float = 0f,
     val baseColorTexCoord: Int = 0,
-    val baseColorUvTransform: FloatArray? = null // [offU, offV, scaleU, scaleV, rotRad]
+    val baseColorUvTransform: FloatArray? = null, // [offU, offV, scaleU, scaleV, rotRad]
+    // Расширенные PBR-карты glTF 2.0 (индекс -1 = карта отсутствует в GLB)
+    val metallicRoughnessImageIndex: Int = -1,
+    val metallicRoughnessTexCoord: Int = 0,
+    val normalImageIndex: Int = -1,
+    val normalScale: Float = 1.0f,
+    val normalTexCoord: Int = 0,
+    val occlusionImageIndex: Int = -1,
+    val occlusionStrength: Float = 1.0f,
+    val occlusionTexCoord: Int = 0,
+    val emissiveImageIndex: Int = -1,
+    val emissiveStrength: Float = 1.0f,
+    val emissiveTexCoord: Int = 0,
+    // KHR_materials_clearcoat
+    val hasClearcoatExt: Boolean = false,
+    val clearcoatRoughness: Float = 0.08f,
+    val clearcoatImageIndex: Int = -1,
+    val clearcoatRoughnessImageIndex: Int = -1,
+    val clearcoatRoughnessUvScale: FloatArray? = null // [scaleU, scaleV]
 )
 
 /**

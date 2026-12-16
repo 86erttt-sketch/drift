@@ -14,8 +14,34 @@ class IndexedMesh(vertices: FloatArray, indices: IntArray) {
     private var vbo: Int = 0
     private var ibo: Int = 0
     val indexCount: Int = indices.size
+    val centerX: Float
+    val centerY: Float
+    val centerZ: Float
 
     init {
+        var mnX = Float.POSITIVE_INFINITY
+        var mnY = Float.POSITIVE_INFINITY
+        var mnZ = Float.POSITIVE_INFINITY
+        var mxX = Float.NEGATIVE_INFINITY
+        var mxY = Float.NEGATIVE_INFINITY
+        var mxZ = Float.NEGATIVE_INFINITY
+        var vi = 0
+        while (vi + 2 < vertices.size) {
+            val vx = vertices[vi]
+            val vy = vertices[vi + 1]
+            val vz = vertices[vi + 2]
+            if (vx < mnX) mnX = vx; if (vx > mxX) mxX = vx
+            if (vy < mnY) mnY = vy; if (vy > mxY) mxY = vy
+            if (vz < mnZ) mnZ = vz; if (vz > mxZ) mxZ = vz
+            vi += 8
+        }
+        if (mnX <= mxX) {
+            centerX = 0.5f * (mnX + mxX)
+            centerY = 0.5f * (mnY + mxY)
+            centerZ = 0.5f * (mnZ + mxZ)
+        } else {
+            centerX = 0f; centerY = 0f; centerZ = 0f
+        }
         val vaoArr = IntArray(1)
         GLES30.glGenVertexArrays(1, vaoArr, 0)
         vao = vaoArr[0]
@@ -85,7 +111,28 @@ class MaterialRuntime(
     var alphaCutoff: Float = 0.5f,
     var doubleSided: Boolean = false,
     var ignoreTextureAlpha: Boolean = true,
-    var unlitNightMix: Float = 0f
+    var unlitNightMix: Float = 0f,
+    // Полные PBR-карты glTF 2.0 (0 = не используется, без фиктивных текстур)
+    var metallicRoughnessTexId: Int = 0,
+    var hasMetallicRoughnessTex: Boolean = false,
+    var normalTexId: Int = 0,
+    var hasNormalTex: Boolean = false,
+    var normalScale: Float = 1.0f,
+    var occlusionTexId: Int = 0,
+    var hasOcclusionTex: Boolean = false,
+    var occlusionStrength: Float = 1.0f,
+    var emissiveTexId: Int = 0,
+    var hasEmissiveTex: Boolean = false,
+    // KHR_materials_clearcoat
+    var clearcoatRoughness: Float = 0.08f,
+    var clearcoatRoughnessTexId: Int = 0,
+    var hasClearcoatRoughnessTex: Boolean = false,
+    var clearcoatUvScaleX: Float = 1.0f,
+    var clearcoatUvScaleY: Float = 1.0f,
+    // Явный признак автокраски кузова (чтобы не путать с карбоном и суппортами)
+    var isCarPaint: Boolean = false,
+    // Приоритет слоя прозрачности (0 = салон/стёкла кабины, 1 = внешние колпаки фар/фонарей, 2 = светящиеся линзы)
+    var transparentLayer: Int = 0
 )
 
 class RenderPart(

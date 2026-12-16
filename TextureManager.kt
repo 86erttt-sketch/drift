@@ -45,16 +45,66 @@ class TextureManager {
     }
 
     fun uploadEncodedImage(bytes: ByteArray): Int {
-        if (bytes.isEmpty()) return whiteTexId
+        val tid = uploadEncodedImageOrZero(bytes, linearData = false)
+        return if (tid != 0) tid else whiteTexId
+    }
+
+    /**
+     * Загружает встроенную текстуру GLB в GPU.
+     * При linearData = true (Normal, Metallic-Roughness, AO, ClearcoatRoughness) сохраняются
+     * исходные линейные значения каналов без цветовой гамма-конверсии и premultiply.
+     * Возвращает 0 при ошибке декодирования (без подмены фиктивной текстурой).
+     */
+    fun uploadEncodedImageOrZero(bytes: ByteArray, linearData: Boolean = false): Int {
+        if (bytes.isEmpty()) return 0
         val opts = BitmapFactory.Options().apply {
             inScaled = false
             inPremultiplied = false
             inPreferredConfig = Bitmap.Config.ARGB_8888
+            inDither = false
         }
-        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return whiteTexId
-        val texId = uploadBitmap(bmp, repeatWrap = true, generateMipmaps = true)
-        bmp.recycle()
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return 0
+        // Загружаем сырой GL_RGBA8 без авто-sRGB; baseColor/emissive линеаризуются в шейдере,
+        // а linearData-карты (normal, metallicRoughness, occlusion) читаются в шейдере напрямую.
+        val texId = uploadBitmapRaw(bmp, repeatWrap = true, generateMipmaps = true, recycleAfter = true)
         return texId
+    }
+
+    private fun uploadBitmapRaw(
+        bitmap: Bitmap,
+        repeatWrap: Boolean = true,
+        generateMipmaps: Boolean = true,
+        recycleAfter: Boolean = false
+    ): Int {
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        val id = ids[0]
+        if (id == 0) {
+            if (recycleAfter) bitmap.recycle()
+            return 0
+        }
+        val wrap = if (repeatWrap) GLES30.GL_REPEAT else GLES30.GL_CLAMP_TO_EDGE
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, wrap)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, wrap)
+        GLES30.glTexParameteri(
+            GLES30.GL_TEXTURE_2D,
+            GLES30.GL_TEXTURE_MIN_FILTER,
+            if (generateMipmaps) GLES30.GL_LINEAR_MIPMAP_LINEAR else GLES30.GL_LINEAR
+        )
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        if (generateMipmaps && maxAnisotropy > 1f) {
+            GLES30.glTexParameterf(GLES30.GL_TEXTURE_2D, 0x84FE, maxAnisotropy)
+        }
+        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+        if (generateMipmaps) {
+            GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        if (recycleAfter) bitmap.recycle()
+        textures.add(id)
+        return id
     }
 
     fun uploadBitmap(

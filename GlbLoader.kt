@@ -89,7 +89,33 @@ class GlbLoader : ModelLoader {
             }
         }
 
-        // 2. Материалы
+        fun resolveTextureImage(texInfo: JSONObject?): Int {
+            if (texInfo == null) return -1
+            val texIdx = texInfo.optInt("index", -1)
+            if (texIdx !in 0 until texturesJson.length()) return -1
+            val src = texturesJson.getJSONObject(texIdx).optInt("source", -1)
+            return if (src in 0 until images.size) src else -1
+        }
+
+        fun parseUvTransform(texInfo: JSONObject?): Pair<Int?, FloatArray?> {
+            if (texInfo == null) return Pair(null, null)
+            val ext = texInfo.optJSONObject("extensions")?.optJSONObject("KHR_texture_transform")
+                ?: return Pair(null, null)
+            val offA = ext.optJSONArray("offset")
+            val scA = ext.optJSONArray("scale")
+            val offU = if (offA != null && offA.length() >= 2) offA.getDouble(0).toFloat() else 0f
+            val offV = if (offA != null && offA.length() >= 2) offA.getDouble(1).toFloat() else 0f
+            val rawScU = if (scA != null && scA.length() >= 2) scA.getDouble(0).toFloat() else 1f
+            val rawScV = if (scA != null && scA.length() >= 2) scA.getDouble(1).toFloat() else 1f
+            // Защита от вырожденного near-zero масштаба UV из экспортера (например -6.6e-16)
+            val scU = if (kotlin.math.abs(rawScU) < 1e-4f) 1f else rawScU
+            val scV = if (kotlin.math.abs(rawScV) < 1e-4f) 1f else rawScV
+            val rot = ext.optDouble("rotation", 0.0).toFloat()
+            val tcOverride = if (ext.has("texCoord")) ext.optInt("texCoord", 0) else null
+            return Pair(tcOverride, floatArrayOf(offU, offV, scU, scV, rot))
+        }
+
+        // 2. Материалы (полный PBR glTF 2.0: BaseColor, MetallicRoughness, Normal, Occlusion, Emissive, Clearcoat)
         val materials = ArrayList<MaterialDef>(materialsJson.length())
         for (i in 0 until materialsJson.length()) {
             val m = materialsJson.getJSONObject(i)
@@ -102,40 +128,38 @@ class GlbLoader : ModelLoader {
                 for (c in 0 until 4) baseColor[c] = bcf.getDouble(c).toFloat()
             }
 
-            var imgIndex = -1
-            var bcTexCoord = 0
-            var uvTransform: FloatArray? = null
             val bct = pbr?.optJSONObject("baseColorTexture")
-            if (bct != null) {
-                val texIdx = bct.optInt("index", -1)
-                if (texIdx in 0 until texturesJson.length()) {
-                    imgIndex = texturesJson.getJSONObject(texIdx).optInt("source", -1)
-                }
-                bcTexCoord = bct.optInt("texCoord", 0)
-                val bctExt = bct.optJSONObject("extensions")?.optJSONObject("KHR_texture_transform")
-                if (bctExt != null) {
-                    val offA = bctExt.optJSONArray("offset")
-                    val scA = bctExt.optJSONArray("scale")
-                    val offU = if (offA != null && offA.length() >= 2) offA.getDouble(0).toFloat() else 0f
-                    val offV = if (offA != null && offA.length() >= 2) offA.getDouble(1).toFloat() else 0f
-                    val scU = if (scA != null && scA.length() >= 2) scA.getDouble(0).toFloat() else 1f
-                    val scV = if (scA != null && scA.length() >= 2) scA.getDouble(1).toFloat() else 1f
-                    val rot = bctExt.optDouble("rotation", 0.0).toFloat()
-                    if (bctExt.has("texCoord")) {
-                        bcTexCoord = bctExt.optInt("texCoord", bcTexCoord)
-                    }
-                    uvTransform = floatArrayOf(offU, offV, scU, scV, rot)
-                }
-            }
+            val imgIndex = resolveTextureImage(bct)
+            var bcTexCoord = bct?.optInt("texCoord", 0) ?: 0
+            val (bcTcOverride, uvTransform) = parseUvTransform(bct)
+            if (bcTcOverride != null) bcTexCoord = bcTcOverride
 
-            val metallic = pbr?.optDouble("metallicFactor", 0.0)?.toFloat() ?: 0f
-            val roughness = pbr?.optDouble("roughnessFactor", 0.7)?.toFloat() ?: 0.7f
+            val mrt = pbr?.optJSONObject("metallicRoughnessTexture")
+            val mrImgIndex = resolveTextureImage(mrt)
+            val mrTexCoord = mrt?.optInt("texCoord", 0) ?: 0
+
+            // По спецификации glTF 2.0 значения по умолчанию metallicFactor = 1.0, roughnessFactor = 1.0
+            val metallic = pbr?.optDouble("metallicFactor", 1.0)?.toFloat()?.coerceIn(0f, 1f) ?: 1.0f
+            val roughness = pbr?.optDouble("roughnessFactor", 1.0)?.toFloat()?.coerceIn(0f, 1f) ?: 1.0f
+
+            val nmt = m.optJSONObject("normalTexture")
+            val normalImgIndex = resolveTextureImage(nmt)
+            val normalScale = nmt?.optDouble("scale", 1.0)?.toFloat() ?: 1.0f
+            val normalTexCoord = nmt?.optInt("texCoord", 0) ?: 0
+
+            val oct = m.optJSONObject("occlusionTexture")
+            val occImgIndex = resolveTextureImage(oct)
+            val occStrength = oct?.optDouble("strength", 1.0)?.toFloat()?.coerceIn(0f, 1f) ?: 1.0f
+            val occTexCoord = oct?.optInt("texCoord", 0) ?: 0
 
             val emissive = floatArrayOf(0f, 0f, 0f)
             val ef = m.optJSONArray("emissiveFactor")
             if (ef != null && ef.length() >= 3) {
                 for (c in 0 until 3) emissive[c] = ef.getDouble(c).toFloat()
             }
+            val emt = m.optJSONObject("emissiveTexture")
+            val emissiveImgIndex = resolveTextureImage(emt)
+            val emissiveTexCoord = emt?.optInt("texCoord", 0) ?: 0
 
             val alphaMode = when (m.optString("alphaMode", "OPAQUE")) {
                 "MASK" -> AlphaMode.MASK
@@ -146,8 +170,19 @@ class GlbLoader : ModelLoader {
             val doubleSided = m.optBoolean("doubleSided", false)
             val extObj = m.optJSONObject("extensions")
             val isUnlit = extObj != null && extObj.has("KHR_materials_unlit")
+            val emStrObj = extObj?.optJSONObject("KHR_materials_emissive_strength")
+            val emissiveStrengthExt = emStrObj?.optDouble("emissiveStrength", 1.0)?.toFloat()?.coerceAtLeast(0f) ?: 1.0f
+
             val ccObj = extObj?.optJSONObject("KHR_materials_clearcoat")
-            val clearcoat = ccObj?.optDouble("clearcoatFactor", 0.0)?.toFloat() ?: 0f
+            val hasClearcoatExt = ccObj != null
+            val clearcoat = ccObj?.optDouble("clearcoatFactor", 0.0)?.toFloat()?.coerceIn(0f, 1f) ?: 0f
+            val clearcoatRoughness = ccObj?.optDouble("clearcoatRoughnessFactor", 0.0)?.toFloat()?.coerceIn(0f, 1f) ?: 0.08f
+            val ccTexObj = ccObj?.optJSONObject("clearcoatTexture")
+            val ccImgIndex = resolveTextureImage(ccTexObj)
+            val ccRoughTexObj = ccObj?.optJSONObject("clearcoatRoughnessTexture")
+            val ccRoughImgIndex = resolveTextureImage(ccRoughTexObj)
+            val (_, ccRoughXf) = parseUvTransform(ccRoughTexObj)
+            val ccRoughUvScale = if (ccRoughXf != null) floatArrayOf(ccRoughXf[2], ccRoughXf[3]) else null
 
             materials.add(
                 MaterialDef(
@@ -163,7 +198,23 @@ class GlbLoader : ModelLoader {
                     unlit = isUnlit,
                     clearcoat = clearcoat,
                     baseColorTexCoord = bcTexCoord,
-                    baseColorUvTransform = uvTransform
+                    baseColorUvTransform = uvTransform,
+                    metallicRoughnessImageIndex = mrImgIndex,
+                    metallicRoughnessTexCoord = mrTexCoord,
+                    normalImageIndex = normalImgIndex,
+                    normalScale = normalScale,
+                    normalTexCoord = normalTexCoord,
+                    occlusionImageIndex = occImgIndex,
+                    occlusionStrength = occStrength,
+                    occlusionTexCoord = occTexCoord,
+                    emissiveImageIndex = emissiveImgIndex,
+                    emissiveStrength = emissiveStrengthExt,
+                    emissiveTexCoord = emissiveTexCoord,
+                    hasClearcoatExt = hasClearcoatExt,
+                    clearcoatRoughness = clearcoatRoughness,
+                    clearcoatImageIndex = ccImgIndex,
+                    clearcoatRoughnessImageIndex = ccRoughImgIndex,
+                    clearcoatRoughnessUvScale = ccRoughUvScale
                 )
             )
         }
@@ -334,15 +385,45 @@ class GlbLoader : ModelLoader {
         components: Int
     ): FloatArray {
         val acc = accessors.getJSONObject(accIdx)
-        val bv = bufferViews.getJSONObject(acc.getInt("bufferView"))
-        val baseOff = bv.optInt("byteOffset", 0) + acc.optInt("byteOffset", 0)
         val count = acc.getInt("count")
-        val stride = bv.optInt("byteStride", components * 4)
         val out = FloatArray(count * components)
+        val bvIdx = acc.optInt("bufferView", -1)
+        if (bvIdx < 0 || bvIdx >= bufferViews.length()) return out
+        val bv = bufferViews.getJSONObject(bvIdx)
+        val baseOff = bv.optInt("byteOffset", 0) + acc.optInt("byteOffset", 0)
+        val compType = acc.optInt("componentType", 5126)
+        val normalized = acc.optBoolean("normalized", false)
+        val elemSize = when (compType) {
+            5120, 5121 -> 1
+            5122, 5123 -> 2
+            else -> 4
+        }
+        val rawStride = bv.optInt("byteStride", components * elemSize)
+        val stride = if (rawStride > 0) rawStride else components * elemSize
         for (i in 0 until count) {
             val off = baseOff + i * stride
             for (c in 0 until components) {
-                out[i * components + c] = bin.getFloat(off + c * 4)
+                val p = off + c * elemSize
+                out[i * components + c] = when (compType) {
+                    5126 -> bin.getFloat(p)
+                    5121 -> {
+                        val v = (bin.get(p).toInt() and 0xFF).toFloat()
+                        if (normalized) v / 255f else v
+                    }
+                    5120 -> {
+                        val v = bin.get(p).toFloat()
+                        if (normalized) kotlin.math.max(v / 127f, -1f) else v
+                    }
+                    5123 -> {
+                        val v = (bin.getShort(p).toInt() and 0xFFFF).toFloat()
+                        if (normalized) v / 65535f else v
+                    }
+                    5122 -> {
+                        val v = bin.getShort(p).toFloat()
+                        if (normalized) kotlin.math.max(v / 32767f, -1f) else v
+                    }
+                    else -> bin.getFloat(p)
+                }
             }
         }
         return out
