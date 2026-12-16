@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 39
-        versionName = "2.9-pbr-materials"
+        versionCode = 40
+        versionName = "2.10-wet-asphalt"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

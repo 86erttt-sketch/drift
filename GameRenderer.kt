@@ -62,6 +62,9 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private var wAlbedo = 0
     private var wAux = 0
     private var wNormalDetail = 0
+    private var wRoadNormal = 0
+    private var wRoadRough = 0
+    private var wUseRoadPbr = 0
     private var wWetEnabled = 0
     private var wMicroDetail = 0
     private var wQualityTier = 0
@@ -356,6 +359,9 @@ uniform int uMatType;
 uniform sampler2D uAlbedo;
 uniform sampler2D uAux;
 uniform sampler2D uNormalDetail;
+uniform sampler2D uRoadNormal;
+uniform sampler2D uRoadRough;
+uniform float uUseRoadPbr;
 uniform float uWetEnabled;
 uniform float uMicroDetail;
 uniform int uQualityTier;
@@ -501,6 +507,26 @@ vec3 applyConcreteMicroBump(vec3 nIn, vec3 worldPos, float strength) {
     return normalize(nIn + (tAxis * tilt.x + bAxis * tilt.y) * strength);
 }
 
+vec3 applyRoadPbrNormal(vec3 geomN, vec3 worldPos, vec2 uv, float strength) {
+    vec3 dp1 = dFdx(worldPos);
+    vec3 dp2 = dFdy(worldPos);
+    vec2 duv1 = dFdx(uv);
+    vec2 duv2 = dFdy(uv);
+    vec3 dp2perp = cross(dp2, geomN);
+    vec3 dp1perp = cross(geomN, dp1);
+    vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+    vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+    float invMax = max(dot(T, T), dot(B, B));
+    if (invMax < 1e-8) return geomN;
+    float s = inversesqrt(invMax);
+    mat3 tbn = mat3(T * s, B * s, geomN);
+    vec3 mapN = texture(uRoadNormal, uv).xyz * 2.0 - 1.0;
+    mapN.xy *= strength;
+    float lenSq = dot(mapN, mapN);
+    if (lenSq < 1e-5) return geomN;
+    return normalize(tbn * (mapN * inversesqrt(lenSq)));
+}
+
 void main() {
     vec3 n = normalize(vNrm);
     if (!gl_FrontFacing) n = -n;
@@ -516,60 +542,120 @@ void main() {
     float paintMask = 0.0;
 
     if (uMatType == 0) {
-        vec3 albTex = texture(uAlbedo, vUv).rgb;
-        baseCol = pow(max(albTex, vec3(0.0)), vec3(2.08));
-
-        float maxC = max(max(albTex.r, albTex.g), albTex.b);
-        paintMask = smoothstep(0.46, 0.66, maxC);
-
         vec3 macroA = texture(uAux, vWorld.xz * 0.0078).rgb;
         vec3 macroB = texture(uAux, vWorld.xz * 0.025 + vec2(0.41, 0.73)).rgb;
 
-        float toneMod = 0.74 + 0.44 * (macroA.g * 0.62 + macroB.g * 0.38);
-        vec3 patchTint = mix(vec3(0.95, 0.98, 1.03), vec3(1.03, 1.00, 0.97), macroB.g);
-        baseCol *= mix(patchTint * toneMod, vec3(1.0), paintMask * 0.80);
+        if (uUseRoadPbr > 0.5) {
+            // Бесшовный PBR-материал мокрого асфальта (2048x2048, масштаб ~6м x 6м = 1:1 к реальному полотну)
+            vec2 roadUv = vUv * vec2(3.5, 4.0);
+            vec3 albTex = texture(uAlbedo, roadUv).rgb;
+            float pbrRough = texture(uRoadRough, roadUv).r;
 
-        // Естественные лужи после дождя у бордюров, в неровностях и колее (чёткие границы луж, не зеркальный пластик)
-        float curbEdge = 1.0 - smoothstep(0.02, 0.20, min(vUv.x, 1.0 - vUv.x));
-        float puddleMask = smoothstep(0.36, 0.70, macroA.r * 0.62 + macroB.r * 0.38);
-        float rawWet = puddleMask * 0.86 + curbEdge * 0.28 + macroB.g * 0.08 - 0.04;
-        wetness = clamp(rawWet, 0.0, 0.93) * uWetEnabled * (1.0 - uTunnelFactor * 0.74) * (1.0 - paintMask * 0.46);
+            // Калибровка под ночную атмосферу Токио + лёгкая мировая вариация без видимого тайлинга
+            baseCol = pow(max(albTex, vec3(0.0)), vec3(2.2)) * 0.64;
+            float toneMod = 0.80 + 0.36 * (macroA.g * 0.62 + macroB.g * 0.38);
+            vec3 patchTint = mix(vec3(0.95, 0.98, 1.03), vec3(1.03, 1.00, 0.97), macroB.g);
+            baseCol *= patchTint * toneMod;
 
-        if (uMicroDetail > 0.5 && uQualityTier >= 1) {
-            vec3 nDet1 = texture(uNormalDetail, vWorld.xz * 0.22).rgb;
-            float closeFade = clamp(1.0 - camDist / 38.0, 0.0, 1.0);
-            vec2 microTilt;
-            if (uQualityTier == 1) {
-                // MEDIUM: 1-слойный рельеф асфальта (экономия 2 текстурных выборок на пиксель против HIGH/ULTRA)
-                microTilt = (nDet1.rg * 2.0 - 1.0) * 0.52;
-                float gritMod = mix(1.0, 0.86 + 0.28 * nDet1.b, closeFade * (1.0 - paintMask * 0.72));
-                baseCol *= gritMod;
-            } else {
-                // HIGH (2 слоя) и ULTRA (3 слоя + искра мелкого щебня вблизи)
-                vec3 nDet2 = texture(uNormalDetail, vWorld.xz * 0.68 + vec2(0.29, 0.61)).rgb;
-                vec3 nDet3 = (uQualityTier >= 3 && closeFade > 0.02)
-                    ? texture(uNormalDetail, vWorld.xz * 1.75 + vec2(0.13, 0.47)).rgb
-                    : nDet2;
-                microTilt = (nDet1.rg * 2.0 - 1.0) * 0.45
-                    + (nDet2.rg * 2.0 - 1.0) * 0.35
-                    + (nDet3.rg * 2.0 - 1.0) * (uQualityTier >= 3 ? 0.32 * closeFade : 0.0);
-                float gritHeight = nDet2.b * 0.55 + nDet3.b * 0.45;
-                float gritMod = mix(1.0, 0.76 + 0.48 * gritHeight, closeFade * (1.0 - paintMask * 0.72));
-                baseCol *= gritMod;
+            // Японская дорожная разметка поверх бесшовного PBR-асфальта (чёткая, с антиалиасингом fwidth)
+            float fwU = max(fwidth(vUv.x) * 1.15, 0.0012);
+            float u = vUv.x;
+            float vF = fract(vUv.y);
+            float centerL = (1.0 - smoothstep(0.00315 - fwU, 0.00315 + fwU, abs(u - 0.49265)));
+            float centerR = (1.0 - smoothstep(0.00315 - fwU, 0.00315 + fwU, abs(u - 0.50735)));
+            float amberLine = max(centerL, centerR);
+
+            float edgeL = 1.0 - smoothstep(0.0050 - fwU, 0.0050 + fwU, abs(u - 0.037));
+            float edgeR = 1.0 - smoothstep(0.0050 - fwU, 0.0050 + fwU, abs(u - 0.963));
+            float dashMask = step(0.0625, vF) * step(vF, 0.3125) + step(0.5625, vF) * step(vF, 0.8125);
+            float laneL = (1.0 - smoothstep(0.0048 - fwU, 0.0048 + fwU, abs(u - 0.256))) * dashMask;
+            float laneR = (1.0 - smoothstep(0.0048 - fwU, 0.0048 + fwU, abs(u - 0.744))) * dashMask;
+            float whiteLine = max(max(edgeL, edgeR), max(laneL, laneR));
+
+            // Лёгкий естественный износ краски по фактуре шероховатости асфальта
+            float paintWear = 0.80 + 0.20 * smoothstep(0.45, 0.74, pbrRough);
+            float amberMask = amberLine * 0.92 * paintWear;
+            float whiteMask = whiteLine * 0.90 * paintWear;
+            paintMask = clamp(max(amberMask, whiteMask), 0.0, 1.0);
+            vec3 amberCol = vec3(0.76, 0.34, 0.022);
+            vec3 whiteCol = vec3(0.76, 0.79, 0.82);
+            baseCol = mix(baseCol, whiteCol, whiteMask);
+            baseCol = mix(baseCol, amberCol, amberMask);
+
+            // Реалистичные лужи и влажная плёнка: локальная шероховатость PBR-карты + крупные лужи + бордюры
+            float curbEdge = 1.0 - smoothstep(0.02, 0.20, min(u, 1.0 - u));
+            float pbrWetDip = smoothstep(0.68, 0.44, pbrRough);
+            float puddleMask = smoothstep(0.35, 0.68, macroA.r * 0.60 + macroB.r * 0.40 + pbrWetDip * 0.24);
+            float rawWet = puddleMask * 0.86 + curbEdge * 0.28 + pbrWetDip * 0.24 - 0.04;
+            wetness = clamp(rawWet, 0.0, 0.94) * uWetEnabled * (1.0 - uTunnelFactor * 0.74) * (1.0 - paintMask * 0.48);
+
+            // Настоящая карта нормалей PBR-асфальта (разглаживается водой внутри луж!)
+            if (uMicroDetail > 0.5 && uQualityTier >= 1) {
+                float baseNrmStr = (uQualityTier == 1) ? 0.85 : ((uQualityTier == 2) ? 1.10 : 1.25);
+                float nrmStr = mix(baseNrmStr, 0.07, wetness * 0.92) * (1.0 - paintMask * 0.40);
+                n = applyRoadPbrNormal(n, vWorld, roadUv, nrmStr);
+
                 if (uQualityTier >= 3) {
-                    float spRaw = smoothstep(0.76, 0.96, nDet3.b) * smoothstep(0.55, 0.90, nDet2.b);
-                    sparkle = spRaw * closeFade * (1.0 - wetness * 0.75) * (1.0 - paintMask) * 0.46;
+                    float closeFade = clamp(1.0 - camDist / 34.0, 0.0, 1.0);
+                    float spRaw = smoothstep(0.71, 0.78, pbrRough) * smoothstep(0.28, 0.44, albTex.r);
+                    sparkle = spRaw * closeFade * (1.0 - wetness * 0.75) * (1.0 - paintMask) * 0.38;
                 }
             }
-            float bumpScale = mix(uQualityTier == 1 ? 0.26 : 0.36, 0.04, wetness) * (1.0 - paintMask * 0.45);
-            n = normalize(vec3(microTilt.x * bumpScale, 1.0, microTilt.y * bumpScale));
-        }
 
-        // Естественный влажный асфальт после дождя: мелкий щебень на сухих участках и мягкий глянец на лужах (без чёрных пятен!)
-        baseCol *= mix(1.0, 0.56, wetness);
-        float dryRough = mix(0.76, 0.92, macroB.b);
-        rough = mix(dryRough, 0.10, wetness);
-        specStr = mix(0.22, 1.42, wetness);
+            baseCol *= mix(1.0, 0.54, wetness);
+            float dryRough = clamp(pbrRough * (0.94 + 0.22 * macroB.b), 0.32, 0.92);
+            rough = mix(dryRough, 0.085, wetness);
+            rough = mix(rough, 0.56, paintMask * (1.0 - wetness * 0.55));
+            specStr = mix(0.30, 1.48, wetness);
+        } else {
+            vec3 albTex = texture(uAlbedo, vUv).rgb;
+            baseCol = pow(max(albTex, vec3(0.0)), vec3(2.08));
+
+            float maxC = max(max(albTex.r, albTex.g), albTex.b);
+            paintMask = smoothstep(0.46, 0.66, maxC);
+
+            float toneMod = 0.74 + 0.44 * (macroA.g * 0.62 + macroB.g * 0.38);
+            vec3 patchTint = mix(vec3(0.95, 0.98, 1.03), vec3(1.03, 1.00, 0.97), macroB.g);
+            baseCol *= mix(patchTint * toneMod, vec3(1.0), paintMask * 0.80);
+
+            float curbEdge = 1.0 - smoothstep(0.02, 0.20, min(vUv.x, 1.0 - vUv.x));
+            float puddleMask = smoothstep(0.36, 0.70, macroA.r * 0.62 + macroB.r * 0.38);
+            float rawWet = puddleMask * 0.86 + curbEdge * 0.28 + macroB.g * 0.08 - 0.04;
+            wetness = clamp(rawWet, 0.0, 0.93) * uWetEnabled * (1.0 - uTunnelFactor * 0.74) * (1.0 - paintMask * 0.46);
+
+            if (uMicroDetail > 0.5 && uQualityTier >= 1) {
+                vec3 nDet1 = texture(uNormalDetail, vWorld.xz * 0.22).rgb;
+                float closeFade = clamp(1.0 - camDist / 38.0, 0.0, 1.0);
+                vec2 microTilt;
+                if (uQualityTier == 1) {
+                    microTilt = (nDet1.rg * 2.0 - 1.0) * 0.52;
+                    float gritMod = mix(1.0, 0.86 + 0.28 * nDet1.b, closeFade * (1.0 - paintMask * 0.72));
+                    baseCol *= gritMod;
+                } else {
+                    vec3 nDet2 = texture(uNormalDetail, vWorld.xz * 0.68 + vec2(0.29, 0.61)).rgb;
+                    vec3 nDet3 = (uQualityTier >= 3 && closeFade > 0.02)
+                        ? texture(uNormalDetail, vWorld.xz * 1.75 + vec2(0.13, 0.47)).rgb
+                        : nDet2;
+                    microTilt = (nDet1.rg * 2.0 - 1.0) * 0.45
+                        + (nDet2.rg * 2.0 - 1.0) * 0.35
+                        + (nDet3.rg * 2.0 - 1.0) * (uQualityTier >= 3 ? 0.32 * closeFade : 0.0);
+                    float gritHeight = nDet2.b * 0.55 + nDet3.b * 0.45;
+                    float gritMod = mix(1.0, 0.76 + 0.48 * gritHeight, closeFade * (1.0 - paintMask * 0.72));
+                    baseCol *= gritMod;
+                    if (uQualityTier >= 3) {
+                        float spRaw = smoothstep(0.76, 0.96, nDet3.b) * smoothstep(0.55, 0.90, nDet2.b);
+                        sparkle = spRaw * closeFade * (1.0 - wetness * 0.75) * (1.0 - paintMask) * 0.46;
+                    }
+                }
+                float bumpScale = mix(uQualityTier == 1 ? 0.26 : 0.36, 0.04, wetness) * (1.0 - paintMask * 0.45);
+                n = normalize(vec3(microTilt.x * bumpScale, 1.0, microTilt.y * bumpScale));
+            }
+
+            baseCol *= mix(1.0, 0.56, wetness);
+            float dryRough = mix(0.76, 0.92, macroB.b);
+            rough = mix(dryRough, 0.10, wetness);
+            specStr = mix(0.22, 1.42, wetness);
+        }
 
     } else if (uMatType == 1) {
         vec3 albTex = texture(uAlbedo, vUv).rgb;
@@ -1518,6 +1604,9 @@ void main() {
         wAlbedo = GLES30.glGetUniformLocation(worldProg, "uAlbedo")
         wAux = GLES30.glGetUniformLocation(worldProg, "uAux")
         wNormalDetail = GLES30.glGetUniformLocation(worldProg, "uNormalDetail")
+        wRoadNormal = GLES30.glGetUniformLocation(worldProg, "uRoadNormal")
+        wRoadRough = GLES30.glGetUniformLocation(worldProg, "uRoadRough")
+        wUseRoadPbr = GLES30.glGetUniformLocation(worldProg, "uUseRoadPbr")
         wWetEnabled = GLES30.glGetUniformLocation(worldProg, "uWetEnabled")
         wMicroDetail = GLES30.glGetUniformLocation(worldProg, "uMicroDetail")
         wQualityTier = GLES30.glGetUniformLocation(worldProg, "uQualityTier")
@@ -1613,7 +1702,7 @@ void main() {
 
         texManager.init()
         val initQ = GraphicsSettings.quality
-        cityTextures = CityTextures(texManager, initQ.texResolutionTier, initQ.shadowTexSize)
+        cityTextures = CityTextures(context.assets, texManager, initQ.texResolutionTier, initQ.shadowTexSize)
         activeTexTier = initQ.texResolutionTier
         activeShadowSize = initQ.shadowTexSize
 
@@ -1775,6 +1864,9 @@ void main() {
         GLES30.glUniform1i(wAlbedo, 0)
         GLES30.glUniform1i(wAux, 1)
         GLES30.glUniform1i(wNormalDetail, 2)
+        GLES30.glUniform1i(wRoadNormal, 4)
+        GLES30.glUniform1i(wRoadRough, 5)
+        GLES30.glUniform1f(wUseRoadPbr, if (ct.hasRoadPbrTextures) 1f else 0f)
         GLES30.glUniform1f(wWetEnabled, if (quality.wetReflections) 1f else 0f)
         GLES30.glUniform1f(wMicroDetail, if (quality.microSurfaceDetail) 1f else 0f)
         GLES30.glUniform1i(wQualityTier, quality.tierIndex)
@@ -1789,9 +1881,13 @@ void main() {
         GLES30.glUniform3fv(wNeonPos, 6, neonPosBuf, 0)
         GLES30.glUniform3fv(wNeonCol, 6, neonColBuf, 0)
 
-        // Привязываем выделенную нормал-мапу асфальта один раз в слот 2
+        // Привязываем микрорельеф бетона (слот 2) и реальные PBR-карты мокрого асфальта (слоты 4 и 5)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ct.roadNormalDetail)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE4)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ct.roadPbrNormal)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE5)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ct.roadPbrRough)
 
         val spc = selectedCar
         val headY = spc.headlightY + car.y
@@ -2155,7 +2251,7 @@ void main() {
         // Пересборка текстур и буфера bloom при смене профиля LOW / MED / HIGH / ULTRA без потери текстур пропсов!
         if (quality.texResolutionTier != activeTexTier || quality.shadowTexSize != activeShadowSize) {
             cityTextures?.release()
-            val rebuilt = CityTextures(texManager, quality.texResolutionTier, quality.shadowTexSize)
+            val rebuilt = CityTextures(context.assets, texManager, quality.texResolutionTier, quality.shadowTexSize)
             cityTextures = rebuilt
             activeTexTier = quality.texResolutionTier
             activeShadowSize = quality.shadowTexSize

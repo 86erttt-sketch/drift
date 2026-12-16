@@ -9,3 +9,8 @@
   - Author: temich (https://sketchfab.com/temich_)
   - License: CC-BY-NC-4.0 (http://creativecommons.org/licenses/by-nc/4.0/)
   - Source: https://sketchfab.com/3d-models/toyota-supra-mk4-a80-61d402d6de904374bfe5a98907c85b1d
+
+- **Asphalt Wet Flat - PBR Seamless** (`assets/textures/asphalt_wet_*.jpg`)
+  - Author: -Arthur- (https://sketchfab.com/.arthur)
+  - License: CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+  - Source: https://sketchfab.com/3d-models/asphalt-wet-flat-pbr-seamless-9d95f96c46a44854a1cbc0e5a0b10543

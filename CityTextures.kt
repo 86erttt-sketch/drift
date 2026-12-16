@@ -1,6 +1,8 @@
 package com.example.shutoku
 
+import android.content.res.AssetManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -25,6 +27,7 @@ import kotlin.math.sqrt
  * - Атлас 16 неоновых вывесок, 8 японских дорожных знаков, fBM-спрайт дыма и тень с AO 4 колёс
  */
 class CityTextures(
+    private val assets: AssetManager,
     private val tex: TextureManager,
     val resolutionTier: Int,
     val shadowTexSize: Int
@@ -32,6 +35,9 @@ class CityTextures(
     val roadAlbedo: Int
     val roadWetMacro: Int
     val roadNormalDetail: Int
+    val roadPbrNormal: Int
+    val roadPbrRough: Int
+    val hasRoadPbrTextures: Boolean
     val concreteAlbedo: Int
     val barrierConcreteAlbedo: Int
     val tunnelWallAlbedo: Int
@@ -92,13 +98,57 @@ class CityTextures(
 
         fun up(bmp: Bitmap, repeat: Boolean = true, mip: Boolean = true): Int {
             val id = tex.uploadBitmap(bmp, repeatWrap = repeat, generateMipmaps = mip, recycleAfter = true)
-            ownedIds.add(id)
+            if (id != 0 && id != tex.whiteTexId && id != tex.blackTexId) {
+                ownedIds.add(id)
+            }
             return id
         }
 
-        roadAlbedo = up(buildRoadAlbedo(roadSz))
+        fun loadRoadAsset(path: String, targetDim: Int): Int {
+            return try {
+                val sampleSize = when {
+                    targetDim <= 512 -> 4
+                    targetDim <= 1024 -> 2
+                    else -> 1
+                }
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inScaled = false
+                    inPremultiplied = false
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    inDither = false
+                }
+                val bmp = assets.open(path).use { BitmapFactory.decodeStream(it, null, opts) } ?: return 0
+                up(bmp, repeat = true, mip = true)
+            } catch (_: Throwable) {
+                0
+            }
+        }
+
+        val roadPbrAlbDim = min(maxGpu, when (resolutionTier) { 0 -> 512; 1 -> 1024; else -> 2048 })
+        val roadPbrDataDim = min(maxGpu, when (resolutionTier) { 0 -> 512; 1 -> 1024; 2 -> 1024; else -> 2048 })
+
+        val loadedRoadAlb = loadRoadAsset("textures/asphalt_wet_albedo.jpg", roadPbrAlbDim)
+        val loadedRoadNrm = loadRoadAsset("textures/asphalt_wet_normal.jpg", roadPbrDataDim)
+        val loadedRoadRgh = loadRoadAsset("textures/asphalt_wet_roughness.jpg", roadPbrDataDim)
+
         roadWetMacro = up(buildRoadWetMacro(auxSz))
         roadNormalDetail = up(buildRoadNormalDetail(auxSz))
+
+        if (loadedRoadAlb != 0 && loadedRoadNrm != 0 && loadedRoadRgh != 0) {
+            roadAlbedo = loadedRoadAlb
+            roadPbrNormal = loadedRoadNrm
+            roadPbrRough = loadedRoadRgh
+            hasRoadPbrTextures = true
+        } else {
+            if (loadedRoadAlb != 0) { tex.deleteTexture(loadedRoadAlb); ownedIds.remove(loadedRoadAlb) }
+            if (loadedRoadNrm != 0) { tex.deleteTexture(loadedRoadNrm); ownedIds.remove(loadedRoadNrm) }
+            if (loadedRoadRgh != 0) { tex.deleteTexture(loadedRoadRgh); ownedIds.remove(loadedRoadRgh) }
+            roadAlbedo = up(buildRoadAlbedo(roadSz))
+            roadPbrNormal = roadNormalDetail
+            roadPbrRough = tex.whiteTexId
+            hasRoadPbrTextures = false
+        }
         concreteAlbedo = up(buildArchConcrete(concSz))
         barrierConcreteAlbedo = up(buildJerseyBarrierConcrete(concSz))
         tunnelWallAlbedo = up(buildTunnelWall(concSz))
