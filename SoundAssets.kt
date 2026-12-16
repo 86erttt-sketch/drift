@@ -22,9 +22,15 @@ class PcmSample(
 class SoundAssetBank {
     var bovFlutter: PcmSample? = null
         private set
+    var supraBov: PcmSample? = null
+        private set
     var exhaustPop: PcmSample? = null
         private set
+    var supraExhaustPop: PcmSample? = null
+        private set
     var gearShift: PcmSample? = null
+        private set
+    var supraGearShift: PcmSample? = null
         private set
     var handbrakePull: PcmSample? = null
         private set
@@ -44,8 +50,11 @@ class SoundAssetBank {
     fun loadAll(assets: AssetManager) {
         if (loaded) return
         bovFlutter = loadWavOptional(assets, "rb26_bov_flutter.wav")
+        supraBov = loadWavOptional(assets, "supra_2jz_bov.wav")
         exhaustPop = loadWavOptional(assets, "exhaust_pop.wav")
+        supraExhaustPop = loadWavOptional(assets, "supra_2jz_pop.wav")
         gearShift = loadWavOptional(assets, "gear_shift.wav")
+        supraGearShift = loadWavOptional(assets, "supra_gear_shift.wav")
         handbrakePull = loadWavOptional(assets, "handbrake_pull.wav")
         barrierImpact = loadWavOptional(assets, "barrier_impact.wav")
         cityAmbience = loadWavOptional(assets, "city_night_ambience.wav")

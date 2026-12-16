@@ -15,15 +15,246 @@ import kotlin.math.sin
 import kotlin.math.tanh
 
 /**
- * Гибридная стерео-аудиосистема Nissan Skyline GT-R R34 (RB26DETT) — v1.8:
- * - Глубокий, плотный, мускулистый разгон рядной шестёрки RB26DETT (асимметричные импульсы сгорания 3x +
- *   раздельный твин-скролл 1.5x + мощный нижний и средне-низкий рык 105–540 Гц, БЕЗ писклявых высоких синусоид!)
- * - Тёплый воздушный наддув твин-турбо (без писка на разгоне и скорости) + блоу-офф флаттер (rb26_bov_flutter.wav)
- *   + сочные титановые отстрелы выхлопа (exhaust_pop.wav), синхронизированные с синим пламенем
- * - Выразительный живой дрифт: двухслойные бесшовные стерео WAV-лупы шин (tire_scrub_loop.wav + tire_drift_loop.wav)
- *   с динамическим питчем от скорости/угла заноса, стерео-панорамой, агрессивным подхватом выхлопа в заносе
- *   и тишиной в спокойных поворотах
- * - Переключения КПП Getrag, трещотка ручника, удары и скрежет об отбойники, ночная атмосфера Токио и эхо тоннелей
+ * Индивидуальный акустический профиль двигателя, впуска, выхлопа, турбин и КПП для каждого автомобиля.
+ */
+data class EngineAudioProfile(
+    val carId: CarId,
+    val idleRpm: Double,
+    val maxRpm: Double,
+    val limiterRpm: Double,
+    val limiterRateHz: Double,
+    val limiterCutDepth: Double,
+    // Гармоническая структура двигателя (узнаваемый характер RB26DETT vs 2JZ-GTE)
+    val subHalfGain: Double,
+    val subCrankGain: Double,
+    val bankSplit15Gain: Double,
+    val evenBody2Gain: Double,
+    val firingCore3Gain: Double,
+    val firingShape3: Double,
+    val bankShape15: Double,
+    val mid45Gain: Double,
+    val high6Gain: Double,
+    val topSing75Gain: Double,
+    val exhaustHarmonicMix: Double,
+    // Впуск и отклик на нажатие газа (6-ITB vs длинный ресивер)
+    val intakeF1Hz: Double,
+    val intakeQ1: Double,
+    val intakeF2Hz: Double,
+    val intakeQ2: Double,
+    val intakeGain: Double,
+    val tipInSnapGain: Double,
+    val combAirBaseHz: Double,
+    val combAirSpanHz: Double,
+    // Выхлопная система (волновод, резонансы банки, сатурация и мягкий верх)
+    val pipeDelaySamples: Int,
+    val pipeFeedback: Double,
+    val exhSubHz: Double,
+    val exhSubQ: Double,
+    val exhSubGain: Double,
+    val exhThroatHz: Double,
+    val exhThroatQ: Double,
+    val exhThroatGain: Double,
+    val exhRaspHz: Double,
+    val exhRaspQ: Double,
+    val exhRaspGain: Double,
+    val exhLpBaseHz: Double,
+    val exhLpRpmSpanHz: Double,
+    val exhLpLoadSpanHz: Double,
+    val exhWarmCeilingHz: Double,
+    val exhSatBase: Double,
+    val exhSatLoad: Double,
+    val exhVolBase: Double,
+    val exhVolLoad: Double,
+    // Турбонаддув и блоу-офф (параллельный твин-турбо vs последовательный 2JZ)
+    val usePhysicsBoost: Boolean,
+    val turboAirBaseHz: Double,
+    val turboAirSpanHz: Double,
+    val turboAirQ: Double,
+    val turboAirGain: Double,
+    val turboWhistleBaseHz: Double,
+    val turboWhistleSpanHz: Double,
+    val turboWhistleGain: Double,
+    val bovFallbackHz: Double,
+    val bovFallbackChopHz: Double,
+    val bovGainBase: Float,
+    val bovGainBoost: Float,
+    val bovPitchBase: Double,
+    val bovPitchBoost: Double,
+    // Отстрелы, бульканье на сбросе газа и КПП
+    val popGainBase: Float,
+    val popPitchBase: Double,
+    val burbleRpmMin: Double,
+    val burbleLpRate: Double,
+    val burbleGain: Double,
+    val shiftGain: Float,
+    val shiftPitchUp: Double,
+    val shiftPitchDown: Double
+)
+
+object EngineAudioProfiles {
+    /**
+     * Nissan Skyline GT-R R34 — 2.6L RB26DETT Parallel Twin-Turbo + 6-ITB + Титановый выхлоп:
+     * собранный, звонко-бархатный гоночный голос рядной шестёрки с раздельным твин-скролл рыком 1.5x,
+     * резвым впуском 6 дросселей на отклике газа, воздушным твин-турбо, флаттером BOV ("сту-ту-ту")
+     * и чёткими титановыми отстрелами.
+     */
+    val SKYLINE_RB26 = EngineAudioProfile(
+        carId = CarId.SKYLINE_R34,
+        idleRpm = 950.0,
+        maxRpm = 7850.0,
+        limiterRpm = 7620.0,
+        limiterRateHz = 19.0,
+        limiterCutDepth = 0.16,
+        subHalfGain = 0.18,
+        subCrankGain = 0.36,
+        bankSplit15Gain = 0.98,
+        evenBody2Gain = 0.14,
+        firingCore3Gain = 1.18,
+        firingShape3 = 0.44,
+        bankShape15 = 0.38,
+        mid45Gain = 0.28,
+        high6Gain = 0.22,
+        topSing75Gain = 0.11,
+        exhaustHarmonicMix = 0.56,
+        intakeF1Hz = 305.0,
+        intakeQ1 = 1.85,
+        intakeF2Hz = 620.0,
+        intakeQ2 = 1.95,
+        intakeGain = 0.24,
+        tipInSnapGain = 0.32,
+        combAirBaseHz = 440.0,
+        combAirSpanHz = 390.0,
+        pipeDelaySamples = 120,
+        pipeFeedback = 0.24,
+        exhSubHz = 116.0,
+        exhSubQ = 1.45,
+        exhSubGain = 0.80,
+        exhThroatHz = 275.0,
+        exhThroatQ = 1.80,
+        exhThroatGain = 0.78,
+        exhRaspHz = 590.0,
+        exhRaspQ = 2.05,
+        exhRaspGain = 0.30,
+        exhLpBaseHz = 285.0,
+        exhLpRpmSpanHz = 820.0,
+        exhLpLoadSpanHz = 340.0,
+        exhWarmCeilingHz = 3200.0,
+        exhSatBase = 1.24,
+        exhSatLoad = 1.06,
+        exhVolBase = 0.26,
+        exhVolLoad = 0.17,
+        usePhysicsBoost = false,
+        turboAirBaseHz = 1380.0,
+        turboAirSpanHz = 920.0,
+        turboAirQ = 2.25,
+        turboAirGain = 0.15,
+        turboWhistleBaseHz = 0.0,
+        turboWhistleSpanHz = 0.0,
+        turboWhistleGain = 0.0,
+        bovFallbackHz = 1650.0,
+        bovFallbackChopHz = 16.5,
+        bovGainBase = 0.27f,
+        bovGainBoost = 0.35f,
+        bovPitchBase = 0.90,
+        bovPitchBoost = 0.22,
+        popGainBase = 0.38f,
+        popPitchBase = 0.88,
+        burbleRpmMin = 2800.0,
+        burbleLpRate = 0.095,
+        burbleGain = 0.52,
+        shiftGain = 0.35f,
+        shiftPitchUp = 1.05,
+        shiftPitchDown = 0.86
+    )
+
+    /**
+     * Toyota Supra MK4 A80 — 3.0L 2JZ-GTE Sequential Twin-Turbo + Глубокий прямоточный выхлоп:
+     * заметно более низкий, густой, бархатный и басовитый рокот 3-литровой рядной шестёрки (меньше рваной 1.5x,
+     * мощная ровная база 1.0x + 2.0x + сочная певучая 3.0x/6.0x), длинная басовая банка выхлопа,
+     * двухступенчатый последовательный наддув с мягким шёлковым свистом турбин, глубокий пневматический BOV
+     * и гулкие басовые прострелы выхлопа.
+     */
+    val SUPRA_2JZ = EngineAudioProfile(
+        carId = CarId.TOYOTA_SUPRA,
+        idleRpm = 850.0,
+        maxRpm = 7150.0,
+        limiterRpm = 6930.0,
+        limiterRateHz = 14.2,
+        limiterCutDepth = 0.20,
+        subHalfGain = 0.32,
+        subCrankGain = 0.56,
+        bankSplit15Gain = 0.38,
+        evenBody2Gain = 0.42,
+        firingCore3Gain = 1.28,
+        firingShape3 = 0.32,
+        bankShape15 = 0.24,
+        mid45Gain = 0.14,
+        high6Gain = 0.28,
+        topSing75Gain = 0.04,
+        exhaustHarmonicMix = 0.44,
+        intakeF1Hz = 192.0,
+        intakeQ1 = 1.65,
+        intakeF2Hz = 405.0,
+        intakeQ2 = 1.75,
+        intakeGain = 0.21,
+        tipInSnapGain = 0.20,
+        combAirBaseHz = 310.0,
+        combAirSpanHz = 280.0,
+        pipeDelaySamples = 174,
+        pipeFeedback = 0.30,
+        exhSubHz = 80.0,
+        exhSubQ = 1.35,
+        exhSubGain = 1.12,
+        exhThroatHz = 186.0,
+        exhThroatQ = 1.60,
+        exhThroatGain = 0.88,
+        exhRaspHz = 390.0,
+        exhRaspQ = 1.85,
+        exhRaspGain = 0.22,
+        exhLpBaseHz = 205.0,
+        exhLpRpmSpanHz = 620.0,
+        exhLpLoadSpanHz = 285.0,
+        exhWarmCeilingHz = 2450.0,
+        exhSatBase = 1.18,
+        exhSatLoad = 0.96,
+        exhVolBase = 0.28,
+        exhVolLoad = 0.17,
+        usePhysicsBoost = true,
+        turboAirBaseHz = 880.0,
+        turboAirSpanHz = 740.0,
+        turboAirQ = 2.0,
+        turboAirGain = 0.18,
+        turboWhistleBaseHz = 960.0,
+        turboWhistleSpanHz = 620.0,
+        turboWhistleGain = 0.022,
+        bovFallbackHz = 1180.0,
+        bovFallbackChopHz = 6.5,
+        bovGainBase = 0.31f,
+        bovGainBoost = 0.38f,
+        bovPitchBase = 0.94,
+        bovPitchBoost = 0.16,
+        popGainBase = 0.42f,
+        popPitchBase = 0.92,
+        burbleRpmMin = 2400.0,
+        burbleLpRate = 0.058,
+        burbleGain = 0.62,
+        shiftGain = 0.38f,
+        shiftPitchUp = 1.00,
+        shiftPitchDown = 0.88
+    )
+
+    fun forCar(carId: CarId): EngineAudioProfile = when (carId) {
+        CarId.SKYLINE_R34 -> SKYLINE_RB26
+        CarId.TOYOTA_SUPRA -> SUPRA_2JZ
+    }
+}
+
+/**
+ * Гибридная стерео-аудиосистема Shutoku Drift с индивидуальным звуком под каждую модель автомобиля:
+ * - Nissan Skyline GT-R R34 (RB26DETT): гоночный твин-скролл I6, 6-ITB впуск, титановый выхлоп, флаттер BOV и резкие отстрелы
+ * - Toyota Supra MK4 A80 (2JZ-GTE): глубокий бархатный 3.0L I6, длинная басовая банка, последовательный твин-турбо, пневмо-BOV и гулкий выхлоп
+ * - Общие системы окружения и шасси: 2-слойные стерео WAV-лупы дрифта шин, тормозная блокировка, ручник,
+ *   отбойники, ночная атмосфера Токио и акустическое эхо тоннелей (моно-совместимо для игры в одном наушнике).
  */
 class SoundEngine {
     companion object {
@@ -39,6 +270,11 @@ class SoundEngine {
         private var b0 = 1.0; private var b1 = 0.0; private var b2 = 0.0
         private var a1 = 0.0; private var a2 = 0.0
         private var z1 = 0.0; private var z2 = 0.0
+
+        fun resetState() {
+            z1 = 0.0
+            z2 = 0.0
+        }
 
         fun setBandpass(freqHz: Double, q: Double) {
             val f = freqHz.coerceIn(25.0, SAMPLE_RATE * 0.45)
@@ -87,6 +323,8 @@ class SoundEngine {
 
     private val assetsBank = SoundAssetBank()
 
+    @Volatile var activeCarId: CarId = CarId.SKYLINE_R34
+        private set
     @Volatile var speed = 0f
     @Volatile var forwardSpeed = 0f
     @Volatile var lateralSpeed = 0f
@@ -100,6 +338,7 @@ class SoundEngine {
     @Volatile var handbrakeBlend = 0f
     @Volatile var reversing = false
     @Volatile var engineRpm = 950f
+    @Volatile var physicsBoost = 0f
     @Volatile var gear = 1
     @Volatile var tunnelFactor = 0f
     @Volatile var flameIntensity = 0f
@@ -118,6 +357,10 @@ class SoundEngine {
         assetsBank.loadAll(assets)
     }
 
+    fun setCar(carId: CarId) {
+        activeCarId = carId
+    }
+
     fun updateFromGame(
         car: Car,
         gasPressed: Boolean,
@@ -126,6 +369,11 @@ class SoundEngine {
         dt: Float
     ) {
         val p = car.physics
+        // Автоматическая синхронизация звукового профиля с активным двигателем автомобиля
+        activeCarId = when (p.activeProfile.engineTorqueMode) {
+            EngineTorqueMode.SUPRA_2JZ_GTE -> CarId.TOYOTA_SUPRA
+            EngineTorqueMode.SKYLINE_RB26 -> CarId.SKYLINE_R34
+        }
         speed = p.speed
         forwardSpeed = p.forwardSpeed
         lateralSpeed = p.lateralSpeed
@@ -137,6 +385,7 @@ class SoundEngine {
         handbrakeBlend = p.handbrakeBlend
         reversing = p.isReversing
         engineRpm = p.engineRpm
+        physicsBoost = p.turboBoost
         gear = p.gear
         tunnelFactor = car.tunnelFactor
         flameIntensity = flameInt
@@ -149,7 +398,6 @@ class SoundEngine {
             if (!w.grounded || w.normalLoad < 120f) continue
             val isRear = !w.config.isSteerable
             if (isRear && sp > 2.4f) {
-                // Мёртвая зона ~7.8°: обычные спокойные повороты молчат, но настоящий занос откликается живо и сочно!
                 val latEx = max(0f, abs(w.slipAngle) - 0.136f)
                 val spinEx = max(0f, w.slipRatio - 0.22f)
                 val hbEx = if (p.handbrakeBlend > 0.10f) max(0f, -w.slipRatio - 0.18f) else 0f
@@ -206,7 +454,7 @@ class SoundEngine {
             }
             runAudioLoop()
         }.apply {
-            name = "ShutokuAudioRB26"
+            name = "ShutokuAudioEngine"
             isDaemon = true
             start()
         }
@@ -295,27 +543,55 @@ class SoundEngine {
             chosen.startOrder = ++voiceSeq
         }
 
-        // === ГЛУБОКИЕ ТЁПЛЫЕ ФИЛЬТРЫ RB26DETT (НИКАКОГО ПИСКА НА РАЗГОНЕ И ВЫСОКОЙ СКОРОСТИ!) ===
-        // 6-ITB Впуск: басовитый грудной рык впуска (275 Гц и 560 Гц вместо резких 880/1350 Гц)
-        val intakeFormant1 = Biquad().apply { setBandpass(275.0, 1.8) }
-        val intakeFormant2 = Biquad().apply { setBandpass(560.0, 1.9) }
-        val combAirLp = Biquad().apply { setLowpass(560.0, 0.85) }
+        // Индивидуальные перестраиваемые фильтры двигателя/впуска/выхлопа/турбин
+        val intakeFormant1 = Biquad()
+        val intakeFormant2 = Biquad()
+        val combAirLp = Biquad()
+        val exhSubBp = Biquad()
+        val exhThroatBp = Biquad()
+        val exhRaspBp = Biquad()
+        val exhMainLp = Biquad()
+        val engineWarmLpL = Biquad()
+        val engineWarmLpR = Biquad()
+        val turboSpoolBp = Biquad()
+        val bovFallbackBp = Biquad()
 
-        // Титановый выхлоп RB26: мощный бас 108 Гц + сочный баритон 245 Гц + контролируемый металлический рык 520 Гц
-        val exhSubBp = Biquad().apply { setBandpass(108.0, 1.45) }
-        val exhThroatBp = Biquad().apply { setBandpass(245.0, 1.75) }
-        val exhRaspBp = Biquad().apply { setBandpass(520.0, 2.0) }
-        val exhMainLp = Biquad().apply { setLowpass(820.0, 0.80) }
+        fun applyStaticProfileFilters(prof: EngineAudioProfile, resetBuffers: Boolean) {
+            if (resetBuffers) {
+                intakeFormant1.resetState()
+                intakeFormant2.resetState()
+                combAirLp.resetState()
+                exhSubBp.resetState()
+                exhThroatBp.resetState()
+                exhRaspBp.resetState()
+                exhMainLp.resetState()
+                engineWarmLpL.resetState()
+                engineWarmLpR.resetState()
+                turboSpoolBp.resetState()
+                bovFallbackBp.resetState()
+            }
+            intakeFormant1.setBandpass(prof.intakeF1Hz, prof.intakeQ1)
+            intakeFormant2.setBandpass(prof.intakeF2Hz, prof.intakeQ2)
+            combAirLp.setLowpass(prof.combAirBaseHz, 0.85)
+            exhSubBp.setBandpass(prof.exhSubHz, prof.exhSubQ)
+            exhThroatBp.setBandpass(prof.exhThroatHz, prof.exhThroatQ)
+            exhRaspBp.setBandpass(prof.exhRaspHz, prof.exhRaspQ)
+            exhMainLp.setLowpass(prof.exhLpBaseHz + 240.0, 0.80)
+            engineWarmLpL.setLowpass(prof.exhWarmCeilingHz, 0.72)
+            engineWarmLpR.setLowpass(prof.exhWarmCeilingHz, 0.72)
+            turboSpoolBp.setBandpass(prof.turboAirBaseHz, prof.turboAirQ)
+            bovFallbackBp.setBandpass(prof.bovFallbackHz, 3.2)
+        }
 
-        // Волновод выхлопной трубы (~3.15 мс -> 139 отсчётов @ 44.1 кГц, глубже и теплее резонанс банки!)
+        var loadedCarId = activeCarId
+        var prof = EngineAudioProfiles.forCar(loadedCarId)
+        applyStaticProfileFilters(prof, resetBuffers = true)
+
+        // Волновод выхлопной трубы (длина зависит от автомобиля: 120 у R34 vs 174 у Supra!)
         val exhDelayBuf = DoubleArray(EXHAUST_DELAY_LEN)
         var exhDelayIdx = 0
 
-        // Мягкий воздушный наддув твин-турбо (фильтрация воздуха 1150–2150 Гц — 0% писклявых синусоид!)
-        val turboSpoolBp = Biquad().apply { setBandpass(1450.0, 2.2) }
-        val bovFallbackBp = Biquad().apply { setBandpass(1600.0, 3.6) }
-
-        // Дорога, дрифт-шины (резервный DSP + окраска под скорость) и жёсткое торможение
+        // Дорога, дрифт-шины и жёсткое торможение
         val roadRumbleLp = Biquad().apply { setLowpass(118.0, 0.8) }
         val roadWetSprayBp = Biquad().apply { setBandpass(1450.0, 0.85) }
         val tireFallbackBp1 = Biquad().apply { setBandpass(780.0, 4.2) }
@@ -335,6 +611,7 @@ class SoundEngine {
 
         // Фазы и состояния
         var crankPhase = 0.0
+        var turboWhistlePhase = 0.0
         var revGearPhase = 0.0
         var limiterPhase = 0.0
         var ambPos = 0.0
@@ -342,10 +619,11 @@ class SoundEngine {
         var scrubLoopPos = 0.0
         var driftWobblePhase = 0.0
 
-        var smoothRpm = 950.0
+        var smoothRpm = prof.idleRpm
         var smoothThrottle = 0.0
         var smoothLoad = 0.0
         var boost = 0.0
+        var tipInEnv = 0.0
         var smoothDrift = 0.0
         var smoothDriftAngle = 0.0
         var smoothBrakeLock = 0.0
@@ -360,6 +638,7 @@ class SoundEngine {
         var hbBiteEnv = 0.0
         var bovFallbackEnv = 0.0
         var bovFallbackTime = 0.0
+        var carSwitchFade = 1.0
 
         var prevGas = false
         var prevGear = 1
@@ -379,13 +658,32 @@ class SoundEngine {
         try {
             track.play()
             while (running || masterGain > 0.002) {
+                // Бесшовное переключение звукового профиля при смене автомобиля (Skyline R34 <-> Supra MK4)
+                val reqCarId = activeCarId
+                if (reqCarId != loadedCarId) {
+                    loadedCarId = reqCarId
+                    prof = EngineAudioProfiles.forCar(loadedCarId)
+                    applyStaticProfileFilters(prof, resetBuffers = true)
+                    exhDelayBuf.fill(0.0)
+                    smoothRpm = prof.idleRpm
+                    boost = 0.0
+                    burbleEnv = 0.0
+                    burbleLp = 0.0
+                    bovFallbackEnv = 0.0
+                    tipInEnv = 0.0
+                    prevGear = gear
+                    prevGas = gas
+                    carSwitchFade = 0.0
+                }
+
                 val targetMaster = if (running) 1.0 else 0.0
                 val spNow = speed.toDouble()
                 val latNow = lateralSpeed.toDouble()
                 val gNow = gas
                 val hbNow = handbrake
                 val revNow = reversing
-                val rpmNow = engineRpm.toDouble().coerceIn(850.0, 7900.0)
+                val rpmNow = engineRpm.toDouble().coerceIn(prof.idleRpm - 80.0, prof.maxRpm + 250.0)
+                val physBoostNow = physicsBoost.toDouble().coerceIn(0.0, 1.0)
                 val gearNow = gear
                 val tunNow = tunnelFactor.toDouble().coerceIn(0.0, 1.0)
                 val driftNow = rearDriftSlip.toDouble().coerceIn(0.0, 1.0)
@@ -399,25 +697,44 @@ class SoundEngine {
                 impactCooldown = max(0.0, impactCooldown - dtBlock)
                 popCooldown = max(0.0, popCooldown - dtBlock)
 
-                // 1. Переключения передач Getrag + BOV флаттер под наддувом
+                // Выбор индивидуальных сэмплов активной машины (с безопасным фолбеком)
+                val bovSample = when (loadedCarId) {
+                    CarId.TOYOTA_SUPRA -> assetsBank.supraBov ?: assetsBank.bovFlutter
+                    CarId.SKYLINE_R34 -> assetsBank.bovFlutter
+                }
+                val popSample = when (loadedCarId) {
+                    CarId.TOYOTA_SUPRA -> assetsBank.supraExhaustPop ?: assetsBank.exhaustPop
+                    CarId.SKYLINE_R34 -> assetsBank.exhaustPop
+                }
+                val shiftSample = when (loadedCarId) {
+                    CarId.TOYOTA_SUPRA -> assetsBank.supraGearShift ?: assetsBank.gearShift
+                    CarId.SKYLINE_R34 -> assetsBank.gearShift
+                }
+
+                // Мгновенный отклик впуска при нажатии на газ (резкий у 6-ITB RB26, глубокий у 2JZ)
+                if (gNow && !prevGas && running) {
+                    tipInEnv = 1.0
+                }
+
+                // 1. Переключения передач КПП + индивидуальный BOV под наддувом
                 if (gearNow != prevGear && running) {
                     val isUpshift = gearNow > prevGear && prevGear > 0 && gearNow > 0
                     val isDownshift = gearNow < prevGear && prevGear > 0 && gearNow > 0
                     if (isUpshift || isDownshift || gearNow == 0) {
                         val shiftPitch = when {
-                            isUpshift -> 1.04 + randBipolar() * 0.04
-                            isDownshift -> 0.85 + randBipolar() * 0.04
+                            isUpshift -> prof.shiftPitchUp + randBipolar() * 0.04
+                            isDownshift -> prof.shiftPitchDown + randBipolar() * 0.04
                             else -> 0.92
                         }
-                        triggerSample(assetsBank.gearShift, 0.36f, shiftPitch, 0f, 0.14f)
-                        if (isDownshift && rpmNow > 2500.0) {
-                            shiftBlipEnv = 0.60
+                        triggerSample(shiftSample, prof.shiftGain, shiftPitch, 0f, 0.14f)
+                        if (isDownshift && rpmNow > 2400.0) {
+                            shiftBlipEnv = 0.62
                         }
                         if (isUpshift && boost > 0.22 && bovCooldown <= 0.0) {
-                            val bovGain = (0.28 + boost * 0.34).toFloat()
-                            val bovPitch = 0.90 + boost * 0.22 + randBipolar() * 0.03
-                            if (assetsBank.bovFlutter != null) {
-                                triggerSample(assetsBank.bovFlutter, bovGain, bovPitch, 0.06f, 0.36f)
+                            val bovGain = (prof.bovGainBase + boost * prof.bovGainBoost).toFloat()
+                            val bovPitch = prof.bovPitchBase + boost * prof.bovPitchBoost + randBipolar() * 0.03
+                            if (bovSample != null) {
+                                triggerSample(bovSample, bovGain, bovPitch, 0.06f, 0.36f)
                             } else {
                                 bovFallbackEnv = min(1.0, boost * 0.95)
                                 bovFallbackTime = 0.0
@@ -430,10 +747,10 @@ class SoundEngine {
 
                 // 2. Сброс давления турбины (BOV) при отпускании газа под наддувом
                 if (prevGas && !gNow && boost > 0.22 && bovCooldown <= 0.0 && running) {
-                    val bovGain = (0.26 + boost * 0.38).toFloat()
-                    val bovPitch = 0.88 + boost * 0.24 + randBipolar() * 0.04
-                    if (assetsBank.bovFlutter != null) {
-                        triggerSample(assetsBank.bovFlutter, bovGain, bovPitch, 0.05f, 0.36f)
+                    val bovGain = (prof.bovGainBase + boost * prof.bovGainBoost).toFloat()
+                    val bovPitch = prof.bovPitchBase + boost * prof.bovPitchBoost + randBipolar() * 0.04
+                    if (bovSample != null) {
+                        triggerSample(bovSample, bovGain, bovPitch, 0.05f, 0.36f)
                     } else {
                         bovFallbackEnv = min(1.0, boost)
                         bovFallbackTime = 0.0
@@ -442,16 +759,16 @@ class SoundEngine {
                 }
                 prevGas = gNow
 
-                // 3. Отстрелы титанового выхлопа — 100% синхронизированы с синим пламенем!
+                // 3. Отстрелы выхлопа — 100% синхронизированы с синим пламенем (титановый треск R34 vs басовый бум Supra)
                 if (flameNow > 0.24f && prevFlameInt <= 0.18f && popCooldown <= 0.0 && running) {
-                    val popGain = (0.38f + min(0.30f, flameNow * 0.30f))
-                    val popPitch = 0.86 + randBipolar() * 0.14
-                    triggerSample(assetsBank.exhaustPop, popGain, popPitch, -0.10f, 0.50f)
-                    popCooldown = 0.085
+                    val popGain = (prof.popGainBase + min(0.30f, flameNow * 0.30f))
+                    val popPitch = prof.popPitchBase + randBipolar() * 0.12
+                    triggerSample(popSample, popGain, popPitch, -0.10f, 0.50f)
+                    popCooldown = 0.090
                 }
                 prevFlameInt = flameNow
 
-                // 4. Ручник: чёткая трещотка + мощный первичный срыв задних колёс
+                // 4. Ручник: чёткая трещотка + первичный срыв задних колёс
                 if (hbNow && !prevHandbrake && spNow > 2.5 && running) {
                     triggerSample(assetsBank.handbrakePull, 0.32f, 0.96 + randBipolar() * 0.05, 0.08f, 0.06f)
                     if (spNow > 5.5) hbBiteEnv = min(1.0, spNow / 20.0)
@@ -476,13 +793,15 @@ class SoundEngine {
                 }
 
                 // 6. Обновление динамических фильтров (1 раз на блок = 0 щелчков!)
-                val rpmNormBlock = ((smoothRpm - 900.0) / 6900.0).coerceIn(0.0, 1.0)
-                // Потолок ФНЧ выхлопа ограничен 1340 Гц -> всегда глубокий мускулистый бас и ноль писка!
-                val exhCutoff = 260.0 + rpmNormBlock * 760.0 + smoothLoad * 320.0
-                exhMainLp.setLowpass(exhCutoff, 0.82)
-                combAirLp.setLowpass(420.0 + rpmNormBlock * 360.0, 0.85)
-                turboSpoolBp.setBandpass(1150.0 + boost * 950.0, 2.2)
+                val rpmSpan = max(1000.0, prof.maxRpm - prof.idleRpm)
+                val rpmNormBlock = ((smoothRpm - prof.idleRpm) / rpmSpan).coerceIn(0.0, 1.0)
+                val exhCutoff = prof.exhLpBaseHz + rpmNormBlock * prof.exhLpRpmSpanHz + smoothLoad * prof.exhLpLoadSpanHz
+                exhMainLp.setLowpass(exhCutoff, 0.80)
+                combAirLp.setLowpass(prof.combAirBaseHz + rpmNormBlock * prof.combAirSpanHz, 0.85)
+                turboSpoolBp.setBandpass(prof.turboAirBaseHz + boost * prof.turboAirSpanHz, prof.turboAirQ)
 
+                val pipeDelay = prof.pipeDelaySamples
+                val pipeFb = prof.pipeFeedback
                 val targetThrottle = if (gNow) 1.0 else 0.0
                 val ambSample = assetsBank.cityAmbience
                 val ambRate = if (ambSample != null) ambSample.sampleRate.toDouble() / SAMPLE_RATE.toDouble() else 0.0
@@ -498,6 +817,7 @@ class SoundEngine {
 
                 for (i in 0 until BLOCK_FRAMES) {
                     masterGain += (targetMaster - masterGain) * 0.0018
+                    carSwitchFade += (1.0 - carSwitchFade) * 0.0032
                     smoothRpm += (rpmNow - smoothRpm) * 0.0017
                     smoothThrottle += (targetThrottle - smoothThrottle) * 0.0028
                     smoothSpeed += (spNow - smoothSpeed) * 0.0010
@@ -508,23 +828,30 @@ class SoundEngine {
                     smoothTunnel += (tunNow - smoothTunnel) * 0.0005
                     smoothScrape += (scrapeTarget - smoothScrape) * (if (scrapeTarget > smoothScrape) 0.004 else 0.0018)
 
-                    val rpmNorm = ((smoothRpm - 900.0) / 6900.0).coerceIn(0.0, 1.0)
-                    val idleBlend = ((1350.0 - smoothRpm) / 450.0).coerceIn(0.0, 1.0)
+                    val rpmNorm = ((smoothRpm - prof.idleRpm) / rpmSpan).coerceIn(0.0, 1.0)
+                    val idleBlend = ((prof.idleRpm + 420.0 - smoothRpm) / 420.0).coerceIn(0.0, 1.0)
 
-                    val targetBoost = if (gNow && !revNow && smoothRpm > 2200.0) {
-                        min(1.0, (smoothRpm - 2200.0) / 3700.0) * (0.45 + 0.55 * smoothThrottle)
-                    } else 0.0
-                    boost += (targetBoost - boost) * (if (targetBoost > boost) 0.00052 else 0.0026)
+                    val targetBoost = if (prof.usePhysicsBoost) {
+                        if (gNow && !revNow) {
+                            val seqSecondary = ((smoothRpm - 4050.0) / 1400.0).coerceIn(0.0, 1.0)
+                            (physBoostNow * (0.78 + 0.22 * seqSecondary)).coerceIn(0.0, 1.0)
+                        } else 0.0
+                    } else {
+                        if (gNow && !revNow && smoothRpm > 2200.0) {
+                            min(1.0, (smoothRpm - 2200.0) / 3700.0) * (0.45 + 0.55 * smoothThrottle)
+                        } else 0.0
+                    }
+                    boost += (targetBoost - boost) * (if (targetBoost > boost) 0.00060 else 0.0026)
 
-                    // Дополнительная агрессия и нагрузка мотора во время дрифта под газом!
                     val driftLoadBoost = smoothDrift * smoothThrottle * 0.22
                     val targetLoad = min(1.0, smoothThrottle * 0.76 + boost * 0.30 + shiftBlipEnv * 0.55 + driftLoadBoost)
                     smoothLoad += (targetLoad - smoothLoad) * 0.0024
                     shiftBlipEnv *= 0.9994
+                    tipInEnv *= 0.99935
                     hbBiteEnv *= 0.9990
 
                     // =====================================================================
-                    // 1. ГЛУБОКИЙ РЯДНЫЙ 6-ЦИЛИНДРОВЫЙ ДВИГАТЕЛЬ RB26DETT (0% ПИСКА!)
+                    // 1. ИНДИВИДУАЛЬНЫЙ СИНТЕЗ ДВИГАТЕЛЯ (RB26DETT vs 2JZ-GTE)
                     // =====================================================================
                     val crankHz = smoothRpm / 60.0
                     crankPhase += 2.0 * PI * crankHz / SAMPLE_RATE
@@ -532,74 +859,99 @@ class SoundEngine {
 
                     val rawNoise = randBipolar()
                     combJitter += (rawNoise - combJitter) * 0.009
-                    val jitterMod = 1.0 + combJitter * (0.14 + 0.10 * idleBlend)
+                    val jitterMod = 1.0 + combJitter * (0.12 + 0.10 * idleBlend)
 
-                    // Асимметричные газовые импульсы сгорания 6 цилиндров (1-5-3-6-2-4):
-                    // вместо тонких синусоид — плотные скруглённые толчки давления выхлопа!
                     val p3 = crankPhase * 3.0
                     val p15 = crankPhase * 1.5
-                    val pulseCore = sin(p3 + 0.42 * sin(p3))
-                    val pulseBank = sin(p15 + 0.35 * sin(p15))
-                    // Грудной суб-бас коленвала остаётся мощным даже на 6000–7600 об/мин (не истончается на скорости!)
-                    val subGrowl = sin(crankPhase) * (0.38 + 0.16 * smoothLoad + 0.14 * idleBlend) +
-                        sin(crankPhase * 0.5) * (0.20 + 0.22 * idleBlend)
-                    // Тёплая середина рядной шестёрки (4.5x и 6x) — без писклявых 9x и 12x!
-                    val bodyMid = sin(crankPhase * 4.5 + 0.50) * (0.24 + 0.16 * smoothLoad) +
-                        sin(crankPhase * 6.0 + 0.90) * (0.18 + 0.18 * rpmNorm * (0.45 + 0.55 * smoothLoad))
-                    val combAir = combAirLp.process(rawNoise) * (0.28 + 0.36 * smoothLoad)
+                    val pulseCore = sin(p3 + prof.firingShape3 * sin(p3))
+                    val pulseBank = sin(p15 + prof.bankShape15 * sin(p15))
+                    val evenBody = sin(crankPhase * 2.0 + 0.35) * prof.evenBody2Gain * (0.78 + 0.22 * smoothLoad)
+                    val subGrowl = sin(crankPhase) * prof.subCrankGain * (0.85 + 0.30 * smoothLoad + 0.25 * idleBlend) +
+                        sin(crankPhase * 0.5) * prof.subHalfGain * (0.70 + 0.85 * idleBlend)
+
+                    // Верхняя музыкальная гармоника рядной шестёрки (плавно поёт на верхах, строго без писка!)
+                    val topGate = ((rpmNorm - 0.35) / 0.65).coerceIn(0.0, 1.0)
+                    val bodyMid = sin(crankPhase * 4.5 + 0.50) * prof.mid45Gain * (0.75 + 0.50 * smoothLoad) +
+                        sin(crankPhase * 6.0 + 0.90) * prof.high6Gain * (0.60 + 0.70 * rpmNorm * (0.45 + 0.55 * smoothLoad)) +
+                        sin(crankPhase * 7.5 + 1.25) * prof.topSing75Gain * topGate * (0.35 + 0.65 * smoothLoad)
+
+                    val combAir = combAirLp.process(rawNoise) * (0.26 + 0.34 * smoothLoad)
 
                     var limiterMul = 1.0
-                    if (gNow && smoothRpm > 7640.0) {
-                        limiterPhase += 2.0 * PI * 18.5 / SAMPLE_RATE
+                    if (gNow && smoothRpm > prof.limiterRpm) {
+                        limiterPhase += 2.0 * PI * prof.limiterRateHz / SAMPLE_RATE
                         if (limiterPhase >= 2.0 * PI) limiterPhase -= 2.0 * PI
-                        limiterMul = if (sin(limiterPhase) > 0.15) 1.0 else 0.16
+                        limiterMul = if (sin(limiterPhase) > 0.15) 1.0 else prof.limiterCutDepth
                     }
 
-                    // A) Глубокий 6-ITB впуск (грудной отклик на газ 275 / 560 Гц)
-                    val intakeRaw = (pulseBank * 0.72 + pulseCore * 0.85 + bodyMid * 0.48 + combAir * 0.40) * jitterMod
-                    val intakeSat = tanh(intakeRaw * (1.05 + 1.10 * smoothLoad))
-                    val intakeBark = intakeFormant1.process(intakeSat) * 0.85 + intakeFormant2.process(intakeSat) * 0.55
-                    val intakeOut = intakeBark * (0.12 + 0.88 * smoothLoad) * (0.16 + 0.12 * rpmNorm) * limiterMul
+                    // A) Индивидуальный впуск (6-ITB bark на Skyline vs глубокий ресивер на Supra)
+                    val tipInBoost = 1.0 + tipInEnv * prof.tipInSnapGain
+                    val intakeRaw = (pulseBank * (0.55 * prof.bankSplit15Gain) +
+                        evenBody * 0.75 +
+                        pulseCore * 0.85 +
+                        bodyMid * 0.50 +
+                        combAir * 0.42) * jitterMod * tipInBoost
+                    val intakeSat = tanh(intakeRaw * (1.02 + 1.05 * smoothLoad))
+                    val intakeBark = intakeFormant1.process(intakeSat) * 0.88 + intakeFormant2.process(intakeSat) * 0.54
+                    val intakeOut = intakeBark * (0.12 + 0.88 * smoothLoad) *
+                        (prof.intakeGain + 0.11 * rpmNorm) * limiterMul * carSwitchFade
 
-                    // B) Мощный титановый выхлоп RB26 + бульканье на сбросе газа
-                    val exhRaw = (subGrowl * 0.88 + pulseBank * 1.06 + pulseCore * 1.15 + bodyMid * 0.50 + combAir * 0.48) * jitterMod
-                    val bias = 0.16 * smoothLoad
-                    val exhSat = (tanh((exhRaw + bias) * (1.25 + 1.05 * smoothLoad + driftLoadBoost * 0.6)) - tanh(bias)) * limiterMul
+                    // B) Индивидуальный выхлоп + бульканье на сбросе газа
+                    val exhRaw = (subGrowl +
+                        evenBody +
+                        pulseBank * prof.bankSplit15Gain +
+                        pulseCore * prof.firingCore3Gain +
+                        bodyMid * prof.exhaustHarmonicMix +
+                        combAir * 0.44) * jitterMod
+                    val bias = 0.15 * smoothLoad
+                    val exhSat = (tanh((exhRaw + bias) * (prof.exhSatBase + prof.exhSatLoad * smoothLoad + driftLoadBoost * 0.55)) - tanh(bias)) * limiterMul
 
-                    // Бульканье/потрескивание при сбросе газа выше 2800 RPM (особенно в перекладках дрифта!)
                     var overrunOut = 0.0
-                    if (!gNow && smoothRpm > 2800.0 && smoothThrottle < 0.18) {
-                        if (abs(rawNoise) > 0.9960) {
+                    if (!gNow && smoothRpm > prof.burbleRpmMin && smoothThrottle < 0.18) {
+                        if (abs(rawNoise) > 0.9958) {
                             burbleEnv = min(1.0, burbleEnv + 0.48 + 0.36 * rpmNorm)
                         }
-                        burbleEnv *= 0.9960
-                        burbleLp += (rawNoise * burbleEnv - burbleLp) * 0.085
-                        overrunOut = burbleLp * 0.54 * ((smoothRpm - 2800.0) / 4200.0).coerceIn(0.0, 1.0)
+                        burbleEnv *= 0.9962
+                        burbleLp += (rawNoise * burbleEnv - burbleLp) * prof.burbleLpRate
+                        val overNorm = ((smoothRpm - prof.burbleRpmMin) / 4000.0).coerceIn(0.0, 1.0)
+                        overrunOut = burbleLp * prof.burbleGain * overNorm
                     }
 
-                    // Волновод выхлопной трубы (139 отсчётов ~ 3.15 мс)
-                    val pipeDelayed = exhDelayBuf[(exhDelayIdx - 139) and (EXHAUST_DELAY_LEN - 1)]
-                    val pipeIn = exhSat + overrunOut + pipeDelayed * 0.25
+                    // Волновод выхлопной трубы с индивидуальной длиной под модель авто
+                    val pipeDelayed = exhDelayBuf[(exhDelayIdx - pipeDelay) and (EXHAUST_DELAY_LEN - 1)]
+                    val pipeIn = exhSat + overrunOut + pipeDelayed * pipeFb
                     exhDelayBuf[exhDelayIdx] = pipeIn
                     exhDelayIdx = (exhDelayIdx + 1) and (EXHAUST_DELAY_LEN - 1)
 
                     val exhLp = exhMainLp.process(pipeIn)
-                    val exhSub = exhSubBp.process(pipeIn) * (0.85 + 0.25 * smoothLoad)
-                    val exhThroat = exhThroatBp.process(pipeIn) * (0.72 + 0.22 * smoothLoad)
-                    val exhRasp = exhRaspBp.process(pipeIn) * (0.14 + 0.26 * rpmNorm * smoothLoad + smoothDrift * 0.14)
-                    val exhVol = 0.26 + 0.17 * smoothLoad + 0.07 * rpmNorm
-                    val exhOutL = (exhLp * 1.05 + exhSub + exhThroat + exhRasp) * exhVol
-                    val exhOutR = (exhLp * 0.90 + pipeDelayed * 0.18 + exhSub + exhThroat + exhRasp) * exhVol
+                    val exhSub = exhSubBp.process(pipeIn) * prof.exhSubGain * (0.88 + 0.24 * smoothLoad)
+                    val exhThroat = exhThroatBp.process(pipeIn) * prof.exhThroatGain * (0.76 + 0.24 * smoothLoad)
+                    val exhRasp = exhRaspBp.process(pipeIn) * prof.exhRaspGain * (0.35 + 0.80 * rpmNorm * smoothLoad + smoothDrift * 0.38)
+                    val exhVol = (prof.exhVolBase + prof.exhVolLoad * smoothLoad + 0.07 * rpmNorm) * carSwitchFade
+
+                    // Тёплый мастер-фильтр двигателя: убирает цифровой песок, оставляет бархатный объём и полную моно-совместимость
+                    val exhRawL = (exhLp * 1.04 + exhSub + exhThroat + exhRasp) * exhVol
+                    val exhRawR = (exhLp * 0.96 + pipeDelayed * 0.10 + exhSub + exhThroat + exhRasp) * exhVol
+                    val exhOutL = engineWarmLpL.process(exhRawL)
+                    val exhOutR = engineWarmLpR.process(exhRawR)
 
                     // =====================================================================
-                    // 2. ТЁПЛЫЙ ВОЗДУШНЫЙ НАДДУВ ТВИН-ТУРБО (БЕЗ ПИСКА!) + ТОЛЬКО ЗАДНЯЯ КПП
+                    // 2. ИНДИВИДУАЛЬНЫЙ ТВИН-ТУРБО НАДДУВ + ЗАДНЯЯ ПЕРЕДАЧА
                     // =====================================================================
                     val turboGain = boost * boost * (0.28 + 0.72 * smoothThrottle)
-                    val turboSpool = turboSpoolBp.process(rawNoise) * turboGain * 0.15
-                    val turboL = turboSpool
-                    val turboR = turboSpool * 0.92
+                    val turboAir = turboSpoolBp.process(rawNoise) * turboGain * prof.turboAirGain
+                    var turboWhistle = 0.0
+                    if (prof.turboWhistleGain > 0.0001 && turboGain > 0.02) {
+                        // Мягкий шёлковый призвук крыльчатки последовательного твин-турбо 2JZ (960–1580 Гц, без резкого писка!)
+                        val twHz = prof.turboWhistleBaseHz + boost * prof.turboWhistleSpanHz
+                        turboWhistlePhase += 2.0 * PI * twHz / SAMPLE_RATE
+                        if (turboWhistlePhase >= 2.0 * PI) turboWhistlePhase -= 2.0 * PI
+                        val softSpool = sin(turboWhistlePhase) * 0.78 + sin(turboWhistlePhase * 1.5) * 0.22
+                        turboWhistle = softSpool * turboGain * prof.turboWhistleGain
+                    }
+                    val turboL = (turboAir + turboWhistle) * carSwitchFade
+                    val turboR = (turboAir * 0.93 + turboWhistle * 0.96) * carSwitchFade
 
-                    // Никакого писклявого воя коробки на передних передачах — только лёгкий звук задней передачи!
                     var revGearWhine = 0.0
                     if (revNow && smoothSpeed > 0.5) {
                         val rgHz = 360.0 + smoothSpeed * 28.0
@@ -611,8 +963,8 @@ class SoundEngine {
                     var bovFallback = 0.0
                     if (bovFallbackEnv > 0.005) {
                         bovFallbackTime += 1.0 / SAMPLE_RATE
-                        val chop = max(0.0, sin(2.0 * PI * (16.5 - bovFallbackTime * 5.0) * bovFallbackTime))
-                        bovFallback = bovFallbackBp.process(rawNoise) * bovFallbackEnv * (0.30 + 0.70 * chop) * 0.55
+                        val chop = max(0.0, sin(2.0 * PI * max(3.0, prof.bovFallbackChopHz - bovFallbackTime * 4.5) * bovFallbackTime))
+                        bovFallback = bovFallbackBp.process(rawNoise) * bovFallbackEnv * (0.35 + 0.65 * chop) * 0.52
                         bovFallbackEnv *= exp(-4.8 / SAMPLE_RATE)
                     }
 
@@ -626,14 +978,12 @@ class SoundEngine {
                     var driftOutL = 0.0
                     var driftOutR = 0.0
                     if (smoothDrift > 0.015) {
-                        // Нелинейная кривая отклика: уже в среднем заносе дрифт звучит мощно, а в глубоком — яростно!
                         val dCurve = smoothDrift * (0.55 + 0.45 * smoothDrift)
                         val angNorm = (smoothDriftAngle / 42.0).coerceIn(0.0, 1.0)
                         driftWobblePhase += 2.0 * PI * 3.4 / SAMPLE_RATE
                         if (driftWobblePhase >= 2.0 * PI) driftWobblePhase -= 2.0 * PI
                         val organicMod = 1.0 + sin(driftWobblePhase) * 0.022 + combJitter * 0.035
 
-                        // Слой A: шершавый срыв и трение резины по влажному асфальту (tire_scrub_loop.wav)
                         var scrubSig = 0.0
                         if (scrubLoop != null && scrubLoop.frameCount > 2) {
                             val sRate = (scrubLoop.sampleRate.toDouble() / SAMPLE_RATE.toDouble()) *
@@ -647,7 +997,6 @@ class SoundEngine {
                             if (scrubLoopPos >= scrubLoop.frameCount) scrubLoopPos -= scrubLoop.frameCount
                         }
 
-                        // Слой B: агрессивный стерео-визг горячих шин (tire_drift_loop.wav) с динамическим питчем!
                         val screechAmt = ((smoothDrift - 0.08) / 0.92).coerceIn(0.0, 1.0)
                         val screechGain = (0.14 + 0.46 * (screechAmt * 0.65 + dCurve * 0.35)) * screechAmt
                         if (driftLoop != null && driftLoop.frameCount > 2 && screechAmt > 0.002) {
@@ -674,7 +1023,6 @@ class SoundEngine {
                         }
                     }
 
-                    // Отдельный низкий рваный срыв при резком торможении / блокировке колёс или ударе по ручнику
                     var brakeTireSig = 0.0
                     if (smoothBrakeLock > 0.02 || hbBiteEnv > 0.02) {
                         val chatter = 0.72 + 0.28 * sin(crankPhase * 1.1 + i * 0.004)
@@ -686,7 +1034,6 @@ class SoundEngine {
                     val tireL = roadLow + roadWet + driftOutL + brakeTireSig * tirePanL
                     val tireR = roadLow * 0.95 + roadWet * 1.05 + driftOutR + brakeTireSig * tirePanR
 
-                    // Скрежет металла об отбойник
                     var scrapeL = 0.0
                     var scrapeR = 0.0
                     if (smoothScrape > 0.015) {
@@ -754,7 +1101,6 @@ class SoundEngine {
                     val tap2R = revBufR[(revIdx - 1933) and (REVERB_LEN - 1)]
                     val tap3R = revBufR[(revIdx - 3079) and (REVERB_LEN - 1)]
 
-                    // Дрифт и выхлоп ощутимо отражаются от стен ночных кварталов и гулко ревут в тоннелях!
                     val wetInL = exhOutL * 0.90 + intakeOut * 0.55 + driftOutL * 0.85 + oneShotRev
                     val wetInR = exhOutR * 0.90 + intakeOut * 0.55 + driftOutR * 0.85 + oneShotRev
                     val fbL = (tap1L * 0.42 + tap2R * 0.34 + tap3L * 0.24) * 0.45

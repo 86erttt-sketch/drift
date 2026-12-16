@@ -239,6 +239,7 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
 
         selectedCar = spec
         car.applyCarSpec(spec)
+        sound.setCar(spec.id)
         exhaustFlame.setExhaustTip(spec.exhaustTipX, spec.exhaustTipY, spec.exhaustTipZ)
         orbitalCamera.setVehicleFraming(spec.chaseCamDist, spec.garageCamDist, spec.wheelCamFocusZ)
 
