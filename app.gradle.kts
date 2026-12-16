@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 48
-        versionName = "2.18-unique-car-sounds"
+        versionCode = 49
+        versionName = "2.18.1-sound-build-fix"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

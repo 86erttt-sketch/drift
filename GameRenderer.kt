@@ -2454,7 +2454,8 @@ void main() {
                 gasPressed = false,
                 handbrakePressed = false,
                 flameInt = 0f,
-                dt = dt
+                dt = dt,
+                carId = selectedCar.id
             )
         } else {
             if (Input.reset) {
@@ -2484,7 +2485,8 @@ void main() {
                 gasPressed = gasActive,
                 handbrakePressed = Input.drift,
                 flameInt = exhaustFlame.flameIntensity,
-                dt = dt
+                dt = dt,
+                carId = selectedCar.id
             )
 
             driftEffects.update(dt, car.physics, quality)

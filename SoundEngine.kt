@@ -366,14 +366,11 @@ class SoundEngine {
         gasPressed: Boolean,
         handbrakePressed: Boolean,
         flameInt: Float,
-        dt: Float
+        dt: Float,
+        carId: CarId = activeCarId
     ) {
         val p = car.physics
-        // Автоматическая синхронизация звукового профиля с активным двигателем автомобиля
-        activeCarId = when (p.activeProfile.engineTorqueMode) {
-            EngineTorqueMode.SUPRA_2JZ_GTE -> CarId.TOYOTA_SUPRA
-            EngineTorqueMode.SKYLINE_RB26 -> CarId.SKYLINE_R34
-        }
+        activeCarId = carId
         speed = p.speed
         forwardSpeed = p.forwardSpeed
         lateralSpeed = p.lateralSpeed
