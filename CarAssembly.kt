@@ -103,22 +103,31 @@ class CarAssembly private constructor(
                 setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.032f, 0.014f)
             }
             CarId.DODGE_CHALLENGER -> {
-                // Dodge Challenger LB★PERFORMANCE: 4 белые круглые фары + фирменная задняя оптика и 3-й стоп
+                // Dodge Challenger LB★PERFORMANCE:
+                // 1) 4 белые круглые фары + мягкая подсветка номера
                 val headLevel = if (headlightsOn) 2.45f else 0.0f
                 setGroupEmissive(headlightsGroup, headLevel, 0.95f, 0.98f, 1.0f)
 
+                // 2) Внешний LED-контур (ореол и верхняя/нижняя полосы): глубокий рубиновый свет (без выгорания в плоское пятно!)
                 val tailLevel = when {
-                    braking -> 3.15f
-                    headlightsOn -> 0.72f
+                    braking -> 1.85f
+                    headlightsOn -> 1.15f
                     else -> 0.0f
                 }
-                setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.032f, 0.014f)
+                setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.016f, 0.007f)
 
-                val brakeLevel = if (braking) 3.20f else 0.0f
-                setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.030f, 0.012f)
+                // 3) Глубокие внутренние рифлёные секции стоп-сигналов + 3-й стоп на стекле:
+                //    на габаритах тёмные тонированные (создают 3D-глубину!), при торможении ярко вспыхивают сегментными LED!
+                val brakeLevel = when {
+                    braking -> 2.35f
+                    headlightsOn -> 0.05f
+                    else -> 0.0f
+                }
+                setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.014f, 0.006f)
 
-                val revLevel = if (reversing) 2.10f else 0.0f
-                setGroupEmissive(reverseLightsGroup, revLevel, 0.96f, 0.96f, 0.94f)
+                // 4) Задний ход: только две узкие боковые LED-щели по краям тёмной панели DODGE и только при реальном движении назад
+                val revLevel = if (reversing && physics.forwardSpeed < -0.25f) 1.35f else 0.0f
+                setGroupEmissive(reverseLightsGroup, revLevel, 0.96f, 0.97f, 1.0f)
             }
         }
 
@@ -133,7 +142,11 @@ class CarAssembly private constructor(
         for (i in 0 until group.children.size) {
             val ch = group.children[i]
             val upper = ch.name.uppercase()
-            val lensScale = if (upper.contains("GLASSLIGHT") || upper.contains("HEADLIGHT_LENS")) 0.14f else 1.0f
+            val lensScale = when {
+                upper.contains("GLASSLIGHT") || upper.contains("HEADLIGHT_LENS") -> 0.14f
+                upper.contains("PLATE_LAMP") -> 0.38f
+                else -> 1.0f
+            }
             ch.emissiveBoost = boost * lensScale
             ch.emissiveBoostColor[0] = r
             ch.emissiveBoostColor[1] = g
@@ -1521,11 +1534,55 @@ class CarAssembly private constructor(
             texManager: TextureManager
         ): CarAssembly {
             val (glTexIds, baseOwned) = uploadUsedTextures(model, texManager)
-            val (paintMrTexId, paintNmTexId, ownedTexIds) = loadCarPaintRefTextures(assets, texManager, baseOwned)
+            val (paintMrTexId, paintNmTexId, paintOwned) = loadCarPaintRefTextures(assets, texManager, baseOwned)
+
+            // Загружаем индивидуальные текстуры детализации Challenger (номерной знак, LED-маска задних фонарей, карбон спойлера)
+            // и регистрируем их в ownedTexIds для 100% восстановления после сворачивания приложения (EGL).
+            fun loadOptTex(path: String, linear: Boolean): Int {
+                return try {
+                    val bytes = assets.open(path).use { it.readBytes() }
+                    texManager.uploadEncodedImageOrZero(bytes, linearData = linear)
+                } catch (_: Throwable) {
+                    0
+                }
+            }
+            val plateTexId = loadOptTex("textures/challenger_plate.png", linear = false)
+            val tailLedTexId = loadOptTex("textures/challenger_tail_led.png", linear = false)
+            val carbonTexId = loadOptTex("textures/carbon_weave.png", linear = false)
+            val carbonNmTexId = loadOptTex("textures/carbon_weave_normal.webp", linear = true)
+            val ownedList = ArrayList<Int>(paintOwned.size + 4)
+            for (id in paintOwned) ownedList.add(id)
+            for (extraId in intArrayOf(plateTexId, tailLedTexId, carbonTexId, carbonNmTexId)) {
+                if (extraId != 0 && extraId != texManager.whiteTexId && extraId != texManager.blackTexId) {
+                    ownedList.add(extraId)
+                }
+            }
+            val ownedTexIds = ownedList.toIntArray()
+
             val runtimeMats = Array(model.materials.size) { idx ->
-                buildChallengerMaterial(model.materials[idx], glTexIds, texManager.whiteTexId, paintMrTexId, paintNmTexId)
+                buildChallengerMaterial(model.materials[idx], glTexIds, texManager.whiteTexId, paintMrTexId, paintNmTexId, plateTexId)
             }
             val fallbackMat = MaterialRuntime("challenger_fallback", texManager.whiteTexId, false)
+
+            // Глянцевый тканый карбон 2x2 для заднего дактейл-спойлера LB★PERFORMANCE
+            val challengerCarbonSpoilerMat = MaterialRuntime(
+                name = "challenger_lb_carbon_spoiler",
+                textureId = if (carbonTexId != 0) carbonTexId else texManager.whiteTexId,
+                hasTexture = (carbonTexId != 0),
+                baseColor = if (carbonTexId != 0) floatArrayOf(1.0f, 1.0f, 1.0f) else floatArrayOf(0.055f, 0.058f, 0.066f),
+                opacity = 1f,
+                metallic = 0.24f,
+                roughness = 0.30f,
+                clearcoat = 0.90f,
+                clearcoatRoughness = 0.055f,
+                alphaMode = AlphaMode.OPAQUE,
+                doubleSided = true,
+                ignoreTextureAlpha = true,
+                normalTexId = carbonNmTexId,
+                hasNormalTex = (carbonNmTexId != 0),
+                normalScale = 0.55f,
+                materialClass = 6
+            )
 
             // Выделенные материалы шины и тормозного диска (в GLB они делят один материал Wheel1A_3D)
             val wheelBaseDef = model.materials.firstOrNull { it.name.contains("Wheel1A_3D", ignoreCase = true) }
@@ -1606,33 +1663,58 @@ class CarAssembly private constructor(
                 materialClass = 2,
                 transparentLayer = 1
             )
-            val challengerTailCoreMat = MaterialRuntime(
-                name = "challenger_taillight_core",
-                textureId = if (lightTexId != 0) lightTexId else texManager.whiteTexId,
-                hasTexture = (lightTexId != 0),
-                baseColor = floatArrayOf(0.86f, 0.06f, 0.03f),
+            // Внешний LED-ореол и продольные трубки задних фонарей: глубокий рубин с текстурой LED-рёбер (0% плоского пятна!)
+            val challengerLedHaloMat = MaterialRuntime(
+                name = "challenger_taillight_led_halo",
+                textureId = if (tailLedTexId != 0) tailLedTexId else texManager.whiteTexId,
+                hasTexture = (tailLedTexId != 0),
+                baseColor = floatArrayOf(0.32f, 0.014f, 0.010f),
                 opacity = 1f,
-                metallic = 0.14f,
-                roughness = 0.14f,
-                clearcoat = 0.94f,
-                clearcoatRoughness = 0.045f,
-                emissiveColor = floatArrayOf(0.10f, 0.005f, 0.002f),
+                metallic = 0.20f,
+                roughness = 0.16f,
+                clearcoat = 0.95f,
+                clearcoatRoughness = 0.04f,
+                emissiveColor = floatArrayOf(0.10f, 0.003f, 0.002f),
                 emissiveStrength = 1.0f,
+                emissiveTexId = tailLedTexId,
+                hasEmissiveTex = (tailLedTexId != 0),
                 alphaMode = AlphaMode.OPAQUE,
                 doubleSided = true,
                 ignoreTextureAlpha = true,
                 normalTexId = lightNmId,
                 hasNormalTex = (lightNmId != 0),
-                normalScale = 0.60f,
+                normalScale = 0.90f,
                 materialClass = 5
             )
-            val challengerBrakeCoreMat = MaterialRuntime(
+            // Глубокие внутренние рифлёные секции стоп-сигналов: тёмный тонированный рефлектор на габаритах -> яркие LED-ячейки при тормозе!
+            val challengerBrakeChamberMat = MaterialRuntime(
+                name = "challenger_brake_chamber_3d",
+                textureId = if (lightTexId != 0) lightTexId else texManager.whiteTexId,
+                hasTexture = (lightTexId != 0),
+                baseColor = floatArrayOf(0.14f, 0.012f, 0.012f),
+                opacity = 1f,
+                metallic = 0.72f,
+                roughness = 0.22f,
+                clearcoat = 0.88f,
+                clearcoatRoughness = 0.05f,
+                emissiveTexId = tailLedTexId,
+                hasEmissiveTex = (tailLedTexId != 0),
+                alphaMode = AlphaMode.OPAQUE,
+                doubleSided = true,
+                ignoreTextureAlpha = true,
+                normalTexId = lightNmId,
+                hasNormalTex = (lightNmId != 0),
+                normalScale = 1.45f,
+                materialClass = 5
+            )
+            // 3-й стоп-сигнал в верхней части заднего стекла (загорается строго при торможении)
+            val challengerThirdBrakeMat = MaterialRuntime(
                 name = "challenger_third_brake_core",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.84f, 0.04f, 0.02f),
+                baseColor = floatArrayOf(0.18f, 0.010f, 0.008f),
                 opacity = 1f,
-                metallic = 0.10f,
+                metallic = 0.12f,
                 roughness = 0.16f,
                 clearcoat = 0.90f,
                 clearcoatRoughness = 0.045f,
@@ -1641,14 +1723,31 @@ class CarAssembly private constructor(
                 ignoreTextureAlpha = true,
                 materialClass = 5
             )
-            val challengerReverseCoreMat = MaterialRuntime(
-                name = "challenger_reverse_core",
+            // Центральная чёрная глянцевая вставка под хромированными буквами D O D G E (никогда не превращается в белый прямоугольник!)
+            val challengerDodgeCenterBezelMat = MaterialRuntime(
+                name = "challenger_dodge_center_bezel",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.82f, 0.85f, 0.90f),
+                baseColor = floatArrayOf(0.014f, 0.015f, 0.019f),
                 opacity = 1f,
-                metallic = 0.35f,
-                roughness = 0.14f,
+                metallic = 0.18f,
+                roughness = 0.16f,
+                clearcoat = 0.96f,
+                clearcoatRoughness = 0.035f,
+                alphaMode = AlphaMode.OPAQUE,
+                doubleSided = true,
+                ignoreTextureAlpha = true,
+                materialClass = 6
+            )
+            // Узкие боковые секции заднего хода по краям тёмной панели (за пределами букв DODGE)
+            val challengerReverseSlitMat = MaterialRuntime(
+                name = "challenger_reverse_slit",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.16f, 0.17f, 0.20f),
+                opacity = 1f,
+                metallic = 0.55f,
+                roughness = 0.16f,
                 clearcoat = 0.92f,
                 clearcoatRoughness = 0.04f,
                 alphaMode = AlphaMode.OPAQUE,
@@ -1656,22 +1755,53 @@ class CarAssembly private constructor(
                 ignoreTextureAlpha = true,
                 materialClass = 5
             )
-            val challengerRedLensMat = MaterialRuntime(
-                name = "challenger_red_taillight_lens",
+            // Боковые габаритные маркеры на заднем бампере
+            val challengerSideMarkerMat = MaterialRuntime(
+                name = "challenger_rear_side_marker",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.76f, 0.026f, 0.015f),
-                opacity = 0.54f,
-                metallic = 0.0f,
-                roughness = 0.04f,
-                clearcoat = 1.0f,
-                clearcoatRoughness = 0.04f,
-                emissiveColor = floatArrayOf(0.08f, 0.004f, 0.002f),
+                baseColor = floatArrayOf(0.42f, 0.02f, 0.01f),
+                opacity = 1f,
+                metallic = 0.15f,
+                roughness = 0.16f,
+                clearcoat = 0.92f,
+                emissiveColor = floatArrayOf(0.45f, 0.012f, 0.005f),
                 emissiveStrength = 1.0f,
+                alphaMode = AlphaMode.OPAQUE,
+                doubleSided = true,
+                ignoreTextureAlpha = true,
+                materialClass = 5
+            )
+            // Мягкая LED-подсветка заднего номерного знака
+            val challengerPlateLampMat = MaterialRuntime(
+                name = "challenger_plate_lamp",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.95f, 0.96f, 1.0f),
+                opacity = 1f,
+                metallic = 0.10f,
+                roughness = 0.20f,
+                clearcoat = 0.60f,
+                alphaMode = AlphaMode.OPAQUE,
+                doubleSided = true,
+                ignoreTextureAlpha = true,
+                materialClass = 5
+            )
+            // Наружное тонированное стекло задних фонарей: 0% собственного свечения, чистый глянец, просвечивает всю 3D-оптику внутри!
+            val challengerSmokedRubyGlassMat = MaterialRuntime(
+                name = "challenger_smoked_ruby_glass",
+                textureId = texManager.whiteTexId,
+                hasTexture = false,
+                baseColor = floatArrayOf(0.11f, 0.005f, 0.005f),
+                opacity = 0.25f,
+                metallic = 0.0f,
+                roughness = 0.025f,
+                clearcoat = 1.0f,
+                clearcoatRoughness = 0.025f,
                 alphaMode = AlphaMode.BLEND,
                 doubleSided = true,
                 ignoreTextureAlpha = true,
-                materialClass = 5,
+                materialClass = 2,
                 transparentLayer = 1
             )
 
@@ -1766,7 +1896,7 @@ class CarAssembly private constructor(
                     continue
                 }
 
-                // 2. Внутренняя оптика (Light_0): разделяем на передние фары, задние габариты/стопы, 3-й стоп и задний ход
+                // 2. Внутренняя оптика (Light_0): хирургическое разделение по геометрии + UV на все реальные 3D-слои!
                 if (upper.contains("_LIGHT_0")) {
                     for (prim in nodeData.primitives) {
                         val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
@@ -1783,22 +1913,56 @@ class CarAssembly private constructor(
                             }
                         }
                         if (rearAll != null) {
-                            val (thirdBrake, lowerRear) = MeshGeometryUtils.splitPrimitiveByPredicate(rearAll) { _, cy, _ -> cy > 1.05f }
+                            val (thirdBrake, r1) = MeshGeometryUtils.splitPrimitiveByPredicate(rearAll) { _, cy, _ -> cy > 1.05f }
                             if (thirdBrake != null) {
                                 val bn = brakeLightsGroup.addChild(SceneNode("challenger_third_brake"))
-                                bn.addPart(IndexedMesh(thirdBrake.vertices, thirdBrake.indices), challengerBrakeCoreMat)
+                                bn.addPart(IndexedMesh(thirdBrake.vertices, thirdBrake.indices), challengerThirdBrakeMat)
                             }
-                            if (lowerRear != null) {
-                                val (revPart, tailPart) = MeshGeometryUtils.splitPrimitiveByPredicate(lowerRear) { cx, cy, _ ->
-                                    abs(cx) < 0.24f && cy > 0.56f && cy < 0.86f
+                            if (r1 != null) {
+                                val (lowParts, barAll) = MeshGeometryUtils.splitPrimitiveByPredicate(r1) { _, cy, _ -> cy < 0.58f }
+                                if (lowParts != null) {
+                                    val (plateLamp, sideMarkers) = MeshGeometryUtils.splitPrimitiveByPredicate(lowParts) { cx, _, _ -> abs(cx) < 0.15f }
+                                    if (plateLamp != null) {
+                                        val pn = headlightsGroup.addChild(SceneNode("challenger_plate_lamp"))
+                                        pn.addPart(IndexedMesh(plateLamp.vertices, plateLamp.indices), challengerPlateLampMat)
+                                    }
+                                    if (sideMarkers != null) {
+                                        val sn = chassisGroup.addChild(SceneNode("challenger_rear_side_markers"))
+                                        sn.addPart(IndexedMesh(sideMarkers.vertices, sideMarkers.indices), challengerSideMarkerMat)
+                                    }
                                 }
-                                if (revPart != null) {
-                                    val rn = reverseLightsGroup.addChild(SceneNode("challenger_reverse_core"))
-                                    rn.addPart(IndexedMesh(revPart.vertices, revPart.indices), challengerReverseCoreMat)
-                                }
-                                if (tailPart != null) {
-                                    val tn = taillightsGroup.addChild(SceneNode("challenger_taillights_core"))
-                                    tn.addPart(IndexedMesh(tailPart.vertices, tailPart.indices), challengerTailCoreMat)
+                                if (barAll != null) {
+                                    // Отделяем центральную чёрную панель за буквами DODGE + узкие боковые щели заднего хода
+                                    val (centerPanel, opticsAll) = MeshGeometryUtils.splitPrimitiveByUvPredicate(barAll) { cx, cy, _, _, cv ->
+                                        abs(cx) <= 0.205f && cy > 0.800f && cy < 0.860f && cv > 0.78f
+                                    }
+                                    if (centerPanel != null) {
+                                        val (revSlits, blackBezel) = MeshGeometryUtils.splitPrimitiveByPredicate(centerPanel) { cx, cy, _ ->
+                                            abs(cx) > 0.184f && cy > 0.812f && cy < 0.848f
+                                        }
+                                        if (blackBezel != null) {
+                                            val bz = chassisGroup.addChild(SceneNode("challenger_dodge_black_bezel"))
+                                            bz.addPart(IndexedMesh(blackBezel.vertices, blackBezel.indices), challengerDodgeCenterBezelMat)
+                                        }
+                                        if (revSlits != null) {
+                                            val rv = reverseLightsGroup.addChild(SceneNode("challenger_reverse_slits"))
+                                            rv.addPart(IndexedMesh(revSlits.vertices, revSlits.indices), challengerReverseSlitMat)
+                                        }
+                                    }
+                                    if (opticsAll != null) {
+                                        // Внешний LED-контур и верхняя/нижняя полосы (UV_v > 0.72) vs глубокие рифлёные секции стоп-сигнала (UV_v <= 0.72)
+                                        val (ledHaloBars, deepBrakeChambers) = MeshGeometryUtils.splitPrimitiveByUvPredicate(opticsAll) { _, _, _, _, cv ->
+                                            cv > 0.72f
+                                        }
+                                        if (ledHaloBars != null) {
+                                            val tn = taillightsGroup.addChild(SceneNode("challenger_taillights_led_halo"))
+                                            tn.addPart(IndexedMesh(ledHaloBars.vertices, ledHaloBars.indices), challengerLedHaloMat)
+                                        }
+                                        if (deepBrakeChambers != null) {
+                                            val bk = brakeLightsGroup.addChild(SceneNode("challenger_brake_chambers_3d"))
+                                            bk.addPart(IndexedMesh(deepBrakeChambers.vertices, deepBrakeChambers.indices), challengerBrakeChamberMat)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1816,7 +1980,7 @@ class CarAssembly private constructor(
                     continue
                 }
 
-                // 4. Прозрачные линзы ПТФ спереди и фонарей заднего хода сзади (Light_Glass)
+                // 4. Прозрачные стёкла ПТФ спереди и центральной рамки DODGE сзади (Light_Glass — без засвета белым!)
                 if (upper.contains("_LIGHT_GLASS_0")) {
                     for (prim in nodeData.primitives) {
                         val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
@@ -1826,25 +1990,39 @@ class CarAssembly private constructor(
                             fn.addPart(IndexedMesh(frontLens.vertices, frontLens.indices), challengerHeadLensMat)
                         }
                         if (rearLens != null) {
-                            val rn = reverseLightsGroup.addChild(SceneNode("challenger_headlight_lens_rev"))
+                            // Чистое глянцевое стекло поверх чёрной панели DODGE (в chassisGroup, никогда не светится белым прямоугольником!)
+                            val rn = chassisGroup.addChild(SceneNode("challenger_center_glass_cover"))
                             rn.addPart(IndexedMesh(rearLens.vertices, rearLens.indices), challengerHeadLensMat)
                         }
                     }
                     continue
                 }
 
-                // 5. Красные рассеиватели задних фонарей и 3-го стопа (red_glass)
+                // 5. Наружное тонированное стекло задних фонарей (red_glass -> в chassisGroup БЕЗ плоского свечения!)
                 if (upper.contains("_RED_GLASS_0")) {
                     for (prim in nodeData.primitives) {
                         val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
-                        val (thirdLens, mainLens) = MeshGeometryUtils.splitPrimitiveByPredicate(baked) { _, cy, _ -> cy > 1.05f }
-                        if (thirdLens != null) {
-                            val bn = brakeLightsGroup.addChild(SceneNode("challenger_third_brake_lens"))
-                            bn.addPart(IndexedMesh(thirdLens.vertices, thirdLens.indices), challengerRedLensMat)
+                        val gn = chassisGroup.addChild(SceneNode("challenger_smoked_taillight_glass"))
+                        gn.addPart(IndexedMesh(baked.vertices, baked.indices), challengerSmokedRubyGlassMat)
+                    }
+                    continue
+                }
+
+                // 5b. Дактейл-спойлер LB★PERFORMANCE (верхняя задняя часть CarPAint_Plastic) -> глянцевый карбон 2x2!
+                if (upper.contains("CARPAINT_PLASTIC_0")) {
+                    for (prim in nodeData.primitives) {
+                        val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
+                        val mat = runtimeMats.getOrNull(baked.materialIndex) ?: fallbackMat
+                        val (spoilerPart, trimRest) = MeshGeometryUtils.splitPrimitiveByPredicate(baked) { _, cy, cz ->
+                            cy > 0.85f && cz < -2.15f
                         }
-                        if (mainLens != null) {
-                            val tn = taillightsGroup.addChild(SceneNode("challenger_taillight_lens"))
-                            tn.addPart(IndexedMesh(mainLens.vertices, mainLens.indices), challengerRedLensMat)
+                        if (spoilerPart != null) {
+                            val spn = chassisGroup.addChild(SceneNode("challenger_lb_carbon_spoiler"))
+                            spn.addPart(IndexedMesh(spoilerPart.vertices, spoilerPart.indices), challengerCarbonSpoilerMat)
+                        }
+                        if (trimRest != null) {
+                            val trn = chassisGroup.addChild(SceneNode(nodeData.name))
+                            trn.addPart(IndexedMesh(trimRest.vertices, trimRest.indices), mat)
                         }
                     }
                     continue
@@ -2015,7 +2193,8 @@ class CarAssembly private constructor(
             glTexIds: IntArray,
             whiteTexId: Int,
             paintMrTexId: Int,
-            paintNmTexId: Int
+            paintNmTexId: Int,
+            plateTexId: Int
         ): MaterialRuntime {
             val bcTexId = resolveGpuTex(def.baseColorImageIndex, glTexIds)
             val hasTex = bcTexId != 0
@@ -2062,9 +2241,10 @@ class CarAssembly private constructor(
 
             when {
                 lower == "carpaint" || lower == "carpaint_n" -> {
-                    // Глубокий автолак Dodge Octane Red Metallic + эталонные карты car_paint_mr/normal + Clearcoat 1.0/0.04
+                    // Глубокий Pitch-Black Obsidian Metallic (оригинальный чёрный цвет LB★PERFORMANCE Challenger)
+                    // + эталонные карты металлика car_paint_mr/normal + зеркальный керамический Clearcoat 1.0 / 0.028
                     mat.hasTexture = false; mat.textureId = whiteTexId
-                    mat.baseColor[0] = 0.46f; mat.baseColor[1] = 0.026f; mat.baseColor[2] = 0.034f
+                    mat.baseColor[0] = 0.011f; mat.baseColor[1] = 0.012f; mat.baseColor[2] = 0.016f
                     mat.metallic = 0.96f
                     if (paintMrTexId != 0) {
                         mat.metallicRoughnessTexId = paintMrTexId
@@ -2079,7 +2259,7 @@ class CarAssembly private constructor(
                         mat.normalScale = 0.05f
                     }
                     mat.clearcoat = 1.0f
-                    mat.clearcoatRoughness = 0.04f
+                    mat.clearcoatRoughness = 0.028f
                     mat.hasClearcoatRoughnessTex = false
                     mat.detailUvScale = 4.0f
                     mat.isCarPaint = true
@@ -2104,27 +2284,28 @@ class CarAssembly private constructor(
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "carpaint_plastic" || lower == "carpaint_trim" || lower == "plastic_r" || lower == "plastic_s" -> {
-                    // Сатиновый чёрный пластик обвеса LB★PERFORMANCE, порогов, диффузора и расширителей
+                    // Сатиново-графитовый обвес LB★PERFORMANCE, диффузор и окантовка фонарей (чёткий контраст с чёрным глянцем кузова!)
                     mat.hasTexture = false; mat.textureId = whiteTexId
-                    mat.baseColor[0] = 0.042f; mat.baseColor[1] = 0.044f; mat.baseColor[2] = 0.050f
-                    mat.metallic = 0.05f
-                    mat.roughness = if (lower == "plastic_s") 0.40f else 0.58f
-                    mat.clearcoat = if (lower == "plastic_s") 0.14f else 0.05f
+                    mat.baseColor[0] = 0.056f; mat.baseColor[1] = 0.060f; mat.baseColor[2] = 0.070f
+                    mat.metallic = 0.28f
+                    mat.roughness = if (lower == "plastic_s") 0.24f else 0.30f
+                    mat.clearcoat = if (lower == "plastic_s") 0.56f else 0.44f
+                    mat.clearcoatRoughness = 0.09f
                     mat.materialClass = 6
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "chrome" -> {
                     mat.hasTexture = false; mat.textureId = whiteTexId
-                    mat.baseColor[0] = 0.88f; mat.baseColor[1] = 0.90f; mat.baseColor[2] = 0.94f
-                    mat.metallic = 0.96f; mat.roughness = 0.09f; mat.clearcoat = 0.30f
+                    mat.baseColor[0] = 0.92f; mat.baseColor[1] = 0.94f; mat.baseColor[2] = 0.98f
+                    mat.metallic = 0.98f; mat.roughness = 0.07f; mat.clearcoat = 0.38f
                     mat.materialClass = 4
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "niquel" -> {
-                    // Двойные патрубки выхлопа Challenger — полированная нержавеющая сталь
+                    // Четверные патрубки выхлопа Challenger — зеркальная полированная нержавеющая сталь
                     mat.hasTexture = false; mat.textureId = whiteTexId
-                    mat.baseColor[0] = 0.78f; mat.baseColor[1] = 0.80f; mat.baseColor[2] = 0.84f
-                    mat.metallic = 0.94f; mat.roughness = 0.16f; mat.clearcoat = 0.25f
+                    mat.baseColor[0] = 0.94f; mat.baseColor[1] = 0.96f; mat.baseColor[2] = 1.00f
+                    mat.metallic = 0.98f; mat.roughness = 0.09f; mat.clearcoat = 0.36f
                     mat.materialClass = 4
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
@@ -2172,9 +2353,9 @@ class CarAssembly private constructor(
                     mat.alphaMode = AlphaMode.MASK; mat.alphaCutoff = 0.35f; mat.ignoreTextureAlpha = false
                 }
                 lower == "badges" -> {
-                    // Шильдики Dodge / SRT / LB★PERFORMANCE с чётким альфа-вырезом (без Z-конфликтов BLEND)
-                    mat.baseColor[0] = 1.0f; mat.baseColor[1] = 1.0f; mat.baseColor[2] = 1.0f
-                    mat.metallic = 0.88f; mat.roughness = 0.18f; mat.clearcoat = 0.35f
+                    // Яркие хромированные буквы D O D G E, шильдики SRT и клёпки расширителей LB★PERFORMANCE
+                    mat.baseColor[0] = 1.42f; mat.baseColor[1] = 1.44f; mat.baseColor[2] = 1.50f
+                    mat.metallic = 0.96f; mat.roughness = 0.11f; mat.clearcoat = 0.42f
                     mat.alphaMode = AlphaMode.MASK; mat.alphaCutoff = 0.35f; mat.ignoreTextureAlpha = false
                     mat.materialClass = 4
                 }
@@ -2207,9 +2388,15 @@ class CarAssembly private constructor(
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "plate" -> {
-                    mat.hasTexture = false; mat.textureId = whiteTexId
-                    mat.baseColor[0] = 0.78f; mat.baseColor[1] = 0.80f; mat.baseColor[2] = 0.84f
-                    mat.metallic = 0.22f; mat.roughness = 0.34f; mat.clearcoat = 0.25f
+                    // Детализированный металлический номерной знак TOKYO • SHUTOKU LB 707 (вместо пустого серого прямоугольника!)
+                    if (plateTexId != 0) {
+                        mat.hasTexture = true; mat.textureId = plateTexId
+                        mat.baseColor[0] = 1.05f; mat.baseColor[1] = 1.05f; mat.baseColor[2] = 1.08f
+                    } else {
+                        mat.hasTexture = false; mat.textureId = whiteTexId
+                        mat.baseColor[0] = 0.10f; mat.baseColor[1] = 0.11f; mat.baseColor[2] = 0.14f
+                    }
+                    mat.metallic = 0.32f; mat.roughness = 0.26f; mat.clearcoat = 0.58f; mat.clearcoatRoughness = 0.08f
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "orange_glass" -> {

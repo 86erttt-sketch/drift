@@ -457,6 +457,39 @@ object MeshGeometryUtils {
         return Pair(compactSubset(src, trueIdx), compactSubset(src, falseIdx))
     }
 
+    /**
+     * Разделяет треугольники примитива по предикату от центроида позиции и UV (cx, cy, cz, cu, cv).
+     */
+    fun splitPrimitiveByUvPredicate(
+        src: PrimitiveData,
+        predicate: (cx: Float, cy: Float, cz: Float, cu: Float, cv: Float) -> Boolean
+    ): Pair<PrimitiveData?, PrimitiveData?> {
+        val trueIdx = ArrayList<Int>(src.indices.size / 2)
+        val falseIdx = ArrayList<Int>(src.indices.size / 2)
+
+        var t = 0
+        while (t + 2 < src.indices.size) {
+            val i0 = src.indices[t]
+            val i1 = src.indices[t + 1]
+            val i2 = src.indices[t + 2]
+            val cx = (src.vertices[i0 * 8] + src.vertices[i1 * 8] + src.vertices[i2 * 8]) / 3f
+            val cy = (src.vertices[i0 * 8 + 1] + src.vertices[i1 * 8 + 1] + src.vertices[i2 * 8 + 1]) / 3f
+            val cz = (src.vertices[i0 * 8 + 2] + src.vertices[i1 * 8 + 2] + src.vertices[i2 * 8 + 2]) / 3f
+            val cu = (src.vertices[i0 * 8 + 6] + src.vertices[i1 * 8 + 6] + src.vertices[i2 * 8 + 6]) / 3f
+            val cv = (src.vertices[i0 * 8 + 7] + src.vertices[i1 * 8 + 7] + src.vertices[i2 * 8 + 7]) / 3f
+            if (predicate(cx, cy, cz, cu, cv)) {
+                trueIdx.add(i0); trueIdx.add(i1); trueIdx.add(i2)
+            } else {
+                falseIdx.add(i0); falseIdx.add(i1); falseIdx.add(i2)
+            }
+            t += 3
+        }
+
+        val first = if (trueIdx.isNotEmpty()) compactIndexedSubset(src, trueIdx) else null
+        val second = if (falseIdx.isNotEmpty()) compactIndexedSubset(src, falseIdx) else null
+        return Pair(first, second)
+    }
+
     fun splitPrimitiveByPredicate(
         src: PrimitiveData,
         predicate: (cx: Float, cy: Float, cz: Float) -> Boolean

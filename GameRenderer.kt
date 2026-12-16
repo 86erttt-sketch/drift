@@ -1417,9 +1417,9 @@ void main() {
         ccRough = mix(ccRough * 0.55, ccRough * 1.02, ccMap);
     }
     float effRough = sqrt(clamp(rough * rough + geomVar * 0.52, 0.0014, 0.96));
-    float effCcRough = sqrt(clamp(ccRough * ccRough + geomVar * 0.38, 0.0011, 0.80));
-    float alphaRough = max(effRough * effRough, 0.0026);
-    float ccAlpha = max(effCcRough * effCcRough, 0.0018);
+    float effCcRough = sqrt(clamp(ccRough * ccRough + geomVar * 0.32, 0.0008, 0.80));
+    float alphaRough = max(effRough * effRough, 0.0024);
+    float ccAlpha = max(effCcRough * effCcRough, 0.0010);
 
     float ndv = max(dot(n, viewDir), 0.001);
     float ccNdv = max(dot(ccN, viewDir), 0.001);
@@ -1435,16 +1435,20 @@ void main() {
         paintAlbedo = beerDeep * mix(0.72, 1.22, flop);
     }
 
-    // Физический F0 по спецификации glTF 2.0: чистый цветной металл для автокраски (без белой примеси!),
-    // резина 0.022, сатиновый пластик 0.036, стекло/лак 0.040
+    // Физический F0: для тёмного/чёрного автометаллика учитываем реальный графитово-серебристый отблеск микро-хлопьев,
+    // чтобы чёрный лак сверкал глубокими отражениями, а не проваливался в тусклый пластик!
     float dielecF0 = isRubber ? 0.022 : (isTrimPlastic ? 0.036 : 0.040);
-    vec3 F0 = mix(vec3(dielecF0), paintAlbedo, metallic);
+    vec3 paintMetalF0 = max(paintAlbedo, vec3(0.052, 0.056, 0.066));
+    vec3 F0 = isCarPaint
+        ? mix(vec3(0.040), paintMetalF0, metallic)
+        : mix(vec3(dielecF0), paintAlbedo, metallic);
     // Multi-scattering компенсация (Turquin): сохраняет яркость и чистоту высокого металлика (~0.96, rough ~0.247)
-    vec3 multiScatter = vec3(1.0) + F0 * (isCarPaint ? (0.38 * effRough) : (0.30 * effRough));
+    vec3 multiScatter = vec3(1.0) + F0 * (isCarPaint ? (0.42 * effRough) : (0.30 * effRough));
 
     float fresPow = pow(1.0 - ccNdv, 5.0);
-    // Точный диэлектрический Френель верхнего лака Clearcoat (IOR=1.5, rough=0.04): 4% в лоб -> ~88% на скользящих изгибах
-    float ccFresEnv = (0.04 + (0.88 - effCcRough * 0.55) * fresPow) * cc;
+    // Глубокий керамический полиуретановый Clearcoat (IOR=1.56): 5% в лоб -> ~94% на скользящих гранях крыльев
+    float ccF0 = isCarPaint ? 0.050 : 0.040;
+    float ccFresEnv = (ccF0 + (0.91 - effCcRough * 0.52) * fresPow) * cc;
     vec3 envFresnel = fresnelSchlickRoughness(ndv, F0, effRough);
     // Lagarde specular occlusion: гасит ложные отражения в глубоких зазорах, арках и под днищем
     float specOcc = clamp(pow(ndv + totalAo, exp2(-16.0 * effRough - 1.0)) - 1.0 + totalAo, 0.12, 1.0);
@@ -1475,18 +1479,18 @@ void main() {
     float reflHorizonOcc = isVehicle ? mix(0.54, 1.0, smoothstep(-0.42, 0.06, refl.y)) : 1.0;
     specTotal += envCol * envFresnel * multiScatter * specOcc * reflHorizonOcc * ccTrans * envBaseGain;
 
-    // Слой 3 (Независимый кристально-гладкий верхний слой лака Clearcoat 0.04 по геометрической нормали ccN!)
+    // Слой 3 (Независимый кристально-гладкий верхний слой лака Clearcoat по геометрической нормали ccN!)
     if (cc > 0.03) {
         vec3 ccRefl = reflect(-viewDir, ccN);
         vec3 ccEnv = sampleCarEnv(ccRefl, vWorld, effCcRough, uTunnelFactor);
         if (isCarPaint && uQualityTier >= 2) {
-            vec3 ccEnvGlow = sampleCarEnv(ccRefl, vWorld, clamp(effCcRough * 3.6, 0.14, 0.32), uTunnelFactor);
-            ccEnv = ccEnv * 0.86 + ccEnvGlow * 0.18;
+            vec3 ccEnvGlow = sampleCarEnv(ccRefl, vWorld, clamp(effCcRough * 3.2, 0.12, 0.28), uTunnelFactor);
+            ccEnv = ccEnv * 0.92 + ccEnvGlow * 0.15;
         }
-        float ccHorOcc = isVehicle ? mix(0.56, 1.0, smoothstep(-0.36, 0.06, ccRefl.y)) : 1.0;
-        float ccGain = (uQualityTier >= 3) ? 1.04 : ((uQualityTier == 2) ? 0.92 : ((uQualityTier == 1) ? 0.76 : 0.54));
-        if (isGlass) ccGain *= 1.14;
-        specTotal += ccEnv * ccFresEnv * ccGain * ccHorOcc * mix(0.46, 1.0, totalAo);
+        float ccHorOcc = isVehicle ? mix(0.58, 1.0, smoothstep(-0.36, 0.06, ccRefl.y)) : 1.0;
+        float ccGain = (uQualityTier >= 3) ? 1.22 : ((uQualityTier == 2) ? 1.06 : ((uQualityTier == 1) ? 0.86 : 0.62));
+        if (isGlass) ccGain *= 1.06;
+        specTotal += ccEnv * ccFresEnv * ccGain * ccHorOcc * mix(0.48, 1.0, totalAo);
     }
 
     // Матовая бархатистость резины шин на скользящих углах
@@ -1555,10 +1559,10 @@ void main() {
                 diffTotal += (1.0 - metallic) * albedo * vec3(1.0, 0.035, 0.015) * max(dot(n, tDir), 0.0) * tAtt * mix(0.12, 0.68, uBrake);
             }
         }
-        // Тонкий естественный силуэтный отблеск ночного неба на верхних кромках кузова (не на резине!)
+        // Выразительный естественный силуэтный отблеск ночного неба на гранях и расширителях кузова (не на резине!)
         if (!isRubber) {
-            float rim = pow(1.0 - ccNdv, 4.8) * max(0.0, geomN.y * 0.6 + 0.4) * openSky * totalAo;
-            specTotal += vec3(0.018, 0.028, 0.048) * rim * (0.20 + 0.80 * cc);
+            float rim = pow(1.0 - ccNdv, 4.2) * max(0.0, geomN.y * 0.62 + 0.38) * openSky * totalAo;
+            specTotal += vec3(0.028, 0.040, 0.066) * rim * (0.24 + 0.86 * cc);
         }
     }
 
@@ -1579,8 +1583,15 @@ void main() {
     }
     vec3 dynEmissive = uEmissiveBoost;
     if (isOpticalLight) {
-        // Естественная направленность автомобильной оптики: яркое ядро линзы/рефлектора без паразитного затухания на Supra
-        float opticFocus = 0.86 + 0.34 * pow(ndv, 1.25);
+        // Если у оптики задана карта LED-маски (uEmissiveTex), динамический свет повторяет 3D-рисунок LED-ячеек и рёбер (0% плоского пятна!)
+        if (uHasEmissiveTex > 0.5) {
+            vec3 ledMask = srgbToLinear(texture(uEmissiveTex, vUv).rgb);
+            dynEmissive *= ledMask;
+        }
+        // Естественная направленность автомобильной оптики: рельеф рефлекторов (ndv) + объёмный фокус ядра
+        float opticFocus = (uHasEmissiveTex > 0.5)
+            ? (0.52 + 0.68 * pow(ndv, 1.35))
+            : (0.86 + 0.34 * pow(ndv, 1.25));
         emissivePart *= opticFocus;
         dynEmissive *= opticFocus;
     }
