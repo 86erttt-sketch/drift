@@ -32,6 +32,10 @@ class SoundAssetBank {
         private set
     var supraGearShift: PcmSample? = null
         private set
+    var challengerPop: PcmSample? = null
+        private set
+    var challengerGearShift: PcmSample? = null
+        private set
     var handbrakePull: PcmSample? = null
         private set
     var barrierImpact: PcmSample? = null
@@ -55,6 +59,8 @@ class SoundAssetBank {
         supraExhaustPop = loadWavOptional(assets, "supra_2jz_pop.wav")
         gearShift = loadWavOptional(assets, "gear_shift.wav")
         supraGearShift = loadWavOptional(assets, "supra_gear_shift.wav")
+        challengerPop = loadWavOptional(assets, "challenger_v8_pop.wav")
+        challengerGearShift = loadWavOptional(assets, "challenger_shift.wav")
         handbrakePull = loadWavOptional(assets, "handbrake_pull.wav")
         barrierImpact = loadWavOptional(assets, "barrier_impact.wav")
         cityAmbience = loadWavOptional(assets, "city_night_ambience.wav")

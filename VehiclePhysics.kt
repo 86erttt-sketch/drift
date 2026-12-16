@@ -18,7 +18,8 @@ enum class DriveMode {
 
 enum class EngineTorqueMode {
     SKYLINE_RB26,
-    SUPRA_2JZ_GTE
+    SUPRA_2JZ_GTE,
+    CHALLENGER_HEMI_V8
 }
 
 /**
@@ -422,6 +423,130 @@ object VehiclePhysicsProfiles {
             straightCenterYawDamp = 540f
         )
     )
+
+    /**
+     * Индивидуальный физический профиль Dodge Challenger LB★PERFORMANCE (6.2L HEMI V8 Supercharged):
+     * - Тяжёлое широкофюзеляжное RWD-купе (1780 кг, база 2.941 м, развесовка 54/46, ровная посадка без провалов)
+     * - Мгновенная паровозная тяга механического компрессора с самых низов (0% турболага, полка момента до 6450 об/мин)
+     * - Уверенная длиннобазовая стабильность в широких дугах и плавные предсказуемые перекладки дрифта
+     */
+    val DODGE_CHALLENGER_LB = VehiclePhysicsProfile(
+        id = CarId.DODGE_CHALLENGER,
+        mass = 1780f,
+        cgHeight = 0.445f,
+        cgLocalZ = 0.118f, // 54% перед / 46% зад на базе 2.941 м
+        wheelbaseM = 2.941f,
+        inertiaPitch = 2850f,
+        inertiaYaw = 2780f,
+        inertiaRoll = 660f,
+        wheelInertia = 1.68f,
+        maxTravel = 0.160f,
+        frontSpringStiffness = 55200f,
+        rearSpringStiffness = 47000f, // 55200 / 47000 = 1.174 == 54/46 -> идеально ровная посадка
+        frontDamperCompression = 5400f,
+        frontDamperRebound = 6200f,
+        rearDamperCompression = 4700f,
+        rearDamperRebound = 5400f,
+        frontAntiRoll = 22800f,
+        rearAntiRoll = 17400f,
+        frontBrakeBias = 0.69f,
+        maxBrakeTorque = 6650f,
+        gearRatios = floatArrayOf(3.560f, 2.240f, 1.580f, 1.240f, 0.980f, 0.760f),
+        reverseGearRatio = 3.220f,
+        finalDrive = 3.090f,
+        drivetrainEfficiency = 0.87f,
+        idleRpm = 720f,
+        maxRpm = 6600f,
+        redlineRpm = 6450f,
+        upShiftRpm = 5900f,
+        upShiftDriftRpm = 6100f,
+        downShiftRpm = 2150f,
+        downShiftDriftRpm = 2050f,
+        rpmResponseRate = 13.4f,
+        engineBrakeBase = 62f,
+        engineTorqueMode = EngineTorqueMode.CHALLENGER_HEMI_V8,
+        naBaseTorqueMin = 420f,
+        naBaseTorqueSpan = 130f,
+        boostPeakTorque = 240f,
+        turboSpoolLowRate = 14.0f,
+        turboSpoolHighRate = 18.0f,
+        turboDecayRate = 14.0f,
+        torsenTorqueBias = 0.62f,
+        lsdLockUnderPower = 310f,
+        lsdLockCoast = 165f,
+        tcsSlipBase = 0.14f,
+        tcsMaxCut = 0.78f,
+        driftDriveBoost = 0.22f,
+        handbrakeYawTorque = 2950f,
+        driftGasYawTorque = 2780f,
+        sweetEndStartDeg = 24.0f,
+        sweetEndFullDeg = 35.0f,
+        spinProtStartDeg = 34.0f,
+        spinProtFullDeg = 52.0f,
+        spinProtYawDamp = 4150f,
+        spinProtRestoreDeg = 42.0f,
+        spinProtRestoreTorque = 3450f,
+        whipDampTorque = 2050f,
+        aeroDragCoeff = 0.36f,
+        rollingDragCoeff = 15.5f,
+        handling = HandlingConfig(
+            maxSteerLowSpeedDeg = 38.5f,
+            steerSpeedLinear = 0.100f,
+            steerSpeedQuad = 0.00136f,
+            minSteerHighSpeedDeg = 4.2f,
+            steerTurnRateLow = 10.8f,
+            steerTurnRateHigh = 7.4f,
+            steerReturnRateLow = 11.4f,
+            steerReturnRateHigh = 9.2f,
+            driftTurnInBonusDeg = 6.5f,
+            driftCountersteerMaxDeg = 52.0f,
+            driftCountersteerMarginDeg = 9.5f,
+            steerLockDeg = 54.0f,
+            casterSelfAlignGain = 0.78f,
+            casterOverAngleBonus = 0.26f,
+            casterMaxDeg = 44.0f,
+
+            throttleEngageRate = 8.8f,
+            throttleReleaseRate = 5.2f,
+            handbrakeMaxTorque = 2650f,
+            handbrakeEngageRate = 4.8f,
+            handbrakeReleaseRate = 5.8f,
+            handbrakeMinSpeed = 4.0f,
+            driftEnterRate = 2.05f,
+            driftSustainRate = 3.05f,
+            driftRecoverySlowRate = 0.62f,
+            driftRecoveryFastRate = 1.32f,
+            driftSustainMinAngleDeg = 5.0f,
+            driftGraceDuration = 0.64f,
+            driftFinalRecLowRate = 1.20f,
+            driftFinalRecHighRate = 0.76f,
+
+            frontMuLong = 1.28f,
+            frontMuLat = 1.22f,
+            frontBLat = 8.4f,
+            frontDriftMuBonus = 0.09f,
+
+            rearMuLong = 1.30f,
+            rearMuLat = 1.48f,
+            rearBLat = 9.0f,
+            rearHandbrakeMuLongDrop = 0.18f,
+            rearHandbrakeMuLatDrop = 0.37f,
+            rearDriftMuLatDrop = 0.38f,
+            rearMinMuLat = 0.92f,
+            rearDriftBLatDrop = 3.0f,
+            rearOverAngleCatch = 0.21f,
+            rearCatchStartDeg = 34.0f,
+            rearCatchEndDeg = 49.0f,
+
+            gripYawDamping = 440f,
+            driftYawDamping = 1180f,
+            handbrakeYawDamping = 740f,
+            speedYawDampingGain = 10.4f,
+            maxSpeedYawDamping = 490f,
+            countersteerExtraYawDamp = 52f,
+            straightCenterYawDamp = 640f
+        )
+    )
 }
 
 data class WheelMountSpec(
@@ -798,6 +923,20 @@ class VehiclePhysics(
             if (rpm >= p.redlineRpm) return 0f
             val rpmNorm = ((rpm - 1000f) / 6600f).coerceIn(0f, 1f)
             return 375f + 225f * sin(rpmNorm * PI.toFloat() * 0.85f)
+        }
+        if (p.engineTorqueMode == EngineTorqueMode.CHALLENGER_HEMI_V8) {
+            // 6.2L HEMI V8 Supercharged: мгновенный наддув механического нагнетателя прямо с холостых (0% турболага)
+            if (rpm >= p.redlineRpm) {
+                turboBoost = max(0f, turboBoost - dt * 8.0f)
+                return 0f
+            }
+            val rpmNorm = ((rpm - p.idleRpm) / (p.redlineRpm - p.idleRpm)).coerceIn(0f, 1f)
+            val scTarget = (throttle * (0.38f + 0.62f * smoothstep(1100f, 4400f, rpm))).coerceIn(0f, 1f)
+            val scRate = if (scTarget > turboBoost) p.turboSpoolHighRate else p.turboDecayRate
+            turboBoost += (scTarget - turboBoost) * min(1f, dt * scRate)
+            val v8Base = p.naBaseTorqueMin + p.naBaseTorqueSpan * sin((0.18f + rpmNorm * 0.78f) * PI.toFloat())
+            val scTorque = p.boostPeakTorque * turboBoost * (0.85f + 0.15f * smoothstep(1600f, 4200f, rpm))
+            return v8Base + scTorque
         }
 
         // Индивидуальная кривая 2JZ-GTE (последовательный твин-турбо Supra MK4 RZ):

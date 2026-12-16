@@ -2,7 +2,8 @@ package com.example.shutoku
 
 enum class CarId(val index: Int) {
     SKYLINE_R34(0),
-    TOYOTA_SUPRA(1)
+    TOYOTA_SUPRA(1),
+    DODGE_CHALLENGER(2)
 }
 
 /**
@@ -111,7 +112,41 @@ object CarCatalog {
         physicsProfile = VehiclePhysicsProfiles.TOYOTA_SUPRA_MK4_RZ
     )
 
-    val ALL: Array<CarSpec> = arrayOf(SKYLINE_R34, TOYOTA_SUPRA)
+    val DODGE_CHALLENGER = CarSpec(
+        id = CarId.DODGE_CHALLENGER,
+        displayName = "DODGE CHALLENGER LB★PERFORMANCE",
+        subtitle = "Widebody • 6.2L HEMI V8 Supercharged",
+        engineSpec = "6.2L HEMI V8 Supercharged",
+        year = 2015,
+        driveLabel = "RWD MUSCLE",
+        powerHp = 707,
+        torqueNm = 881,
+        weightKg = 1780,
+        assetPaths = arrayOf(
+            "2015_dodge_challenger_lbperformance.glb",
+            "models/2015_dodge_challenger_lbperformance.glb"
+        ),
+        headlightHalfX = 0.66f,
+        headlightY = 0.67f,
+        headlightZ = 2.18f,
+        taillightHalfX = 0.62f,
+        taillightY = 0.72f,
+        taillightZ = -2.46f,
+        exhaustTipX = 0.527f,
+        exhaustTipY = 0.238f,
+        exhaustTipZ = -2.451f,
+        hullLocalX = floatArrayOf(1.06f, -1.06f, 1.09f, -1.09f, 1.04f, -1.04f),
+        hullLocalZ = floatArrayOf(2.44f, 2.44f, 0.00f, 0.00f, -2.56f, -2.56f),
+        underbodyLocalX = floatArrayOf(1.00f, -1.00f, 0.90f, -0.90f, 0.92f, -0.92f, 0.98f, -0.98f),
+        underbodyLocalY = floatArrayOf(0.155f, 0.155f, 0.145f, 0.145f, 0.145f, 0.145f, 0.175f, 0.175f),
+        underbodyLocalZ = floatArrayOf(2.34f, 2.34f, 1.47f, 1.47f, -1.47f, -1.47f, -2.48f, -2.48f),
+        chaseCamDist = 6.95f,
+        garageCamDist = 5.85f,
+        wheelCamFocusZ = 1.47f,
+        physicsProfile = VehiclePhysicsProfiles.DODGE_CHALLENGER_LB
+    )
+
+    val ALL: Array<CarSpec> = arrayOf(SKYLINE_R34, TOYOTA_SUPRA, DODGE_CHALLENGER)
 
     fun byId(id: CarId): CarSpec = ALL[id.index]
 }

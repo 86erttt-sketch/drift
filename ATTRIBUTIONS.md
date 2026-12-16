@@ -19,3 +19,8 @@
   - Author: monsieurmo (https://sketchfab.com/monsieurmo)
   - License: CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
   - Source: https://sketchfab.com/3d-models/car-painting-shader-1ade6d3261ee4544aa3036d6536c2524
+
+- **2015 Dodge Challenger LB★PERFORMANCE** (`2015_dodge_challenger_lbperformance.glb`)
+  - Author: Ddiaz Design (https://sketchfab.com/ddiaz-design)
+  - License: CC-BY-NC-SA-4.0 (http://creativecommons.org/licenses/by-nc-sa/4.0/) — Non-Commercial, ShareAlike (not licensed for commercial distribution without separate permission from the author)
+  - Source: https://sketchfab.com/3d-models/2015-dodge-challenger-lbperformance-db846e9b985e4ae4934a5d9b6d1683f2

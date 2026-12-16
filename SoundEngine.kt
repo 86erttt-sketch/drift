@@ -243,9 +243,85 @@ object EngineAudioProfiles {
         shiftPitchDown = 0.88
     )
 
+    /**
+     * Dodge Challenger LB★PERFORMANCE — 6.2L HEMI V8 Supercharged:
+     * глубокий раскатистый кросс-плейн V8 с мощным низким рокотом (0.5x/1.0x/2.0x/4.0x),
+     * длинной двойной выхлопной системой (196 отсчётов), деликатным механическим воем компрессора
+     * под полным газом (без резкого писка и без турбо-BOV) и гулкими басовыми прострелами V8.
+     */
+    val CHALLENGER_V8 = EngineAudioProfile(
+        carId = CarId.DODGE_CHALLENGER,
+        idleRpm = 720.0,
+        maxRpm = 6600.0,
+        limiterRpm = 6360.0,
+        limiterRateHz = 12.0,
+        limiterCutDepth = 0.22,
+        subHalfGain = 0.44,
+        subCrankGain = 0.72,
+        bankSplit15Gain = 0.16,
+        evenBody2Gain = 0.96,
+        firingCore3Gain = 0.42,
+        firingShape3 = 0.24,
+        bankShape15 = 0.20,
+        mid45Gain = 0.44,
+        high6Gain = 0.14,
+        topSing75Gain = 0.02,
+        exhaustHarmonicMix = 0.48,
+        intakeF1Hz = 152.0,
+        intakeQ1 = 1.55,
+        intakeF2Hz = 335.0,
+        intakeQ2 = 1.65,
+        intakeGain = 0.23,
+        tipInSnapGain = 0.26,
+        combAirBaseHz = 260.0,
+        combAirSpanHz = 240.0,
+        pipeDelaySamples = 196,
+        pipeFeedback = 0.32,
+        exhSubHz = 68.0,
+        exhSubQ = 1.30,
+        exhSubGain = 1.24,
+        exhThroatHz = 156.0,
+        exhThroatQ = 1.55,
+        exhThroatGain = 0.94,
+        exhRaspHz = 340.0,
+        exhRaspQ = 1.80,
+        exhRaspGain = 0.24,
+        exhLpBaseHz = 182.0,
+        exhLpRpmSpanHz = 560.0,
+        exhLpLoadSpanHz = 270.0,
+        exhWarmCeilingHz = 2250.0,
+        exhSatBase = 1.26,
+        exhSatLoad = 1.02,
+        exhVolBase = 0.29,
+        exhVolLoad = 0.17,
+        usePhysicsBoost = true,
+        turboAirBaseHz = 760.0,
+        turboAirSpanHz = 520.0,
+        turboAirQ = 1.8,
+        turboAirGain = 0.10,
+        turboWhistleBaseHz = 1080.0,
+        turboWhistleSpanHz = 740.0,
+        turboWhistleGain = 0.032,
+        bovFallbackHz = 950.0,
+        bovFallbackChopHz = 5.0,
+        bovGainBase = 0.0f,
+        bovGainBoost = 0.0f,
+        bovPitchBase = 1.0,
+        bovPitchBoost = 0.0,
+        popGainBase = 0.44f,
+        popPitchBase = 0.94,
+        burbleRpmMin = 2100.0,
+        burbleLpRate = 0.048,
+        burbleGain = 0.68,
+        shiftGain = 0.40f,
+        shiftPitchUp = 1.00,
+        shiftPitchDown = 0.88
+    )
+
     fun forCar(carId: CarId): EngineAudioProfile = when (carId) {
         CarId.SKYLINE_R34 -> SKYLINE_RB26
         CarId.TOYOTA_SUPRA -> SUPRA_2JZ
+        CarId.DODGE_CHALLENGER -> CHALLENGER_V8
     }
 }
 
@@ -698,13 +774,16 @@ class SoundEngine {
                 val bovSample = when (loadedCarId) {
                     CarId.TOYOTA_SUPRA -> assetsBank.supraBov ?: assetsBank.bovFlutter
                     CarId.SKYLINE_R34 -> assetsBank.bovFlutter
+                    CarId.DODGE_CHALLENGER -> null // Механический компрессор HEMI V8 без турбо-BOV
                 }
                 val popSample = when (loadedCarId) {
                     CarId.TOYOTA_SUPRA -> assetsBank.supraExhaustPop ?: assetsBank.exhaustPop
+                    CarId.DODGE_CHALLENGER -> assetsBank.challengerPop ?: assetsBank.supraExhaustPop ?: assetsBank.exhaustPop
                     CarId.SKYLINE_R34 -> assetsBank.exhaustPop
                 }
                 val shiftSample = when (loadedCarId) {
                     CarId.TOYOTA_SUPRA -> assetsBank.supraGearShift ?: assetsBank.gearShift
+                    CarId.DODGE_CHALLENGER -> assetsBank.challengerGearShift ?: assetsBank.supraGearShift ?: assetsBank.gearShift
                     CarId.SKYLINE_R34 -> assetsBank.gearShift
                 }
 
@@ -727,7 +806,7 @@ class SoundEngine {
                         if (isDownshift && rpmNow > 2400.0) {
                             shiftBlipEnv = 0.62
                         }
-                        if (isUpshift && boost > 0.22 && bovCooldown <= 0.0) {
+                        if (isUpshift && boost > 0.22 && bovCooldown <= 0.0 && prof.bovGainBase > 0.01f) {
                             val bovGain = (prof.bovGainBase + boost * prof.bovGainBoost).toFloat()
                             val bovPitch = prof.bovPitchBase + boost * prof.bovPitchBoost + randBipolar() * 0.03
                             if (bovSample != null) {
@@ -743,7 +822,7 @@ class SoundEngine {
                 }
 
                 // 2. Сброс давления турбины (BOV) при отпускании газа под наддувом
-                if (prevGas && !gNow && boost > 0.22 && bovCooldown <= 0.0 && running) {
+                if (prevGas && !gNow && boost > 0.22 && bovCooldown <= 0.0 && running && prof.bovGainBase > 0.01f) {
                     val bovGain = (prof.bovGainBase + boost * prof.bovGainBoost).toFloat()
                     val bovPitch = prof.bovPitchBase + boost * prof.bovPitchBoost + randBipolar() * 0.04
                     if (bovSample != null) {
