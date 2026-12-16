@@ -201,8 +201,9 @@ class CarAssembly private constructor(
         private const val CHALLENGER_SCALE = 100.0f
         private const val CHALLENGER_SHIFT_Y = 0.04381f
         private const val CHALLENGER_SHIFT_Z = 0.0740f
-        private const val CHALLENGER_FRONT_CAMBER_DEG = 3.0f
-        private const val CHALLENGER_REAR_CAMBER_DEG = 4.0f
+        // Соревновательный дрифт-развал Dodge Challenger Drift Spec: -5.5° спереди (держак в вывороте), -2.0° сзади (ровное пятно контакта)
+        private const val CHALLENGER_FRONT_CAMBER_DEG = 5.5f
+        private const val CHALLENGER_REAR_CAMBER_DEG = 2.0f
 
         fun load(
             assets: AssetManager,
@@ -1593,34 +1594,34 @@ class CarAssembly private constructor(
                 name = "challenger_tire_rubber",
                 textureId = if (wheelTexId != 0) wheelTexId else texManager.whiteTexId,
                 hasTexture = (wheelTexId != 0),
-                baseColor = floatArrayOf(0.42f, 0.42f, 0.44f),
+                baseColor = floatArrayOf(0.38f, 0.38f, 0.41f),
                 opacity = 1f,
                 metallic = 0.0f,
-                roughness = 0.90f,
+                roughness = 0.88f,
                 clearcoat = 0.0f,
                 alphaMode = AlphaMode.OPAQUE,
                 doubleSided = true,
                 ignoreTextureAlpha = true,
                 normalTexId = wheelNmId,
                 hasNormalTex = (wheelNmId != 0),
-                normalScale = 0.90f,
+                normalScale = 1.05f,
                 materialClass = 3
             )
             val challengerRotorMat = MaterialRuntime(
                 name = "challenger_brake_rotor_steel",
                 textureId = if (wheelTexId != 0) wheelTexId else texManager.whiteTexId,
                 hasTexture = (wheelTexId != 0),
-                baseColor = floatArrayOf(1.15f, 1.18f, 1.24f),
+                baseColor = floatArrayOf(1.26f, 1.30f, 1.38f),
                 opacity = 1f,
-                metallic = 0.88f,
-                roughness = 0.28f,
-                clearcoat = 0.14f,
+                metallic = 0.92f,
+                roughness = 0.22f,
+                clearcoat = 0.22f,
                 alphaMode = AlphaMode.OPAQUE,
                 doubleSided = true,
                 ignoreTextureAlpha = true,
                 normalTexId = wheelNmId,
                 hasNormalTex = (wheelNmId != 0),
-                normalScale = 0.85f,
+                normalScale = 0.95f,
                 materialClass = 4
             )
 
@@ -2098,7 +2099,11 @@ class CarAssembly private constructor(
                 val eyY = ezZ * exX - ezX * exZ
                 val eyZ = ezX * exY - ezY * exX
 
-                exactCamberDeg = Math.toDegrees(asin(exY.coerceIn(-1f, 1f).toDouble())).toFloat()
+                // Выпрямляем колесо по точной оси GLB (0.00 мм биения), а на стойку knuckleNode задаём дрифт-развал Drift Spec (-5.5° / -2.0°)
+                exactCamberDeg = bucket.camberDeg
+                val camRad = Math.toRadians(exactCamberDeg.toDouble())
+                val cosC = cos(camRad).toFloat()
+                val sinC = sin(camRad).toFloat()
 
                 val tx = -(exX * hubX + exY * hubY + exZ * hubZ)
                 val ty = -(eyX * hubX + eyY * hubY + eyZ * hubZ)
@@ -2112,15 +2117,23 @@ class CarAssembly private constructor(
 
                 var tireMinY_L = Float.POSITIVE_INFINITY
                 var tireMaxY_L = Float.NEGATIVE_INFINITY
-                var tireMinY_Car = Float.POSITIVE_INFINITY
+                var newMinY_Car = Float.POSITIVE_INFINITY
                 for ((tp, _) in bucket.tirePrims) {
                     val u = MeshGeometryUtils.bakeMatrix4(tp, invWheelRigid)
                     if (u.aabb.minY < tireMinY_L) tireMinY_L = u.aabb.minY
                     if (u.aabb.maxY > tireMaxY_L) tireMaxY_L = u.aabb.maxY
-                    if (tp.aabb.minY < tireMinY_Car) tireMinY_Car = tp.aabb.minY
+                    // Точный расчёт нижней кромки шины после применения дрифт-развала exactCamberDeg
+                    var vi = 0
+                    while (vi + 2 < u.vertices.size) {
+                        val lx = u.vertices[vi]
+                        val ly = u.vertices[vi + 1]
+                        val wy = hubY + lx * sinC + ly * cosC
+                        if (wy < newMinY_Car) newMinY_Car = wy
+                        vi += 8
+                    }
                 }
                 measuredRadius = (0.5f * (tireMaxY_L - tireMinY_L)).coerceIn(0.30f, 0.42f)
-                val groundDrop = if (tireMinY_Car > 0.001f && tireMinY_Car < 0.020f) tireMinY_Car else 0f
+                val groundDrop = if (newMinY_Car > -0.025f && newMinY_Car < 0.025f) newMinY_Car else 0f
                 mountX = hubX
                 mountY = hubY - groundDrop
                 mountZ = hubZ
@@ -2242,9 +2255,9 @@ class CarAssembly private constructor(
             when {
                 lower == "carpaint" || lower == "carpaint_n" -> {
                     // Глубокий Pitch-Black Obsidian Metallic (оригинальный чёрный цвет LB★PERFORMANCE Challenger)
-                    // + эталонные карты металлика car_paint_mr/normal + зеркальный керамический Clearcoat 1.0 / 0.028
+                    // + эталонные карты металлика car_paint_mr/normal + зеркальный керамический Clearcoat 1.0 / 0.024
                     mat.hasTexture = false; mat.textureId = whiteTexId
-                    mat.baseColor[0] = 0.011f; mat.baseColor[1] = 0.012f; mat.baseColor[2] = 0.016f
+                    mat.baseColor[0] = 0.009f; mat.baseColor[1] = 0.010f; mat.baseColor[2] = 0.015f
                     mat.metallic = 0.96f
                     if (paintMrTexId != 0) {
                         mat.metallicRoughnessTexId = paintMrTexId
@@ -2256,10 +2269,10 @@ class CarAssembly private constructor(
                     if (paintNmTexId != 0) {
                         mat.normalTexId = paintNmTexId
                         mat.hasNormalTex = true
-                        mat.normalScale = 0.05f
+                        mat.normalScale = 0.055f
                     }
                     mat.clearcoat = 1.0f
-                    mat.clearcoatRoughness = 0.028f
+                    mat.clearcoatRoughness = 0.024f
                     mat.hasClearcoatRoughnessTex = false
                     mat.detailUvScale = 4.0f
                     mat.isCarPaint = true
@@ -2267,11 +2280,11 @@ class CarAssembly private constructor(
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "windwos" -> {
-                    // Тонированные стёкла кабины Challenger (реальный диэлектрик с Френелем стекла!)
+                    // Кристальные тонированные стёкла кабины Challenger (высокий глянец снаружи, чистый обзор изнутри в 1-м лице)
                     mat.hasTexture = false; mat.textureId = whiteTexId
-                    mat.baseColor[0] = 0.006f; mat.baseColor[1] = 0.010f; mat.baseColor[2] = 0.016f
-                    mat.opacity = 0.62f; mat.metallic = 0.0f; mat.roughness = 0.035f
-                    mat.clearcoat = 1.0f; mat.clearcoatRoughness = 0.035f
+                    mat.baseColor[0] = 0.005f; mat.baseColor[1] = 0.009f; mat.baseColor[2] = 0.015f
+                    mat.opacity = 0.58f; mat.metallic = 0.0f; mat.roughness = 0.025f
+                    mat.clearcoat = 1.0f; mat.clearcoatRoughness = 0.025f
                     mat.materialClass = 2
                     mat.alphaMode = AlphaMode.BLEND; mat.ignoreTextureAlpha = true
                     mat.transparentLayer = 0
@@ -2317,33 +2330,33 @@ class CarAssembly private constructor(
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "black_metal_rim" -> {
-                    // Полированный обод дисков (выразительный металлический кант на ночных улицах!)
+                    // Зеркальная полированная полка кованых дисков LB (чётко ловит огни эстакады!)
                     mat.hasTexture = false; mat.textureId = whiteTexId
-                    mat.baseColor[0] = 0.80f; mat.baseColor[1] = 0.82f; mat.baseColor[2] = 0.86f
-                    mat.metallic = 0.94f; mat.roughness = 0.11f; mat.clearcoat = 0.35f; mat.clearcoatRoughness = 0.05f
+                    mat.baseColor[0] = 0.90f; mat.baseColor[1] = 0.92f; mat.baseColor[2] = 0.96f
+                    mat.metallic = 0.98f; mat.roughness = 0.07f; mat.clearcoat = 0.45f; mat.clearcoatRoughness = 0.04f
                     mat.materialClass = 4
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "rim_c1" -> {
-                    // Кованый центр и спицы дисков LB (тёмный графитовый металл с нормал-мапой)
+                    // Кованый центр и спицы дисков LB (титаново-графитовый сплав с чётким металлическим рельефом)
                     mat.hasTexture = false; mat.textureId = whiteTexId
-                    mat.baseColor[0] = 0.18f; mat.baseColor[1] = 0.19f; mat.baseColor[2] = 0.22f
-                    mat.metallic = 0.82f; mat.roughness = 0.24f; mat.clearcoat = 0.28f
+                    mat.baseColor[0] = 0.26f; mat.baseColor[1] = 0.28f; mat.baseColor[2] = 0.32f
+                    mat.metallic = 0.90f; mat.roughness = 0.19f; mat.clearcoat = 0.35f; mat.clearcoatRoughness = 0.05f
                     mat.materialClass = 4
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "rimb" -> {
                     // Центральный колпачок/наклейка диска с альфа-вырезом
                     mat.baseColor[0] = 1.0f; mat.baseColor[1] = 1.0f; mat.baseColor[2] = 1.0f
-                    mat.metallic = 0.72f; mat.roughness = 0.26f; mat.clearcoat = 0.35f
+                    mat.metallic = 0.78f; mat.roughness = 0.22f; mat.clearcoat = 0.40f
                     mat.alphaMode = AlphaMode.MASK; mat.alphaCutoff = 0.35f; mat.ignoreTextureAlpha = false
                     mat.materialClass = 4
                 }
                 lower == "phong4" -> {
-                    // Суппорты Brembo (насыщенный красный глянец под лаком + нормал-мапа и AO из GLB)
-                    mat.baseColor[0] = 1.45f; mat.baseColor[1] = 0.20f; mat.baseColor[2] = 0.16f
-                    mat.metallic = 0.45f; mat.roughness = 0.24f; mat.clearcoat = 0.85f; mat.clearcoatRoughness = 0.06f
-                    mat.occlusionStrength = 0.45f
+                    // Суппорты Brembo (яркий гоночный красный глянец под лаком + нормал-мапа и AO из GLB)
+                    mat.baseColor[0] = 1.65f; mat.baseColor[1] = 0.16f; mat.baseColor[2] = 0.12f
+                    mat.metallic = 0.48f; mat.roughness = 0.20f; mat.clearcoat = 0.94f; mat.clearcoatRoughness = 0.045f
+                    mat.occlusionStrength = 0.42f
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower.contains("calliperscalliperba") -> {

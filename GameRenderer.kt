@@ -241,7 +241,15 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
         car.applyCarSpec(spec)
         sound.setCar(spec.id)
         exhaustFlame.setExhaustTip(spec.exhaustTipX, spec.exhaustTipY, spec.exhaustTipZ)
-        orbitalCamera.setVehicleFraming(spec.chaseCamDist, spec.garageCamDist, spec.wheelCamFocusZ)
+        orbitalCamera.setVehicleFraming(
+            chaseDist = spec.chaseCamDist,
+            garageDist = spec.garageCamDist,
+            wheelZ = spec.wheelCamFocusZ,
+            eyeLocalX = spec.fpvEyeX,
+            eyeLocalY = spec.fpvEyeY,
+            eyeLocalZ = spec.fpvEyeZ,
+            eyePitchDeg = spec.fpvPitchDeg
+        )
 
         carAssembly = try {
             loadError = null
@@ -2243,7 +2251,12 @@ void main() {
             )
             GLES30.glUniform1f(mAlphaCutoff, mat.alphaCutoff)
             GLES30.glUniform3f(mBaseColor, mat.baseColor[0], mat.baseColor[1], mat.baseColor[2])
-            GLES30.glUniform1f(mOpacity, mat.opacity)
+            val effOpacity = if (orbitalCamera.isFirstPerson && mat.materialClass == 2 && mat.alphaMode == AlphaMode.BLEND && mat.transparentLayer == 0) {
+                min(mat.opacity, 0.10f)
+            } else {
+                mat.opacity
+            }
+            GLES30.glUniform1f(mOpacity, effOpacity)
             GLES30.glUniform1f(mMetallic, mat.metallic)
             GLES30.glUniform1f(mRoughness, mat.roughness)
             GLES30.glUniform1f(mClearcoat, mat.clearcoat)
@@ -2512,7 +2525,8 @@ void main() {
         val ty = orbitalCamera.lookY
         val tz = orbitalCamera.lookZ
         val fov = orbitalCamera.fovDeg
-        Matrix.perspectiveM(proj, 0, fov, aspect, 0.35f, 980f)
+        val nearPlane = if (orbitalCamera.isFirstPerson) 0.08f else 0.35f
+        Matrix.perspectiveM(proj, 0, fov, aspect, nearPlane, 980f)
         Matrix.setLookAtM(view, 0, ex, ey, ez, tx, ty, tz, 0f, 1f, 0f)
         Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
         frustum.extractFromVP(vp)
@@ -2570,6 +2584,9 @@ void main() {
             // 3. Постепенно исчезающие мягкие следы шин и контактная тень под автомобилем с точными пятнами 4 колёс
             val wFl = car.physics.wheels[WheelId.FL.index].config
             val wRl = car.physics.wheels[WheelId.RL.index].config
+            val shSpc = selectedCar
+            val shScaleX = if (shSpc.id == CarId.DODGE_CHALLENGER) 1.14f else 1.0f
+            val shScaleZ = if (shSpc.id == CarId.DODGE_CHALLENGER) 1.12f else 1.0f
             driftEffects.drawGroundOverlays(
                 vp = vp,
                 carX = car.x,
@@ -2582,7 +2599,9 @@ void main() {
                 wheelFrontX = kotlin.math.abs(wFl.mountX),
                 wheelFrontZ = wFl.mountZ,
                 wheelRearX = kotlin.math.abs(wRl.mountX),
-                wheelRearZ = wRl.mountZ
+                wheelRearZ = wRl.mountZ,
+                bodyScaleX = shScaleX,
+                bodyScaleZ = shScaleZ
             )
         }
 

@@ -38,6 +38,10 @@ data class CarSpec(
     val chaseCamDist: Float,
     val garageCamDist: Float,
     val wheelCamFocusZ: Float,
+    val fpvEyeX: Float,
+    val fpvEyeY: Float,
+    val fpvEyeZ: Float,
+    val fpvPitchDeg: Float,
     val physicsProfile: VehiclePhysicsProfile
 )
 
@@ -75,6 +79,10 @@ object CarCatalog {
         chaseCamDist = 6.55f,
         garageCamDist = 5.45f,
         wheelCamFocusZ = 1.34f,
+        fpvEyeX = 0.00f,
+        fpvEyeY = 1.18f,
+        fpvEyeZ = 0.44f,
+        fpvPitchDeg = -2.5f,
         physicsProfile = VehiclePhysicsProfiles.SKYLINE_R34
     )
 
@@ -109,19 +117,23 @@ object CarCatalog {
         chaseCamDist = 6.40f,
         garageCamDist = 5.30f,
         wheelCamFocusZ = 1.26f,
+        fpvEyeX = 0.34f,
+        fpvEyeY = 0.99f,
+        fpvEyeZ = -0.02f,
+        fpvPitchDeg = -2.2f,
         physicsProfile = VehiclePhysicsProfiles.TOYOTA_SUPRA_MK4_RZ
     )
 
     val DODGE_CHALLENGER = CarSpec(
         id = CarId.DODGE_CHALLENGER,
         displayName = "DODGE CHALLENGER LB★PERFORMANCE",
-        subtitle = "Widebody • 6.2L HEMI V8 Supercharged",
-        engineSpec = "6.2L HEMI V8 Supercharged",
+        subtitle = "PRO DRIFT SPEC • 2-Way LSD • Angle Kit 64°",
+        engineSpec = "6.2L HEMI V8 Supercharged Drift",
         year = 2015,
-        driveLabel = "RWD MUSCLE",
-        powerHp = 707,
-        torqueNm = 881,
-        weightKg = 1780,
+        driveLabel = "RWD PRO DRIFT",
+        powerHp = 850,
+        torqueNm = 950,
+        weightKg = 1590,
         assetPaths = arrayOf(
             "2015_dodge_challenger_lbperformance.glb",
             "models/2015_dodge_challenger_lbperformance.glb"
@@ -143,6 +155,10 @@ object CarCatalog {
         chaseCamDist = 6.95f,
         garageCamDist = 5.85f,
         wheelCamFocusZ = 1.47f,
+        fpvEyeX = 0.40f,
+        fpvEyeY = 1.13f,
+        fpvEyeZ = 0.08f,
+        fpvPitchDeg = -2.4f,
         physicsProfile = VehiclePhysicsProfiles.DODGE_CHALLENGER_LB
     )
 

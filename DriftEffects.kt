@@ -69,6 +69,7 @@ class DriftEffects {
     private var uShadowRide = 0
     private var uShadowWheelF = 0
     private var uShadowWheelR = 0
+    private var uShadowBodyScale = 0
 
     private var smokeVao = 0
     private var smokeVbo = 0
@@ -309,6 +310,7 @@ uniform mat4 uVP;
 uniform vec3 uPos;
 uniform float uYaw;
 uniform float uRide;
+uniform vec2 uBodyScale;
 layout(location = 0) in vec2 aLocal;
 layout(location = 1) in vec2 aUv;
 out vec2 vUv;
@@ -317,9 +319,9 @@ out float vRideAtt;
 void main() {
     float s = sin(uYaw);
     float c = cos(uYaw);
-    // Лёгкое расширение мягкой полутени при подъёме подвески и точное смещение вдоль ночного ключевого света
+    // Масштабируем контактную тень под реальную ширину и длину кузова (R34 / Supra / Widebody Challenger)
     float spread = 1.0 + clamp(uRide, -0.04, 0.10) * 0.45;
-    vec2 loc = aLocal * spread;
+    vec2 loc = aLocal * uBodyScale * spread;
     vec3 w = vec3(
         uPos.x + loc.x * c + loc.y * s + 0.05,
         0.011,
@@ -352,13 +354,13 @@ void main() {
     float tireR = exp(-dot(dr, dr) * 3.1) * 0.84;
     float tirePatch = max(tireF, tireR);
 
-    // Мягкая тень под порогами и диффузором между осями
+    // Плотная тень под порогами, широкими арками и диффузором между осями + чёткие пятна 4 шин
     float halfTrack = mix(uWheelR.x, uWheelF.x, clamp((p.y - uWheelR.y) / max(uWheelF.y - uWheelR.y, 0.5), 0.0, 1.0));
-    float dxSill = max(abs(p.x) - (halfTrack - 0.04), 0.0) / 0.24;
-    float dzBody = max(abs(p.y) - (uWheelF.y + 0.52), 0.0) / 0.42;
-    float sillAo = exp(-(dxSill * dxSill + dzBody * dzBody) * 2.8) * 0.52;
+    float dxSill = max(abs(p.x) - (halfTrack + 0.02), 0.0) / 0.22;
+    float dzBody = max(abs(p.y) - (uWheelF.y + 0.62), 0.0) / 0.38;
+    float sillAo = exp(-(dxSill * dxSill + dzBody * dzBody) * 3.0) * 0.62;
 
-    float combined = 1.0 - (1.0 - texA * 0.88) * (1.0 - tirePatch) * (1.0 - sillAo);
+    float combined = 1.0 - (1.0 - texA * 0.90) * (1.0 - tirePatch) * (1.0 - sillAo);
     float a = clamp(combined * vRideAtt, 0.0, 0.96);
     if (a < 0.008) discard;
     outColor = vec4(0.002, 0.003, 0.005, a);
@@ -421,6 +423,7 @@ void main() {
         uShadowRide = GLES30.glGetUniformLocation(shadowProg, "uRide")
         uShadowWheelF = GLES30.glGetUniformLocation(shadowProg, "uWheelF")
         uShadowWheelR = GLES30.glGetUniformLocation(shadowProg, "uWheelR")
+        uShadowBodyScale = GLES30.glGetUniformLocation(shadowProg, "uBodyScale")
 
         val vaos = IntArray(3)
         GLES30.glGenVertexArrays(3, vaos, 0)
@@ -836,7 +839,9 @@ void main() {
         wheelFrontX: Float = 0.82f,
         wheelFrontZ: Float = 1.34f,
         wheelRearX: Float = 0.81f,
-        wheelRearZ: Float = -1.34f
+        wheelRearZ: Float = -1.34f,
+        bodyScaleX: Float = 1.0f,
+        bodyScaleZ: Float = 1.0f
     ) {
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
@@ -880,6 +885,7 @@ void main() {
         GLES30.glUniform1f(uShadowRide, carY)
         GLES30.glUniform2f(uShadowWheelF, wheelFrontX, wheelFrontZ)
         GLES30.glUniform2f(uShadowWheelR, wheelRearX, wheelRearZ)
+        GLES30.glUniform2f(uShadowBodyScale, bodyScaleX, bodyScaleZ)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowTexId)
         GLES30.glUniform1i(uShadowTex, 0)

@@ -9,6 +9,7 @@ import kotlin.math.sqrt
 
 enum class CameraMode(val label: String) {
     CHASE("DRV"),
+    FIRST_PERSON("1-Е"),
     ORBIT("360°"),
     PRESET_REAR("ЗАД"),
     PRESET_FRONT("ПЕРЕД"),
@@ -51,6 +52,17 @@ class OrbitalCamera {
     @Volatile private var baseChaseDist: Float = 6.55f
     @Volatile private var garageBaseDist: Float = 5.45f
     @Volatile private var wheelFocusZ: Float = 1.34f
+    @Volatile private var fpvEyeX: Float = 0.00f
+    @Volatile private var fpvEyeY: Float = 1.18f
+    @Volatile private var fpvEyeZ: Float = 0.44f
+    @Volatile private var fpvPitchRad: Float = -0.044f
+    @Volatile private var fpvUserYaw: Float = 0f
+    @Volatile private var fpvUserPitch: Float = 0f
+    @Volatile private var fpvLookPause: Float = 0f
+    private var smoothFpvDriftYaw: Float = 0f
+    private var smoothFpvUserYaw: Float = 0f
+    private var smoothFpvUserPitch: Float = 0f
+    private var smoothFpvHeadSway: Float = 0f
     @Volatile private var garageUserPause: Float = 0f
 
     var eyeX: Float = 0f; private set
@@ -63,13 +75,26 @@ class OrbitalCamera {
 
     private val projBuf = FloatArray(5)
 
-    val isDrivingMode: Boolean get() = mode == CameraMode.CHASE
+    val isDrivingMode: Boolean get() = mode == CameraMode.CHASE || mode == CameraMode.FIRST_PERSON
+    val isFirstPerson: Boolean get() = mode == CameraMode.FIRST_PERSON
     val isGarageMode: Boolean get() = mode == CameraMode.GARAGE
 
-    fun setVehicleFraming(chaseDist: Float, garageDist: Float, wheelZ: Float) {
+    fun setVehicleFraming(
+        chaseDist: Float,
+        garageDist: Float,
+        wheelZ: Float,
+        eyeLocalX: Float = 0f,
+        eyeLocalY: Float = 1.18f,
+        eyeLocalZ: Float = 0.44f,
+        eyePitchDeg: Float = -2.5f
+    ) {
         baseChaseDist = chaseDist
         garageBaseDist = garageDist
         wheelFocusZ = wheelZ
+        fpvEyeX = eyeLocalX
+        fpvEyeY = eyeLocalY
+        fpvEyeZ = eyeLocalZ
+        fpvPitchRad = Math.toRadians(eyePitchDeg.toDouble()).toFloat()
         if (mode == CameraMode.GARAGE) {
             targetDist = garageDist
         } else if (mode == CameraMode.CHASE) {
@@ -110,7 +135,8 @@ class OrbitalCamera {
 
     fun cyclePreset(): CameraMode {
         val next = when (mode) {
-            CameraMode.CHASE, CameraMode.ORBIT -> CameraMode.PRESET_REAR
+            CameraMode.CHASE, CameraMode.ORBIT -> CameraMode.FIRST_PERSON
+            CameraMode.FIRST_PERSON -> CameraMode.PRESET_REAR
             CameraMode.PRESET_REAR -> CameraMode.PRESET_FRONT
             CameraMode.PRESET_FRONT -> CameraMode.PRESET_LEFT
             CameraMode.PRESET_LEFT -> CameraMode.PRESET_RIGHT
@@ -129,6 +155,15 @@ class OrbitalCamera {
             CameraMode.CHASE -> {
                 targetYawRel = 0f; targetPitch = 0.24f; targetDist = baseChaseDist
                 targetLookX = 0f; targetLookY = 0.85f; targetLookZ = 0f
+            }
+            CameraMode.FIRST_PERSON -> {
+                fpvUserYaw = 0f
+                fpvUserPitch = 0f
+                fpvLookPause = 0f
+                smoothFpvUserYaw = 0f
+                smoothFpvUserPitch = 0f
+                smoothFpvDriftYaw = 0f
+                smoothFpvHeadSway = 0f
             }
             CameraMode.PRESET_REAR -> {
                 targetYawRel = 0f; targetPitch = 0.20f; targetDist = 5.65f
@@ -160,6 +195,13 @@ class OrbitalCamera {
 
     fun onOrbitDrag(dxPx: Float, dyPx: Float, screenMinDim: Float) {
         val norm = max(320f, screenMinDim)
+        if (mode == CameraMode.FIRST_PERSON) {
+            // Свайп в виде от 1 лица поворачивает голову водителя (осмотр вбок при дрифте) с автовозвратом
+            fpvUserYaw = (fpvUserYaw - (dxPx / norm) * 2.6f).coerceIn(-1.15f, 1.15f)
+            fpvUserPitch = (fpvUserPitch - (dyPx / norm) * 1.4f).coerceIn(-0.24f, 0.22f)
+            fpvLookPause = 1.6f
+            return
+        }
         if (mode == CameraMode.CHASE) {
             mode = CameraMode.ORBIT
             targetYawRel = 0f
@@ -181,6 +223,7 @@ class OrbitalCamera {
     }
 
     fun onOrbitPinch(deltaDistPx: Float, screenMinDim: Float) {
+        if (mode == CameraMode.FIRST_PERSON) return
         val norm = max(320f, screenMinDim)
         if (mode == CameraMode.CHASE) {
             mode = CameraMode.ORBIT
@@ -232,6 +275,67 @@ class OrbitalCamera {
             lookY = 0.96f + speedShake * 0.5f
             lookZ = car.z + cfz * 5.8f
             fovDeg = 56f + min(car.speed * 0.28f, 18f)
+        } else if (mode == CameraMode.FIRST_PERSON) {
+            // Вид от 1 лица (салон/кокпит): точная привязка к месту водителя, естественный поворот взгляда в занос (Drift Neck FX)
+            // и мягкая стабилизация горизонта при кренах подвески
+            if (fpvLookPause > 0f) {
+                fpvLookPause = max(0f, fpvLookPause - dt)
+            } else {
+                val rec = min(1f, dt * 4.5f)
+                fpvUserYaw += (0f - fpvUserYaw) * rec
+                fpvUserPitch += (0f - fpvUserPitch) * rec
+            }
+            smoothFpvUserYaw += (fpvUserYaw - smoothFpvUserYaw) * min(1f, dt * 11f)
+            smoothFpvUserPitch += (fpvUserPitch - smoothFpvUserPitch) * min(1f, dt * 11f)
+
+            val targetDriftYaw = if (car.forwardSpeed > 3.5f) {
+                val velH = atan2(car.vx, car.vz)
+                val diff = atan2(sin(velH - car.h), cos(velH - car.h))
+                (diff * 0.42f).coerceIn(-0.48f, 0.48f)
+            } else 0f
+            smoothFpvDriftYaw += (targetDriftYaw - smoothFpvDriftYaw) * min(1f, dt * 6.5f)
+
+            val targetSway = (-car.physics.lateralSpeed * 0.0038f).coerceIn(-0.045f, 0.045f)
+            smoothFpvHeadSway += (targetSway - smoothFpvHeadSway) * min(1f, dt * 7.0f)
+
+            val speedNorm = ((car.speed - 18f) / 42f).coerceIn(0f, 1f)
+            val vib = if (quality.speedFx && car.speed > 26f) {
+                sin(elapsed * 46f) * 0.0035f * speedNorm
+            } else 0f
+
+            val yaw = car.h
+            val pitch = car.physics.pitch * 0.55f
+            val roll = car.physics.roll * 0.55f
+            val cy = cos(yaw); val sy = sin(yaw)
+            val cp = cos(pitch); val sp = sin(pitch)
+            val cr = cos(roll); val sr = sin(roll)
+
+            // Локальная точка глаз водителя -> мировые координаты (Ry(yaw) * Rx(pitch) * Rz(roll))
+            val lx0 = fpvEyeX + smoothFpvHeadSway
+            val ly0 = fpvEyeY + vib
+            val lz0 = fpvEyeZ
+            // Rz(roll)
+            val x1 = lx0 * cr - ly0 * sr
+            val y1 = lx0 * sr + ly0 * cr
+            val z1 = lz0
+            // Rx(pitch)
+            val x2 = x1
+            val y2 = y1 * cp - z1 * sp
+            val z2 = y1 * sp + z1 * cp
+            // Ry(yaw) + translation
+            eyeX = car.x + x2 * cy + z2 * sy
+            eyeY = car.y + y2
+            eyeZ = car.z - x2 * sy + z2 * cy
+
+            val lookYaw = yaw + smoothFpvDriftYaw + smoothFpvUserYaw
+            val lookPitch = fpvPitchRad - pitch * 0.70f + smoothFpvUserPitch
+            val clp = cos(lookPitch)
+            val slp = sin(lookPitch)
+            val lookDist = 18.0f
+            lookX = eyeX + sin(lookYaw) * clp * lookDist
+            lookY = eyeY + slp * lookDist
+            lookZ = eyeZ + cos(lookYaw) * clp * lookDist
+            fovDeg = 68f + min(car.speed * 0.16f, 10f)
         } else {
             if (mode == CameraMode.GARAGE) {
                 if (garageUserPause > 0f) {

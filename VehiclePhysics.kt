@@ -224,7 +224,10 @@ data class VehiclePhysicsProfile(
     val rollingDragCoeff: Float,
 
     // Индивидуальные настройки руля, шин и демпфирования
-    val handling: HandlingConfig
+    val handling: HandlingConfig,
+    // Опциональные индивидуальные параметры про-дрифта (по умолчанию = эталон R34/Supra без изменений!)
+    val throttleDriftTrigger: Float = 0f,
+    val steerCenterSoftness: Float = 0.30f
 )
 
 object VehiclePhysicsProfiles {
@@ -425,127 +428,131 @@ object VehiclePhysicsProfiles {
     )
 
     /**
-     * Индивидуальный физический профиль Dodge Challenger LB★PERFORMANCE (6.2L HEMI V8 Supercharged):
-     * - Тяжёлое широкофюзеляжное RWD-купе (1780 кг, база 2.941 м, развесовка 54/46, ровная посадка без провалов)
-     * - Мгновенная паровозная тяга механического компрессора с самых низов (0% турболага, полка момента до 6450 об/мин)
-     * - Уверенная длиннобазовая стабильность в широких дугах и плавные предсказуемые перекладки дрифта
+     * Профессиональный соревновательный профиль Dodge Challenger LB★PERFORMANCE — DRIFT SPEC:
+     * - Облегчённое каркасное шасси (1590 кг, развесовка 53/47, ЦТ 0.410 м) с жёсткими койловерами и передним ARB
+     * - Компрессорный 6.2L HEMI V8 Drift (850 л.с. / 950 Нм, отсечка 6850 об/мин) + короткий дрифтовый ряд КПП (FD 3.55)
+     * - Спортивный 2-way блокируемый LSD (480 Нм/рад под газом, 380 на сбросе) без внезапного snap-grip
+     * - Увеличенный выворот Angle Kit до 64° (контрруление 62°), сильный самовозврат кастера (0.90) и мягкий центр руля
+     * - Уверенная инициация заноса прямо газом (throttleDriftTrigger = 0.95), длинные стабильные углы до 52-55° и быстрые перекладки
      */
     val DODGE_CHALLENGER_LB = VehiclePhysicsProfile(
         id = CarId.DODGE_CHALLENGER,
-        mass = 1780f,
-        cgHeight = 0.445f,
-        cgLocalZ = 0.118f, // 54% перед / 46% зад на базе 2.941 м
+        mass = 1590f,
+        cgHeight = 0.410f,
+        cgLocalZ = 0.088f, // 53% перед / 47% зад на базе 2.941 м
         wheelbaseM = 2.941f,
-        inertiaPitch = 2850f,
-        inertiaYaw = 2780f,
-        inertiaRoll = 660f,
-        wheelInertia = 1.68f,
-        maxTravel = 0.160f,
-        frontSpringStiffness = 55200f,
-        rearSpringStiffness = 47000f, // 55200 / 47000 = 1.174 == 54/46 -> идеально ровная посадка
-        frontDamperCompression = 5400f,
-        frontDamperRebound = 6200f,
-        rearDamperCompression = 4700f,
-        rearDamperRebound = 5400f,
-        frontAntiRoll = 22800f,
-        rearAntiRoll = 17400f,
-        frontBrakeBias = 0.69f,
-        maxBrakeTorque = 6650f,
-        gearRatios = floatArrayOf(3.560f, 2.240f, 1.580f, 1.240f, 0.980f, 0.760f),
-        reverseGearRatio = 3.220f,
-        finalDrive = 3.090f,
-        drivetrainEfficiency = 0.87f,
-        idleRpm = 720f,
-        maxRpm = 6600f,
-        redlineRpm = 6450f,
-        upShiftRpm = 5900f,
-        upShiftDriftRpm = 6100f,
-        downShiftRpm = 2150f,
-        downShiftDriftRpm = 2050f,
-        rpmResponseRate = 13.4f,
-        engineBrakeBase = 62f,
+        inertiaPitch = 2460f,
+        inertiaYaw = 2380f,
+        inertiaRoll = 560f,
+        wheelInertia = 1.48f,
+        maxTravel = 0.150f,
+        frontSpringStiffness = 59500f,
+        rearSpringStiffness = 52800f, // 59500 / 52800 = 1.1269 == 53/47 -> точная ровная посадка 69.5 мм
+        frontDamperCompression = 5900f,
+        frontDamperRebound = 6800f,
+        rearDamperCompression = 5100f,
+        rearDamperRebound = 5900f,
+        frontAntiRoll = 28500f,
+        rearAntiRoll = 16500f,
+        frontBrakeBias = 0.72f,
+        maxBrakeTorque = 6800f,
+        gearRatios = floatArrayOf(3.420f, 2.280f, 1.720f, 1.340f, 1.060f, 0.840f),
+        reverseGearRatio = 3.250f,
+        finalDrive = 3.550f,
+        drivetrainEfficiency = 0.89f,
+        idleRpm = 760f,
+        maxRpm = 7000f,
+        redlineRpm = 6850f,
+        upShiftRpm = 6250f,
+        upShiftDriftRpm = 6550f,
+        downShiftRpm = 2450f,
+        downShiftDriftRpm = 2250f,
+        rpmResponseRate = 18.5f,
+        engineBrakeBase = 74f,
         engineTorqueMode = EngineTorqueMode.CHALLENGER_HEMI_V8,
-        naBaseTorqueMin = 420f,
-        naBaseTorqueSpan = 130f,
-        boostPeakTorque = 240f,
-        turboSpoolLowRate = 14.0f,
-        turboSpoolHighRate = 18.0f,
-        turboDecayRate = 14.0f,
-        torsenTorqueBias = 0.62f,
-        lsdLockUnderPower = 310f,
-        lsdLockCoast = 165f,
-        tcsSlipBase = 0.14f,
-        tcsMaxCut = 0.78f,
-        driftDriveBoost = 0.22f,
-        handbrakeYawTorque = 2950f,
-        driftGasYawTorque = 2780f,
-        sweetEndStartDeg = 24.0f,
-        sweetEndFullDeg = 35.0f,
-        spinProtStartDeg = 34.0f,
-        spinProtFullDeg = 52.0f,
-        spinProtYawDamp = 4150f,
-        spinProtRestoreDeg = 42.0f,
-        spinProtRestoreTorque = 3450f,
-        whipDampTorque = 2050f,
-        aeroDragCoeff = 0.36f,
-        rollingDragCoeff = 15.5f,
+        naBaseTorqueMin = 470f,
+        naBaseTorqueSpan = 165f,
+        boostPeakTorque = 315f,
+        turboSpoolLowRate = 16.0f,
+        turboSpoolHighRate = 22.0f,
+        turboDecayRate = 13.0f,
+        torsenTorqueBias = 0.25f, // 2-way жёсткий дисковый LSD: почти симметричная тяга 50/50 на оба задних колеса
+        lsdLockUnderPower = 480f,
+        lsdLockCoast = 380f,
+        tcsSlipBase = 0.36f,      // Дрифт-настройка без удушения задних колёс на газе
+        tcsMaxCut = 0.08f,
+        driftDriveBoost = 0.28f,
+        handbrakeYawTorque = 3150f,
+        driftGasYawTorque = 2850f,
+        sweetEndStartDeg = 32.0f,
+        sweetEndFullDeg = 46.0f,
+        spinProtStartDeg = 46.0f,
+        spinProtFullDeg = 64.0f,
+        spinProtYawDamp = 3900f,
+        spinProtRestoreDeg = 54.0f,
+        spinProtRestoreTorque = 3350f,
+        whipDampTorque = 1850f,
+        aeroDragCoeff = 0.35f,
+        rollingDragCoeff = 14.0f,
         handling = HandlingConfig(
-            maxSteerLowSpeedDeg = 38.5f,
-            steerSpeedLinear = 0.100f,
-            steerSpeedQuad = 0.00136f,
-            minSteerHighSpeedDeg = 4.2f,
-            steerTurnRateLow = 10.8f,
-            steerTurnRateHigh = 7.4f,
-            steerReturnRateLow = 11.4f,
-            steerReturnRateHigh = 9.2f,
-            driftTurnInBonusDeg = 6.5f,
-            driftCountersteerMaxDeg = 52.0f,
-            driftCountersteerMarginDeg = 9.5f,
-            steerLockDeg = 54.0f,
-            casterSelfAlignGain = 0.78f,
-            casterOverAngleBonus = 0.26f,
-            casterMaxDeg = 44.0f,
+            maxSteerLowSpeedDeg = 46.0f,
+            steerSpeedLinear = 0.095f,
+            steerSpeedQuad = 0.00125f,
+            minSteerHighSpeedDeg = 5.0f,
+            steerTurnRateLow = 12.2f,
+            steerTurnRateHigh = 8.4f,
+            steerReturnRateLow = 13.8f,
+            steerReturnRateHigh = 11.2f,
+            driftTurnInBonusDeg = 9.5f,
+            driftCountersteerMaxDeg = 62.0f,
+            driftCountersteerMarginDeg = 13.5f,
+            steerLockDeg = 64.0f,
+            casterSelfAlignGain = 0.90f,
+            casterOverAngleBonus = 0.30f,
+            casterMaxDeg = 54.0f,
 
-            throttleEngageRate = 8.8f,
-            throttleReleaseRate = 5.2f,
-            handbrakeMaxTorque = 2650f,
-            handbrakeEngageRate = 4.8f,
-            handbrakeReleaseRate = 5.8f,
-            handbrakeMinSpeed = 4.0f,
-            driftEnterRate = 2.05f,
-            driftSustainRate = 3.05f,
-            driftRecoverySlowRate = 0.62f,
-            driftRecoveryFastRate = 1.32f,
-            driftSustainMinAngleDeg = 5.0f,
-            driftGraceDuration = 0.64f,
-            driftFinalRecLowRate = 1.20f,
-            driftFinalRecHighRate = 0.76f,
+            throttleEngageRate = 12.5f,
+            throttleReleaseRate = 5.8f,
+            handbrakeMaxTorque = 2850f,
+            handbrakeEngageRate = 5.8f,
+            handbrakeReleaseRate = 6.6f,
+            handbrakeMinSpeed = 3.5f,
+            driftEnterRate = 2.65f,
+            driftSustainRate = 3.55f,
+            driftRecoverySlowRate = 0.36f,
+            driftRecoveryFastRate = 0.88f,
+            driftSustainMinAngleDeg = 4.2f,
+            driftGraceDuration = 0.90f,
+            driftFinalRecLowRate = 0.92f,
+            driftFinalRecHighRate = 0.56f,
 
-            frontMuLong = 1.28f,
-            frontMuLat = 1.22f,
-            frontBLat = 8.4f,
-            frontDriftMuBonus = 0.09f,
+            frontMuLong = 1.38f,
+            frontMuLat = 1.36f,
+            frontBLat = 9.2f,
+            frontDriftMuBonus = 0.14f,
 
-            rearMuLong = 1.30f,
-            rearMuLat = 1.48f,
-            rearBLat = 9.0f,
-            rearHandbrakeMuLongDrop = 0.18f,
-            rearHandbrakeMuLatDrop = 0.37f,
-            rearDriftMuLatDrop = 0.38f,
-            rearMinMuLat = 0.92f,
-            rearDriftBLatDrop = 3.0f,
-            rearOverAngleCatch = 0.21f,
-            rearCatchStartDeg = 34.0f,
-            rearCatchEndDeg = 49.0f,
+            rearMuLong = 1.24f,
+            rearMuLat = 1.36f,
+            rearBLat = 8.2f,
+            rearHandbrakeMuLongDrop = 0.22f,
+            rearHandbrakeMuLatDrop = 0.38f,
+            rearDriftMuLatDrop = 0.36f,
+            rearMinMuLat = 0.86f,
+            rearDriftBLatDrop = 3.4f,
+            rearOverAngleCatch = 0.24f,
+            rearCatchStartDeg = 44.0f,
+            rearCatchEndDeg = 60.0f,
 
-            gripYawDamping = 440f,
-            driftYawDamping = 1180f,
-            handbrakeYawDamping = 740f,
-            speedYawDampingGain = 10.4f,
-            maxSpeedYawDamping = 490f,
-            countersteerExtraYawDamp = 52f,
-            straightCenterYawDamp = 640f
-        )
+            gripYawDamping = 420f,
+            driftYawDamping = 1040f,
+            handbrakeYawDamping = 650f,
+            speedYawDampingGain = 9.6f,
+            maxSpeedYawDamping = 460f,
+            countersteerExtraYawDamp = 58f,
+            straightCenterYawDamp = 620f
+        ),
+        throttleDriftTrigger = 0.95f,
+        steerCenterSoftness = 0.48f
     )
 }
 
@@ -1103,7 +1110,8 @@ class VehiclePhysics(
             steerInput = 0f
         }
         val steerAbs = abs(steerInput)
-        val shapedSteer = sign(steerInput) * (0.70f * steerAbs + 0.30f * steerAbs * steerAbs)
+        val centerSoft = p.steerCenterSoftness
+        val shapedSteer = sign(steerInput) * ((1f - centerSoft) * steerAbs + centerSoft * steerAbs * steerAbs)
 
         // === 3. ИНИЦИАЦИЯ, УДЕРЖАНИЕ И ПЛАВНЫЙ ВЫХОД ИЗ ДРИФТА (включая BRK+DRIFT и перекладки) ===
         val hbActive = drift && sp > 1.5f
@@ -1120,11 +1128,34 @@ class VehiclePhysics(
         val yawFactor = min(1f, abs(yawRate) / 0.70f)
         val steerOrSlide = max(abs(steerInput), max(latFactor, yawFactor * 0.85f))
 
+        val rearWheelSpin = max(wheels[WheelId.RL.index].slipRatio, wheels[WheelId.RR.index].slipRatio)
+        val gasDriftInit = p.throttleDriftTrigger > 0.01f &&
+            !hbActive &&
+            !serviceBrakeActive &&
+            !reversingActive &&
+            throttleInput > 0.42f &&
+            sp > 5.0f &&
+            ((abs(steerInput) > 0.16f && (rearWheelSpin > 0.09f || absDriftDeg > 3.8f)) ||
+                (absDriftDeg > 7.5f && throttleInput > 0.50f))
+
         if (hbActive && sp > handling.handbrakeMinSpeed) {
             val entryTarget = min(1f, handbrakeBlend * speedFactor * (0.40f + 0.60f * steerOrSlide))
             driftBlend += (max(driftBlend, entryTarget) - driftBlend) * min(1f, dt * 5.5f)
             driftBlend = min(1f, driftBlend + dt * handling.driftEnterRate * speedFactor * (0.35f + 0.65f * steerOrSlide))
             driftGraceTimer = handling.driftGraceDuration
+        } else if (gasDriftInit) {
+            // Профессиональная инициация и подхват дрифта прямо газом (активно только для Drift Spec профилей!)
+            val spinDemand = smoothstep(0.08f, 0.34f, rearWheelSpin)
+            val angleDemand = smoothstep(3.5f, 18.0f, absDriftDeg)
+            val steerDemand = abs(steerInput) * smoothstep(5.0f, 14.0f, sp)
+            val gasTarget = (p.throttleDriftTrigger * throttleInput *
+                (0.42f + 0.58f * max(steerDemand, max(spinDemand, angleDemand)))).coerceIn(0f, 0.96f)
+            if (gasTarget > driftBlend) {
+                driftBlend += (gasTarget - driftBlend) * min(1f, dt * handling.driftEnterRate * 1.45f)
+            } else {
+                driftBlend += (gasTarget - driftBlend) * min(1f, dt * handling.driftSustainRate * 0.45f)
+            }
+            driftGraceTimer = max(driftGraceTimer, handling.driftGraceDuration * 0.72f)
         } else {
             if (driftGraceTimer > 0f) {
                 driftGraceTimer = max(0f, driftGraceTimer - dt)
@@ -1444,6 +1475,10 @@ class VehiclePhysics(
                 else -> 1.0f
             }
             torqueYaw += driftSign * throttleInput * driftSmooth * sweetBand * csReduce * p.driftGasYawTorque
+        } else if (p.throttleDriftTrigger > 0.01f && gasDriftInit && abs(steerInput) > 0.18f && absDriftDeg < 14.0f) {
+            // Моментный срыв задней оси при резком открытии газа в поворот на Challenger Drift Spec
+            val kickWindow = (1f - smoothstep(5.0f, 14.0f, absDriftDeg)) * smoothstep(5.0f, 14.0f, sp)
+            torqueYaw += steerInput * throttleInput * kickWindow * p.throttleDriftTrigger * (p.driftGasYawTorque * 0.62f)
         }
 
         if (sp > 3.5f && driftSign != 0f && absDriftDeg > p.spinProtStartDeg && !hbActive) {
