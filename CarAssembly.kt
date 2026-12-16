@@ -238,15 +238,16 @@ class CarAssembly private constructor(
                 name = "r34_headlight_lens_clear",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.80f, 0.88f, 0.96f),
-                opacity = 0.24f,
-                metallic = 0.06f,
-                roughness = 0.05f,
-                clearcoat = 0.95f,
-                clearcoatRoughness = 0.04f,
+                baseColor = floatArrayOf(0.05f, 0.06f, 0.08f),
+                opacity = 0.16f,
+                metallic = 0.0f,
+                roughness = 0.035f,
+                clearcoat = 1.0f,
+                clearcoatRoughness = 0.035f,
                 alphaMode = AlphaMode.BLEND,
                 doubleSided = true,
                 ignoreTextureAlpha = true,
+                materialClass = 2,
                 transparentLayer = 1
             )
 
@@ -257,12 +258,14 @@ class CarAssembly private constructor(
                 hasTexture = detailsMat?.hasTexture ?: false,
                 baseColor = floatArrayOf(1.0f, 0.92f, 0.80f),
                 opacity = 1f,
-                metallic = 0.70f,
-                roughness = 0.24f,
-                clearcoat = 0.50f,
+                metallic = 0.78f,
+                roughness = 0.22f,
+                clearcoat = 0.65f,
+                clearcoatRoughness = 0.06f,
                 alphaMode = AlphaMode.OPAQUE,
                 doubleSided = true,
-                ignoreTextureAlpha = true
+                ignoreTextureAlpha = true,
+                materialClass = 4
             )
 
             val headlightCoreMat = MaterialRuntime(
@@ -271,12 +274,14 @@ class CarAssembly private constructor(
                 hasTexture = detailsMat?.hasTexture ?: false,
                 baseColor = floatArrayOf(0.95f, 0.97f, 1.0f),
                 opacity = 1f,
-                metallic = 0.72f,
-                roughness = 0.14f,
-                clearcoat = 0.85f,
+                metallic = 0.86f,
+                roughness = 0.10f,
+                clearcoat = 0.92f,
+                clearcoatRoughness = 0.04f,
                 alphaMode = AlphaMode.OPAQUE,
                 doubleSided = true,
-                ignoreTextureAlpha = true
+                ignoreTextureAlpha = true,
+                materialClass = 5
             )
 
             val rootNode = SceneNode("carRoot")
@@ -514,48 +519,55 @@ class CarAssembly private constructor(
             )
             when {
                 lower == "carpaint" -> {
-                    // Сохраняем фирменный цвет R34 + подключаем реальный ORM/AO из GLB и лак Clearcoat
-                    mat.baseColor[0] = 0.90f; mat.baseColor[1] = 0.90f; mat.baseColor[2] = 0.90f
-                    mat.metallic = 0.24f; mat.roughness = 0.20f; mat.clearcoat = 0.86f; mat.clearcoatRoughness = 0.07f
-                    mat.occlusionStrength = 0.42f
+                    // Двухслойный металлик Bayside Blue R34: бархатная металлическая база + зеркальный полиуретановый лак
+                    mat.baseColor[0] = 0.90f; mat.baseColor[1] = 0.90f; mat.baseColor[2] = 0.92f
+                    mat.metallic = 0.42f; mat.roughness = 0.28f; mat.clearcoat = 1.0f; mat.clearcoatRoughness = 0.042f
+                    mat.occlusionStrength = 0.50f
                     mat.isCarPaint = true
+                    mat.materialClass = 1
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "glass" -> {
                     mat.hasTexture = false; mat.textureId = whiteTexId
-                    mat.baseColor[0] = 0.010f; mat.baseColor[1] = 0.015f; mat.baseColor[2] = 0.026f
-                    mat.opacity = 0.68f; mat.metallic = 0.04f; mat.roughness = 0.045f; mat.clearcoat = 0.95f; mat.clearcoatRoughness = 0.045f
+                    mat.baseColor[0] = 0.007f; mat.baseColor[1] = 0.011f; mat.baseColor[2] = 0.018f
+                    mat.opacity = 0.60f; mat.metallic = 0.0f; mat.roughness = 0.035f; mat.clearcoat = 1.0f; mat.clearcoatRoughness = 0.035f
+                    mat.materialClass = 2
                     mat.alphaMode = AlphaMode.BLEND; mat.doubleSided = true; mat.ignoreTextureAlpha = true
                     mat.transparentLayer = 0
                 }
                 lower == "glow" -> {
-                    // Фонари R34: реальная карта roughness + реальная карта emissive из skyline_r34.glb
+                    // Фонари R34: реальная карта roughness + реальная карта emissive + оптический глянец
                     mat.baseColor[0] = 1.0f; mat.baseColor[1] = 1.0f; mat.baseColor[2] = 1.0f
-                    mat.opacity = 0.88f; mat.metallic = 0.14f; mat.roughness = 0.24f; mat.clearcoat = 0.78f; mat.clearcoatRoughness = 0.06f
+                    mat.opacity = 0.88f; mat.metallic = 0.10f; mat.roughness = 0.20f; mat.clearcoat = 0.92f; mat.clearcoatRoughness = 0.045f
                     mat.emissiveColor[0] = 0.52f; mat.emissiveColor[1] = 0.04f; mat.emissiveColor[2] = 0.02f
-                    mat.emissiveStrength = 1.0f; mat.alphaMode = AlphaMode.BLEND; mat.ignoreTextureAlpha = true
+                    mat.emissiveStrength = 1.0f; mat.materialClass = 5
+                    mat.alphaMode = AlphaMode.BLEND; mat.ignoreTextureAlpha = true
                     mat.transparentLayer = 2
                 }
                 lower == "material" -> {
-                    // Диски и металлические элементы: реальная карта metallic-roughness + AO + clearcoat из GLB
+                    // Диски и металлические элементы: реальная карта metallic-roughness + AO + чистые отражения металла
                     mat.baseColor[0] = 1.0f; mat.baseColor[1] = 1.0f; mat.baseColor[2] = 1.0f
-                    mat.metallic = 0.92f; mat.roughness = 0.24f
-                    mat.clearcoat = if (def.hasClearcoatExt) def.clearcoat * 0.55f else 0.38f
-                    mat.occlusionStrength = 0.55f
+                    mat.metallic = 0.94f; mat.roughness = 0.20f
+                    mat.clearcoat = if (def.hasClearcoatExt) def.clearcoat * 0.35f else 0.26f
+                    mat.clearcoatRoughness = 0.06f
+                    mat.occlusionStrength = 0.58f
+                    mat.materialClass = 4
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "tire" -> {
-                    mat.baseColor[0] = 0.46f; mat.baseColor[1] = 0.46f; mat.baseColor[2] = 0.46f
+                    // Настоящая матовая вулканизированная резина (низкий F0=0.022, без пластикового блеска)
+                    mat.baseColor[0] = 0.42f; mat.baseColor[1] = 0.42f; mat.baseColor[2] = 0.43f
                     mat.metallic = 0.0f; mat.roughness = 0.90f; mat.clearcoat = 0.0f
-                    mat.occlusionStrength = 0.45f
+                    mat.occlusionStrength = 0.52f
+                    mat.materialClass = 3
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "carbon" -> {
-                    // Карбон R34: реальная карта нормалей плетения (img[12]) + clearcoat из GLB!
+                    // Карбон R34: реальная карта нормалей плетения (img[12]) под глянцевым лаком
                     mat.baseColor[0] = 1.0f; mat.baseColor[1] = 1.0f; mat.baseColor[2] = 1.0f
-                    mat.metallic = 0.22f; mat.roughness = 0.32f
-                    mat.clearcoat = if (def.hasClearcoatExt) max(0.55f, def.clearcoat) else 0.62f
-                    mat.clearcoatRoughness = if (def.hasClearcoatExt) def.clearcoatRoughness.coerceAtLeast(0.05f) else 0.06f
+                    mat.metallic = 0.16f; mat.roughness = 0.32f
+                    mat.clearcoat = if (def.hasClearcoatExt) max(0.75f, def.clearcoat) else 0.80f
+                    mat.clearcoatRoughness = 0.05f
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "plate" -> {
@@ -631,49 +643,52 @@ class CarAssembly private constructor(
                 name = "supra_cabin_glass_clean",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.010f, 0.014f, 0.024f),
-                opacity = 0.74f,
-                metallic = 0.04f,
-                roughness = 0.05f,
-                clearcoat = 0.94f,
-                clearcoatRoughness = 0.045f,
+                baseColor = floatArrayOf(0.006f, 0.010f, 0.017f),
+                opacity = 0.64f,
+                metallic = 0.0f,
+                roughness = 0.035f,
+                clearcoat = 1.0f,
+                clearcoatRoughness = 0.035f,
                 emissiveColor = floatArrayOf(0f, 0f, 0f),
                 emissiveStrength = 0f,
                 alphaMode = AlphaMode.BLEND,
                 doubleSided = true,
                 ignoreTextureAlpha = true,
+                materialClass = 2,
                 transparentLayer = 0
             )
 
-            // Прозрачные поликарбонатные колпаки передних фар и внешние линзы задних фонарей (0% свечения!)
+            // Прозрачные поликарбонатные колпаки передних фар и внешние линзы задних фонарей (чёткий Френель стекла без молочной дымки!)
             val supraHeadlightLensMat = MaterialRuntime(
                 name = "supra_headlight_lens_clear",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.78f, 0.85f, 0.94f),
-                opacity = 0.18f,
-                metallic = 0.05f,
-                roughness = 0.05f,
-                clearcoat = 0.95f,
-                clearcoatRoughness = 0.045f,
+                baseColor = floatArrayOf(0.04f, 0.055f, 0.075f),
+                opacity = 0.14f,
+                metallic = 0.0f,
+                roughness = 0.035f,
+                clearcoat = 1.0f,
+                clearcoatRoughness = 0.035f,
                 alphaMode = AlphaMode.BLEND,
                 doubleSided = true,
                 ignoreTextureAlpha = true,
+                materialClass = 2,
                 transparentLayer = 1
             )
             val supraTaillightLensMat = MaterialRuntime(
                 name = "supra_taillight_lens_clear",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.68f, 0.72f, 0.78f),
-                opacity = 0.20f,
-                metallic = 0.05f,
-                roughness = 0.05f,
-                clearcoat = 0.95f,
-                clearcoatRoughness = 0.045f,
+                baseColor = floatArrayOf(0.035f, 0.04f, 0.048f),
+                opacity = 0.16f,
+                metallic = 0.0f,
+                roughness = 0.035f,
+                clearcoat = 1.0f,
+                clearcoatRoughness = 0.035f,
                 alphaMode = AlphaMode.BLEND,
                 doubleSided = true,
                 ignoreTextureAlpha = true,
+                materialClass = 2,
                 transparentLayer = 1
             )
 
@@ -682,11 +697,11 @@ class CarAssembly private constructor(
                 name = "supra_light_housing_black",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.045f, 0.048f, 0.056f),
+                baseColor = floatArrayOf(0.038f, 0.040f, 0.048f),
                 opacity = 1f,
-                metallic = 0.24f,
-                roughness = 0.34f,
-                clearcoat = 0.45f,
+                metallic = 0.18f,
+                roughness = 0.36f,
+                clearcoat = 0.35f,
                 alphaMode = AlphaMode.OPAQUE,
                 doubleSided = true,
                 ignoreTextureAlpha = true
@@ -695,29 +710,32 @@ class CarAssembly private constructor(
                 name = "supra_light_chrome_reflector",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.84f, 0.87f, 0.92f),
+                baseColor = floatArrayOf(0.88f, 0.90f, 0.94f),
                 opacity = 1f,
-                metallic = 0.78f,
-                roughness = 0.14f,
-                clearcoat = 0.75f,
-                emissiveColor = floatArrayOf(0.08f, 0.09f, 0.11f),
+                metallic = 0.94f,
+                roughness = 0.09f,
+                clearcoat = 0.35f,
+                clearcoatRoughness = 0.04f,
+                emissiveColor = floatArrayOf(0.06f, 0.07f, 0.09f),
                 emissiveStrength = 1.0f,
                 alphaMode = AlphaMode.OPAQUE,
                 doubleSided = true,
-                ignoreTextureAlpha = true
+                ignoreTextureAlpha = true,
+                materialClass = 4
             )
             val lightRearChromeMat = MaterialRuntime(
                 name = "supra_rear_light_chrome",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.76f, 0.78f, 0.82f),
+                baseColor = floatArrayOf(0.82f, 0.84f, 0.88f),
                 opacity = 1f,
-                metallic = 0.76f,
-                roughness = 0.16f,
-                clearcoat = 0.65f,
+                metallic = 0.90f,
+                roughness = 0.12f,
+                clearcoat = 0.30f,
                 alphaMode = AlphaMode.OPAQUE,
                 doubleSided = true,
-                ignoreTextureAlpha = true
+                ignoreTextureAlpha = true,
+                materialClass = 4
             )
             val xenonBulbMat = MaterialRuntime(
                 name = "supra_xenon_projector_bulb",
@@ -725,12 +743,14 @@ class CarAssembly private constructor(
                 hasTexture = false,
                 baseColor = floatArrayOf(0.95f, 0.97f, 1.0f),
                 opacity = 1f,
-                metallic = 0.12f,
-                roughness = 0.10f,
-                clearcoat = 0.90f,
+                metallic = 0.08f,
+                roughness = 0.08f,
+                clearcoat = 0.96f,
+                clearcoatRoughness = 0.04f,
                 alphaMode = AlphaMode.OPAQUE,
                 doubleSided = true,
-                ignoreTextureAlpha = true
+                ignoreTextureAlpha = true,
+                materialClass = 5
             )
             val bumperSignalAmberMat = MaterialRuntime(
                 name = "supra_bumper_signal_amber",
@@ -738,42 +758,48 @@ class CarAssembly private constructor(
                 hasTexture = false,
                 baseColor = floatArrayOf(0.92f, 0.56f, 0.16f),
                 opacity = 1f,
-                metallic = 0.16f,
-                roughness = 0.18f,
-                clearcoat = 0.80f,
+                metallic = 0.10f,
+                roughness = 0.15f,
+                clearcoat = 0.90f,
+                clearcoatRoughness = 0.05f,
                 emissiveColor = floatArrayOf(0.45f, 0.24f, 0.05f),
                 emissiveStrength = 1.0f,
                 alphaMode = AlphaMode.OPAQUE,
                 doubleSided = true,
-                ignoreTextureAlpha = true
+                ignoreTextureAlpha = true,
+                materialClass = 5
             )
 
-            // Двухтоновые колёсные диски, стальные тормозные роторы, красные суппорты Brembo и матовая резина
+            // Двухтоновые колёсные диски (полированный хром + фрезерованный сплав), стальные роторы, суппорты Brembo и матовая резина
             val rimLipChromeMat = MaterialRuntime(
                 name = "supra_rim_polished_lip",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.88f, 0.90f, 0.94f),
+                baseColor = floatArrayOf(0.90f, 0.92f, 0.96f),
                 opacity = 1f,
-                metallic = 0.62f,
-                roughness = 0.14f,
-                clearcoat = 0.72f,
+                metallic = 0.94f,
+                roughness = 0.10f,
+                clearcoat = 0.30f,
+                clearcoatRoughness = 0.045f,
                 alphaMode = AlphaMode.OPAQUE,
                 doubleSided = true,
-                ignoreTextureAlpha = true
+                ignoreTextureAlpha = true,
+                materialClass = 4
             )
             val rimSpokeAlloyMat = MaterialRuntime(
                 name = "supra_rim_brushed_spokes",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.62f, 0.65f, 0.72f),
+                baseColor = floatArrayOf(0.72f, 0.75f, 0.80f),
                 opacity = 1f,
-                metallic = 0.52f,
-                roughness = 0.20f,
-                clearcoat = 0.48f,
+                metallic = 0.86f,
+                roughness = 0.22f,
+                clearcoat = 0.22f,
+                clearcoatRoughness = 0.06f,
                 alphaMode = AlphaMode.OPAQUE,
                 doubleSided = true,
-                ignoreTextureAlpha = true
+                ignoreTextureAlpha = true,
+                materialClass = 4
             )
             // Подключаем оригинальную карту нормалей колёс/роторов из GLB (DISK2/Wheel2A) без смены внешнего вида дисков!
             val wheelNormalDef = model.materials.firstOrNull {
@@ -785,17 +811,18 @@ class CarAssembly private constructor(
                 name = "supra_brake_rotor_steel",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.56f, 0.58f, 0.63f),
+                baseColor = floatArrayOf(0.60f, 0.62f, 0.67f),
                 opacity = 1f,
-                metallic = 0.74f,
-                roughness = 0.28f,
-                clearcoat = 0.16f,
+                metallic = 0.85f,
+                roughness = 0.30f,
+                clearcoat = 0.10f,
                 alphaMode = AlphaMode.OPAQUE,
                 doubleSided = true,
                 ignoreTextureAlpha = true,
                 normalTexId = wheelNormalTexId,
                 hasNormalTex = (wheelNormalTexId != 0),
-                normalScale = 0.90f
+                normalScale = 0.90f,
+                materialClass = 4
             )
             val brakeCaliperRedMat = MaterialRuntime(
                 name = "supra_brake_caliper_red",
@@ -803,10 +830,10 @@ class CarAssembly private constructor(
                 hasTexture = false,
                 baseColor = floatArrayOf(0.78f, 0.11f, 0.08f),
                 opacity = 1f,
-                metallic = 0.36f,
-                roughness = 0.20f,
-                clearcoat = 0.75f,
-                clearcoatRoughness = 0.08f,
+                metallic = 0.40f,
+                roughness = 0.22f,
+                clearcoat = 0.88f,
+                clearcoatRoughness = 0.055f,
                 alphaMode = AlphaMode.OPAQUE,
                 doubleSided = true,
                 ignoreTextureAlpha = true
@@ -815,7 +842,7 @@ class CarAssembly private constructor(
                 name = "supra_tire_rubber_matte",
                 textureId = texManager.whiteTexId,
                 hasTexture = false,
-                baseColor = floatArrayOf(0.068f, 0.070f, 0.076f),
+                baseColor = floatArrayOf(0.055f, 0.057f, 0.062f),
                 opacity = 1f,
                 metallic = 0.0f,
                 roughness = 0.90f,
@@ -825,7 +852,8 @@ class CarAssembly private constructor(
                 ignoreTextureAlpha = true,
                 normalTexId = wheelNormalTexId,
                 hasNormalTex = (wheelNormalTexId != 0),
-                normalScale = 0.85f
+                normalScale = 0.85f,
+                materialClass = 3
             )
 
             // Декодируем LightD_baseColor.png во временный Bitmap, чтобы точно отделить линзы ламп от чёрного корпуса
@@ -1188,44 +1216,49 @@ class CarAssembly private constructor(
 
             when {
                 lower == "paint" -> {
-                    // Сочный Midnight Purple Metallic + реальный KHR_materials_clearcoat (включая clearcoatRoughnessTexture из GLB!)
-                    mat.baseColor[0] = 0.22f; mat.baseColor[1] = 0.115f; mat.baseColor[2] = 0.36f
-                    mat.metallic = 0.32f; mat.roughness = 0.16f
-                    mat.clearcoat = if (def.hasClearcoatExt) def.clearcoat.coerceAtMost(0.96f) else 0.96f
-                    mat.clearcoatRoughness = if (def.hasClearcoatExt) def.clearcoatRoughness.coerceIn(0.06f, 0.20f) else 0.07f
+                    // Глубокий двухслойный металлик Midnight Purple + зеркальный лак Clearcoat (без пластикового глянца!)
+                    mat.baseColor[0] = 0.21f; mat.baseColor[1] = 0.100f; mat.baseColor[2] = 0.36f
+                    mat.metallic = 0.48f; mat.roughness = 0.26f
+                    mat.clearcoat = 1.0f
+                    // Деликатная микровариация шероховатости лака из GLB-карты в глянцевом диапазоне 0.04..0.068
+                    mat.clearcoatRoughness = if (mat.hasClearcoatRoughnessTex) 0.072f else 0.044f
                     mat.isCarPaint = true
+                    mat.materialClass = 1
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower.startsWith("glassred") -> {
                     // Насыщенные рубиновые рассеиватели задних секций и боковых габаритов (без пересвета!)
                     mat.baseColor[0] = 0.86f; mat.baseColor[1] = 0.045f; mat.baseColor[2] = 0.025f
-                    mat.opacity = 0.88f; mat.metallic = 0.14f; mat.roughness = 0.12f; mat.clearcoat = 0.90f; mat.clearcoatRoughness = 0.06f
+                    mat.opacity = 0.88f; mat.metallic = 0.10f; mat.roughness = 0.12f; mat.clearcoat = 0.95f; mat.clearcoatRoughness = 0.045f
                     mat.emissiveColor[0] = 0.28f; mat.emissiveColor[1] = 0.018f; mat.emissiveColor[2] = 0.008f
-                    mat.emissiveStrength = 1.0f; mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
+                    mat.emissiveStrength = 1.0f; mat.materialClass = 5
+                    mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower.startsWith("glassamber") -> {
                     // Янтарные секции поворотников в задних фонарях
                     mat.baseColor[0] = 0.88f; mat.baseColor[1] = 0.30f; mat.baseColor[2] = 0.02f
-                    mat.opacity = 0.85f; mat.metallic = 0.14f; mat.roughness = 0.14f; mat.clearcoat = 0.85f; mat.clearcoatRoughness = 0.07f
+                    mat.opacity = 0.85f; mat.metallic = 0.10f; mat.roughness = 0.14f; mat.clearcoat = 0.90f; mat.clearcoatRoughness = 0.05f
                     mat.emissiveColor[0] = 0.16f; mat.emissiveColor[1] = 0.055f; mat.emissiveColor[2] = 0.006f
-                    mat.emissiveStrength = 1.0f; mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
+                    mat.emissiveStrength = 1.0f; mat.materialClass = 5
+                    mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "lightd" -> {
                     // 3-й стоп-сигнал TrunkLight (основная оптика LIGHT_LightD_0 разделяется выше!)
                     mat.baseColor[0] = 0.88f; mat.baseColor[1] = 0.06f; mat.baseColor[2] = 0.03f
                     mat.hasTexture = false; mat.textureId = whiteTexId
-                    mat.metallic = 0.16f; mat.roughness = 0.14f; mat.clearcoat = 0.85f; mat.clearcoatRoughness = 0.06f
+                    mat.metallic = 0.10f; mat.roughness = 0.14f; mat.clearcoat = 0.92f; mat.clearcoatRoughness = 0.045f
+                    mat.materialClass = 5
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "license" -> {
                     // Номер Supra: реальная карта нормалей (img[19]) + реальная карта свечения (img[18]) из GLB!
                     mat.baseColor[0] = 0.92f; mat.baseColor[1] = 0.94f; mat.baseColor[2] = 0.94f
-                    mat.metallic = 0.24f; mat.roughness = 0.26f; mat.clearcoat = 0.24f
+                    mat.metallic = 0.26f; mat.roughness = 0.26f; mat.clearcoat = 0.28f
                     mat.emissiveColor[0] = 0.92f; mat.emissiveColor[1] = 0.95f; mat.emissiveColor[2] = 1.0f
                     mat.emissiveStrength = if (mat.hasEmissiveTex) 0.55f else 0.20f
                 }
                 lower.startsWith("carbon") -> {
-                    // Глянцевый карбоновый обвес (сплиттер, пороги, спойлер, диффузор) с читаемым плетением!
+                    // Глянцевый карбоновый обвес (сплиттер, пороги, спойлер, диффузор) с читаемым плетением под глубоким лаком!
                     if (mat.hasTexture) {
                         mat.baseColor[0] = 1.65f; mat.baseColor[1] = 1.65f; mat.baseColor[2] = 1.72f
                     } else {
@@ -1233,20 +1266,23 @@ class CarAssembly private constructor(
                         mat.baseColor[1] = max(0.085f, mat.baseColor[1])
                         mat.baseColor[2] = max(0.095f, mat.baseColor[2])
                     }
-                    mat.metallic = 0.18f; mat.roughness = 0.22f; mat.clearcoat = 0.78f; mat.clearcoatRoughness = 0.07f
+                    mat.metallic = 0.18f; mat.roughness = 0.28f; mat.clearcoat = 0.88f; mat.clearcoatRoughness = 0.05f
                 }
                 lower == "enginea.002" -> {
-                    // Двигатель 2JZ-GTE: сохраняем реальную normal map (img[9]) и clearcoat из GLB
-                    mat.metallic = 0.65f; mat.roughness = 0.24f
-                    mat.clearcoat = if (def.hasClearcoatExt) def.clearcoat * 0.45f else 0.35f
+                    // Двигатель 2JZ-GTE: сохраняем реальную normal map (img[9]) и металлический блеск
+                    mat.metallic = 0.74f; mat.roughness = 0.26f
+                    mat.clearcoat = if (def.hasClearcoatExt) def.clearcoat * 0.35f else 0.25f
+                    mat.materialClass = 4
                 }
                 lower == "mirror" -> {
-                    mat.baseColor[0] = 0.86f; mat.baseColor[1] = 0.88f; mat.baseColor[2] = 0.92f
-                    mat.metallic = 0.92f; mat.roughness = 0.07f; mat.clearcoat = 0.50f
+                    mat.baseColor[0] = 0.88f; mat.baseColor[1] = 0.90f; mat.baseColor[2] = 0.94f
+                    mat.metallic = 0.96f; mat.roughness = 0.05f; mat.clearcoat = 0.30f
+                    mat.materialClass = 4
                 }
                 lower == "badged" || lower == "manufacturerplated" -> {
-                    // Эмблемы и шильдики: реальная normal map (img[3]) + высокий metallic
-                    mat.metallic = 0.84f; mat.roughness = 0.16f; mat.clearcoat = 0.50f
+                    // Эмблемы и шильдики: реальная normal map (img[3]) + высокий хром/металл
+                    mat.metallic = 0.90f; mat.roughness = 0.14f; mat.clearcoat = 0.35f
+                    mat.materialClass = 4
                 }
                 lower.startsWith("grille") || lower.contains("hood3bgrille") -> {
                     // Решётки радиатора и воздухозаборники: реальные normal maps (img[5,11,13,14,16])!

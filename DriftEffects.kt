@@ -66,6 +66,7 @@ class DriftEffects {
     private var uShadowTex = 0
     private var uShadowPos = 0
     private var uShadowYaw = 0
+    private var uShadowRide = 0
 
     private var smokeVao = 0
     private var smokeVbo = 0
@@ -305,18 +306,24 @@ void main() {
 uniform mat4 uVP;
 uniform vec3 uPos;
 uniform float uYaw;
+uniform float uRide;
 layout(location = 0) in vec2 aLocal;
 layout(location = 1) in vec2 aUv;
 out vec2 vUv;
+out float vRideAtt;
 void main() {
     float s = sin(uYaw);
     float c = cos(uYaw);
+    // Лёгкое расширение мягкой полутени при подъёме подвески и точное смещение вдоль ночного ключевого света
+    float spread = 1.0 + clamp(uRide, -0.04, 0.10) * 0.45;
+    vec2 loc = aLocal * spread;
     vec3 w = vec3(
-        uPos.x + aLocal.x * c + aLocal.y * s,
-        0.017,
-        uPos.z - aLocal.x * s + aLocal.y * c
+        uPos.x + loc.x * c + loc.y * s + 0.06,
+        0.011,
+        uPos.z - loc.x * s + loc.y * c - 0.10
     );
     vUv = aUv;
+    vRideAtt = clamp(1.0 - max(uRide, 0.0) * 1.4, 0.80, 1.04);
     gl_Position = uVP * vec4(w, 1.0);
 }
 """
@@ -324,12 +331,13 @@ void main() {
     private val shadowFS = """#version 300 es
 precision mediump float;
 in vec2 vUv;
+in float vRideAtt;
 uniform sampler2D uTex;
 out vec4 outColor;
 void main() {
     float a = texture(uTex, vUv).a;
-    if (a < 0.01) discard;
-    outColor = vec4(0.0, 0.0, 0.0, clamp(a * 0.95, 0.0, 0.96));
+    if (a < 0.008) discard;
+    outColor = vec4(0.002, 0.003, 0.005, clamp(a * 0.94 * vRideAtt, 0.0, 0.95));
 }
 """
 
@@ -386,6 +394,7 @@ void main() {
         uShadowTex = GLES30.glGetUniformLocation(shadowProg, "uTex")
         uShadowPos = GLES30.glGetUniformLocation(shadowProg, "uPos")
         uShadowYaw = GLES30.glGetUniformLocation(shadowProg, "uYaw")
+        uShadowRide = GLES30.glGetUniformLocation(shadowProg, "uRide")
 
         val vaos = IntArray(3)
         GLES30.glGenVertexArrays(3, vaos, 0)
@@ -423,8 +432,8 @@ void main() {
         GLES30.glEnableVertexAttribArray(4)
         GLES30.glVertexAttribPointer(4, 1, GLES30.GL_FLOAT, false, skidStride, 24)
 
-        val hw = 1.28f
-        val hl = 2.68f
+        val hw = 1.48f
+        val hl = 2.95f
         val shVerts = floatArrayOf(
             -hw, -hl, 0f, 0f,
              hw, -hl, 1f, 0f,
@@ -796,7 +805,8 @@ void main() {
         carX: Float, carZ: Float, carYaw: Float,
         shadowTexId: Int,
         hdrOutput: Boolean,
-        drawSkids: Boolean
+        drawSkids: Boolean,
+        carY: Float = 0f
     ) {
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
@@ -831,15 +841,19 @@ void main() {
             GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
         }
 
+        GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
+        GLES30.glPolygonOffset(-2.2f, -2.2f)
         GLES30.glUseProgram(shadowProg)
         GLES30.glUniformMatrix4fv(uShadowVP, 1, false, vp, 0)
         GLES30.glUniform3f(uShadowPos, carX, 0f, carZ)
         GLES30.glUniform1f(uShadowYaw, carYaw)
+        GLES30.glUniform1f(uShadowRide, carY)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowTexId)
         GLES30.glUniform1i(uShadowTex, 0)
         GLES30.glBindVertexArray(shadowVao)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6)
+        GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
 
         GLES30.glBindVertexArray(0)
         GLES30.glDepthMask(true)

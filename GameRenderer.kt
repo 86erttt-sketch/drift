@@ -134,6 +134,10 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private var mHasClearcoatRoughTex = 0
     private var mClearcoatUvScale = 0
     private var mIsCarPaint = 0
+    private var mMatClass = 0
+    private var mEnvCube = 0
+    private var mEnvMaxMip = 0
+    private var mCarGroundY = 0
     private var mFlamePos = 0
     private var mFlameInt = 0
     private var mHeadL = 0
@@ -993,11 +997,13 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNrm;
 layout(location = 2) in vec2 aUv;
 out vec3 vWorld;
+out vec3 vLocalPos;
 out vec3 vNrm;
 out vec2 vUv;
 void main() {
     vec4 w = uModel * vec4(aPos, 1.0);
     vWorld = w.xyz;
+    vLocalPos = aPos;
     vNrm = mat3(uModel) * aNrm;
     vUv = aUv;
     gl_Position = uVP * w;
@@ -1007,10 +1013,11 @@ void main() {
     private val modelFS = """#version 300 es
 precision highp float;
 in vec3 vWorld;
+in vec3 vLocalPos;
 in vec3 vNrm;
 in vec2 vUv;
 
-// Полные PBR-карты glTF 2.0 (OpenGL ES 3.0, texture units 0, 1, 2, 3, 4, 5, 6)
+// Полные PBR-карты glTF 2.0 + кубическая карта окружения Токио (OpenGL ES 3.0, texture units 0..7)
 uniform sampler2D uTex;                // unit 0: Base Color (sRGB -> linear)
 uniform float uHasTex;
 uniform sampler2D uMetalRoughTex;      // unit 1: Metallic (B) + Roughness (G), LINEAR
@@ -1027,6 +1034,8 @@ uniform float uHasEmissiveTex;
 uniform sampler2D uClearcoatRoughTex;  // unit 6: KHR_materials_clearcoat Roughness (G), LINEAR
 uniform float uHasClearcoatRoughTex;
 uniform vec2 uClearcoatUvScale;
+uniform samplerCube uEnvCube;          // unit 7: Mipmapped Tokyo Night HDR Cubemap (3.0x range)
+uniform float uEnvMaxMip;
 
 uniform float uIgnoreTexAlpha;
 uniform int uAlphaMode;
@@ -1041,6 +1050,8 @@ uniform vec3 uEmissive;
 uniform vec3 uEmissiveBoost;
 uniform float uUnlitNightMix;
 uniform float uIsCarPaint;
+uniform int uMatClass;                 // 0=std, 1=carPaint, 2=glass, 3=rubber, 4=bareMetal, 5=opticalLight
+uniform float uCarGroundY;
 uniform vec3 uFlamePos;
 uniform float uFlameInt;
 uniform vec3 uHeadL;
@@ -1118,7 +1129,6 @@ vec3 fresnelSchlickRoughness(float cosTheta, vec3 F0, float rough) {
 }
 
 // Вычисление касательного базиса (cotangent frame) через dFdx/dFdy (ядро OpenGL ES 3.0)
-// Работает на всех моделях независимо от наличия вершинного атрибута TANGENT.
 vec3 applyNormalMap(vec3 geomN, vec3 worldPos, vec2 uv) {
     vec3 dp1 = dFdx(worldPos);
     vec3 dp2 = dFdy(worldPos);
@@ -1142,47 +1152,20 @@ vec3 applyNormalMap(vec3 geomN, vec3 worldPos, vec2 uv) {
     return normalize(tbn * (mapN * inversesqrt(lenSq)));
 }
 
-// Ночное окружение Токио (IBL) с затуханием резкости отражений от roughness
-vec3 sampleMidnightEnv(vec3 refl, vec3 worldPos, float rough, int tier, float tunnelFac) {
-    float ry = refl.y;
-    vec3 skyZen = vec3(0.008, 0.014, 0.032);
-    vec3 skyHor = vec3(0.048, 0.058, 0.088);
-    vec3 roadBounce = vec3(0.016, 0.015, 0.018);
-    vec3 env = (ry >= 0.0)
-        ? mix(skyHor, skyZen, pow(ry, 0.46))
-        : mix(skyHor * 0.45, roadBounce, clamp(-ry * 2.8, 0.0, 1.0));
+// Выборка реальной мипмап-кубмапы ночного Токио/Shutoku через textureLod (HDR 3.0x)
+vec3 sampleCarEnv(vec3 refl, vec3 worldPos, float rough, float tunnelFac) {
+    // Перцептивный подбор mip-уровня по шероховатости: 0 = зеркальный лак/стекло, maxMip = мягкий сатин/металл
+    float mip = clamp(pow(rough, 0.72) * uEnvMaxMip, 0.0, uEnvMaxMip);
+    vec3 raw = textureLod(uEnvCube, refl, mip).rgb;
+    vec3 env = pow(max(raw, vec3(0.0)), vec3(2.2)) * 3.0;
 
-    float sharp = clamp(1.0 - rough * 1.12, 0.0, 1.0);
-    float sharp2 = sharp * sharp;
-
-    float az = atan(refl.z, refl.x + 0.0001);
-    float horBand = exp(-abs(ry - 0.06) * mix(4.0, 14.0, sharp));
-    float softCity = 0.08 + 0.06 * sin(az * 6.0 + worldPos.z * 0.03);
-    vec3 cityCol = mix(vec3(0.86, 0.62, 0.34), vec3(0.42, 0.62, 0.92), 0.5 + 0.5 * sin(az * 7.0));
-
-    if (tier == 0) {
-        env += cityCol * horBand * softCity * (0.45 + 0.45 * sharp) * (1.0 - tunnelFac * 0.85);
-        return env;
-    }
-    if (tier == 1) {
-        env += cityCol * horBand * (softCity * (0.55 + 0.55 * sharp)) * (1.0 - tunnelFac * 0.85);
-        float overSoft = exp(-abs(ry - 0.52) * mix(3.5, 7.5, sharp)) * (0.5 + 0.5 * sin(worldPos.x * 0.18 + worldPos.z * 0.18 + refl.x * 2.5));
-        env += vec3(0.22, 0.19, 0.15) * overSoft * (0.35 + 0.65 * sharp2) * (1.0 - tunnelFac * 0.5);
-        return env;
-    }
-
-    // HIGH (2) и ULTRA (3): чёткие отражения окон и фонарей на глянце/лаке, мягкий градиент на матовых деталях
-    float winGrid = pow(0.5 + 0.5 * sin(az * 42.0 + worldPos.x * 0.04), 6.0) *
-                    pow(0.5 + 0.5 * sin(ry * 90.0), 3.0);
-    float gain = (tier >= 3) ? 0.32 : 0.22;
-    env += cityCol * horBand * (softCity * (0.50 + 0.55 * sharp) + gain * winGrid * sharp2) * (1.0 - tunnelFac * 0.85);
-    float lampBand = exp(-abs(ry - 0.50) * mix(3.5, 8.0, sharp)) * pow(0.5 + 0.5 * sin(worldPos.x * 0.22 + worldPos.z * 0.22 + refl.x * 3.0), mix(2.0, 6.0, sharp));
-    env += vec3(0.36, 0.30, 0.22) * lampBand * (0.30 + 0.70 * sharp2) * (1.0 - tunnelFac * 0.5);
-
-    if (tunnelFac > 0.05) {
-        float ov = smoothstep(0.35, 0.92, ry);
-        float sTun = pow(0.5 + 0.5 * sin((worldPos.x * 0.28 + worldPos.z * 0.28) + refl.x * 2.0), mix(6.0, 22.0, sharp));
-        env += vec3(0.85, 0.72, 0.50) * ov * sTun * tunnelFac * 0.28 * (0.4 + 0.6 * sharp);
+    // В тоннеле заменяем открытое небо приглушёнными потолочными LED-лентами
+    if (tunnelFac > 0.04) {
+        float sharp = clamp(1.0 - rough * 1.1, 0.0, 1.0);
+        float ov = smoothstep(0.30, 0.90, refl.y);
+        float sTun = pow(0.5 + 0.5 * sin((worldPos.x * 0.28 + worldPos.z * 0.28) + refl.x * 2.0), mix(5.0, 20.0, sharp));
+        vec3 tunEnv = vec3(0.015, 0.013, 0.012) + vec3(0.95, 0.78, 0.54) * ov * sTun * (0.22 + 0.30 * sharp);
+        env = mix(env, tunEnv, tunnelFac * 0.80);
     }
     return env;
 }
@@ -1206,21 +1189,24 @@ float propHeadlightBeam(vec3 worldPos, vec3 n, vec3 headPos, vec3 headFwd, vec3 
     return (coreH * 1.15 + wideH * 0.45) * topCutoff * att * max(dot(n, -dir), 0.0);
 }
 
-float calcModelShadow(vec3 worldPos, vec3 n) {
+float calcModelShadow(vec3 worldPos, vec3 n, bool isVehicleMesh) {
     if (uShadowEnabled < 0.5 || uShadowPcfMode <= 0) return 1.0;
     vec3 lDir = normalize(vec3(-0.36, 0.72, 0.59));
     float ndl = max(dot(n, lDir), 0.0);
-    float normalOff = mix(0.045, 0.015, ndl);
+    // Для кузова авто уменьшаем смещение по нормали, чтобы тонкие детали (спойлер, зеркала, арки) отбрасывали чёткую тень!
+    float normalOff = isVehicleMesh ? mix(0.016, 0.004, ndl) : mix(0.045, 0.015, ndl);
     vec4 ls = uLightVP * vec4(worldPos + n * normalOff, 1.0);
     vec3 proj = ls.xyz / max(ls.w, 0.0001) * 0.5 + 0.5;
     if (proj.z > 0.998 || proj.x < 0.01 || proj.x > 0.99 || proj.y < 0.01 || proj.y > 0.99) return 1.0;
-    float bias = max(0.0014 * (1.0 - ndl), 0.0005);
+    float bias = isVehicleMesh
+        ? max(0.00080 * (1.0 - ndl), 0.00024)
+        : max(0.0014 * (1.0 - ndl), 0.0005);
     float refZ = proj.z - bias;
     float sum = 0.0;
     if (uShadowPcfMode == 1) {
         return texture(uShadowMap, vec3(proj.xy, refZ));
     } else if (uShadowPcfMode == 2) {
-        vec2 t = vec2(uShadowTexel * 0.85);
+        vec2 t = vec2(uShadowTexel * (isVehicleMesh ? 0.72 : 0.85));
         sum += texture(uShadowMap, vec3(proj.xy + vec2(-t.x, -t.y), refZ));
         sum += texture(uShadowMap, vec3(proj.xy + vec2( t.x, -t.y), refZ));
         sum += texture(uShadowMap, vec3(proj.xy + vec2(-t.x,  t.y), refZ));
@@ -1228,7 +1214,7 @@ float calcModelShadow(vec3 worldPos, vec3 n) {
         return sum * 0.25;
     } else {
         float rot = hash21(floor(gl_FragCoord.xy)) * 6.28318;
-        float filterR = uShadowTexel * 1.90;
+        float filterR = uShadowTexel * (isVehicleMesh ? 1.55 : 1.90);
         for (int i = 0; i < 9; i++) {
             float fi = float(i) + 0.5;
             float r = sqrt(fi / 9.0) * filterR;
@@ -1240,7 +1226,7 @@ float calcModelShadow(vec3 worldPos, vec3 n) {
     }
 }
 
-// Вычисление одного направленного/точечного источника в модели Cook-Torrance PBR + Clearcoat + Energy Conservation
+// Двухслойная физическая BRDF Cook-Torrance (металлическая база + диэлектрический Clearcoat IOR=1.5 + Energy Conservation)
 void evalPbrLight(
     vec3 lDir,
     vec3 radiance,
@@ -1270,9 +1256,10 @@ void evalPbrLight(
     vec3 F = fresnelSchlick(hdv, F0);
     float D = distributionGGX(ndh, alpha);
     float G = geometrySmithGGX(ndv, ndl, rough);
-    vec3 specBase = min((D * G) / (4.0 * ndv * ndl + 0.001), 4.2) * F * (1.0 + flake * 0.45);
+    // Металлическое зерно вспыхивает только в конусе реального блика источника света (0 шума в тенях!)
+    float flakeMask = flake * smoothstep(0.45, 0.96, ndh);
+    vec3 specBase = min((D * G) / (4.0 * ndv * ndl + 0.001), 4.2) * F * (1.0 + flakeMask * 0.55);
 
-    // Энергетическая сохранность: металл не имеет диффузного рассеяния, диэлектрик сохраняет (1 - F)
     vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
     vec3 diffBase = kD * albedo;
 
@@ -1282,9 +1269,8 @@ void evalPbrLight(
         float ldh = max(dot(lDir, hDir), 0.001);
         float fCc = (0.04 + 0.96 * pow(1.0 - hdv, 5.0)) * cc;
         float dCc = distributionGGX(ccNdh, ccAlpha);
-        // Видимость Келемена (glTF KHR_materials_clearcoat)
-        float vCc = 0.25 / max(ldh * ldh, 0.08);
-        float specCc = min(dCc * vCc * fCc, 3.6);
+        float vCc = 0.25 / max(ldh * ldh, 0.06);
+        float specCc = min(dCc * vCc * fCc, 4.0);
         float baseAtt = 1.0 - fCc;
         outDiff += radiance * diffBase * baseAtt * ndl;
         outSpec += radiance * (specBase * baseAtt * ndl + vec3(specCc) * ccNdl);
@@ -1298,6 +1284,7 @@ void main() {
     vec3 geomN = normalize(vNrm);
     if (!gl_FrontFacing) geomN = -geomN;
     vec3 viewDir = normalize(uCam - vWorld);
+    bool isVehicle = (uReceiveHeadlight < 0.5);
 
     // 1. Base Color (sRGB -> Linear) и альфа
     vec4 tex = (uHasTex > 0.5) ? texture(uTex, vUv) : vec4(1.0);
@@ -1306,7 +1293,7 @@ void main() {
 
     vec3 albedo = uBaseColor * ((uHasTex > 0.5) ? srgbToLinear(tex.rgb) : vec3(1.0));
 
-    // 2. Metallic-Roughness Map (glTF 2.0: G = Roughness, B = Metallic, строго LINEAR без гаммы!)
+    // 2. Metallic-Roughness Map (glTF 2.0: G = Roughness, B = Metallic, строго LINEAR!)
     float metallic = uMetallic;
     float rough = uRoughness;
     if (uHasMetalRoughTex > 0.5) {
@@ -1315,85 +1302,132 @@ void main() {
         metallic *= mrSample.b;
     }
     metallic = clamp(metallic, 0.0, 1.0);
-    rough = clamp(rough, 0.045, 0.98);
-    float alphaRough = max(rough * rough, 0.004);
+    rough = clamp(rough, 0.038, 0.98);
 
     // 3. Normal Map (glTF 2.0 tangent-space, LINEAR, активна на MED / HIGH / ULTRA)
     vec3 n = (uHasNormalTex > 0.5 && uQualityTier >= 1)
         ? applyNormalMap(geomN, vWorld, vUv)
         : geomN;
-    // Лак Clearcoat сглаживает микрорельеф основы (использует геометрическую нормаль с лёгкой подмесью normal map)
-    vec3 ccN = (uHasNormalTex > 0.5 && uQualityTier >= 1) ? normalize(mix(geomN, n, 0.25)) : geomN;
+    vec3 ccN = (uHasNormalTex > 0.5 && uQualityTier >= 1) ? normalize(mix(geomN, n, 0.22)) : geomN;
 
-    // 4. Ambient Occlusion Map (glTF 2.0: R = AO, строго LINEAR без гаммы!)
+    // 4. Ambient Occlusion Map (glTF 2.0: R = AO, LINEAR) + затенение вблизи асфальта под порогами/арками/шинами
     float ao = 1.0;
     if (uHasOcclusionTex > 0.5) {
         float aoSample = texture(uOcclusionTex, vUv).r;
-        ao = clamp(1.0 + uOcclusionStrength * (aoSample - 1.0), 0.12, 1.0);
+        ao = clamp(1.0 + uOcclusionStrength * (aoSample - 1.0), 0.14, 1.0);
     }
+    float heightAboveRoad = max(vWorld.y - uCarGroundY, 0.0);
+    float groundProxAo = isVehicle
+        ? mix(0.42, 1.0, smoothstep(0.02, 0.44, heightAboveRoad))
+        : 1.0;
+    // Для резины шин — дополнительное естественное затемнение нижней части, контактирующей с мокрым асфальтом
+    if (isVehicle && uMatClass == 3) {
+        groundProxAo *= mix(0.62, 1.0, smoothstep(0.01, 0.22, heightAboveRoad));
+    }
+    float totalAo = ao * groundProxAo;
 
-    // 5. Clearcoat (KHR_materials_clearcoat)
+    // 5. Геометрический Specular Anti-Aliasing (Kaplanyan/Hill): убирает «ступеньки» бликов на рёбрах капота, крыши и дверей!
+    vec3 dndu = dFdx(geomN);
+    vec3 dndv = dFdy(geomN);
+    float geomVar = clamp(max(dot(dndu, dndu), dot(dndv, dndv)) * 0.22, 0.0, 0.14);
+
+    // 6. Clearcoat (KHR_materials_clearcoat) + тонкая фактура лака на ULTRA
     float cc = clamp(uClearcoat, 0.0, 1.0);
     float ccRough = uClearcoatRoughness;
     if (uHasClearcoatRoughTex > 0.5 && uQualityTier >= 2) {
-        ccRough *= texture(uClearcoatRoughTex, vUv * uClearcoatUvScale).g;
+        // Плавная микровариация лака по карте без превращения кузова в матовый пластик
+        float ccMap = texture(uClearcoatRoughTex, vUv * uClearcoatUvScale).g;
+        ccRough = mix(ccRough * 0.58, ccRough * 1.05, ccMap);
     }
-    ccRough = clamp(ccRough, 0.045, 0.90);
-    float ccAlpha = max(ccRough * ccRough, 0.004);
+    bool isCarPaint = (uMatClass == 1) || (uIsCarPaint > 0.5);
+    bool isGlass = (uMatClass == 2);
+    bool isRubber = (uMatClass == 3);
+    bool isBareMetal = (uMatClass == 4);
+    bool isOpticalLight = (uMatClass == 5);
+
+    if (isCarPaint && uQualityTier >= 3) {
+        // Едва заметная микро-шагрень реального автомобильного лака в локальных координатах кузова
+        vec3 op = sin(vLocalPos * 145.0) * cos(vLocalPos.yzx * 131.0);
+        ccN = normalize(ccN + op * 0.0045);
+    }
+
+    float effRough = sqrt(clamp(rough * rough + geomVar * 0.65, 0.0016, 0.96));
+    float effCcRough = sqrt(clamp(ccRough * ccRough + geomVar * 0.55, 0.0014, 0.82));
+    float alphaRough = max(effRough * effRough, 0.003);
+    float ccAlpha = max(effCcRough * effCcRough, 0.0022);
 
     float ndv = max(dot(n, viewDir), 0.001);
     float ccNdv = max(dot(ccN, viewDir), 0.001);
-    bool isCarPaint = (uIsCarPaint > 0.5);
+
+    // Автомобильный металлик-флоп (глубже и насыщеннее на скользящих гранях, светлее под прямым углом — 0% пластика!)
     if (isCarPaint) {
-        // Глубокий оттенок автомобильной краски на скользящих гранях (без выбеливания)
-        albedo *= mix(0.78, 1.06, pow(ndv, 0.52));
+        float flop = pow(ndv, 0.58);
+        albedo *= mix(0.68, 1.12, flop);
     }
 
-    vec3 F0 = mix(vec3(0.04), albedo, metallic);
-    float fresPow = pow(1.0 - ccNdv, 5.0);
-    float ccFresEnv = (0.04 + 0.56 * fresPow) * cc;
-    vec3 envFresnel = fresnelSchlickRoughness(ndv, F0, rough);
-    // Specular occlusion (Lagarde) мягко гасит ложные блики окружения в глубоких зазорах
-    float specOcc = clamp(pow(ndv + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao, 0.15, 1.0);
+    // Физический F0 по классу материала: резина ~0.022, стекло/лак/пластик 0.04, металл = цвет металла
+    float dielecF0 = isRubber ? 0.022 : 0.040;
+    vec3 F0 = mix(vec3(dielecF0), albedo, metallic);
 
-    // 6. Непрямое ночное освещение (Ambient + Tokyo Night IBL с AO и энергетической сохранностью)
+    float fresPow = pow(1.0 - ccNdv, 5.0);
+    // Точный диэлектрический Френель лака IOR=1.5 (F0=0.04 -> 0.88 на скользящих углах с ослаблением от шероховатости)
+    float ccFresEnv = (0.04 + (0.86 - effCcRough * 0.55) * fresPow) * cc;
+    vec3 envFresnel = fresnelSchlickRoughness(ndv, F0, effRough);
+    // Lagarde specular occlusion: убирает ложные отражения неба в глубоких зазорах и под днищем
+    float specOcc = clamp(pow(ndv + totalAo, exp2(-16.0 * effRough - 1.0)) - 1.0 + totalAo, 0.12, 1.0);
+
+    // 7. Непрямое ночное освещение + реальная мипмап-кубмапа Токио/Shutoku (IBL)
     float openSky = 1.0 - uTunnelFactor * 0.68;
     float hemi = 0.5 + 0.5 * n.y;
-    float carShadow = calcModelShadow(vWorld, geomN);
-    vec3 amb = mix(vec3(0.011, 0.011, 0.015), vec3(0.025, 0.031, 0.048), hemi) * openSky;
-    amb *= mix(0.40, 1.0, carShadow);
+    float carShadow = calcModelShadow(vWorld, geomN, isVehicle);
+    vec3 amb = mix(vec3(0.010, 0.010, 0.014), vec3(0.024, 0.030, 0.048), hemi) * openSky;
+    amb *= mix(isVehicle ? 0.34 : 0.42, 1.0, carShadow);
     amb += vec3(0.024, 0.020, 0.016) * uTunnelFactor;
 
-    vec3 kDEnv = (vec3(1.0) - envFresnel) * (1.0 - metallic) * (1.0 - ccFresEnv * 0.65);
-    vec3 diffTotal = kDEnv * albedo * amb * ao;
+    // Диффузный базовый слой (у стекла и голого металла диффузия практически отсутствует)
+    float glassDiffCut = isGlass ? 0.15 : 1.0;
+    vec3 kDEnv = (vec3(1.0) - envFresnel) * (1.0 - metallic) * (1.0 - ccFresEnv * 0.82) * glassDiffCut;
+    vec3 diffTotal = kDEnv * albedo * amb * totalAo;
     vec3 specTotal = vec3(0.0);
 
-    // Отражение окружения для базового слоя и лака Clearcoat
+    // Реальные отражения окружения из кубмапы для базового слоя (металл, краска, диски, хром)
     vec3 refl = reflect(-viewDir, n);
-    vec3 envCol = sampleMidnightEnv(refl, vWorld, rough, uQualityTier, uTunnelFactor);
-    float envRoughAtt = (1.0 - rough * 0.72);
-    specTotal += envCol * envFresnel * envRoughAtt * specOcc * (1.0 - ccFresEnv * 0.55) * (0.42 + 0.68 * metallic);
+    vec3 envCol = sampleCarEnv(refl, vWorld, effRough, uTunnelFactor);
+    float envBaseGain = isBareMetal ? 0.98 : (isRubber ? 0.24 : (isCarPaint ? 0.72 : 0.58));
+    // Естественное приглушение отражений, направленных вниз в тень под кузовом
+    float reflHorizonOcc = isVehicle ? mix(0.55, 1.0, smoothstep(-0.42, 0.06, refl.y)) : 1.0;
+    specTotal += envCol * envFresnel * specOcc * reflHorizonOcc * (1.0 - ccFresEnv * 0.78) * envBaseGain;
 
+    // Верхний зеркальный слой автомобильного лака Clearcoat и стекла (острая выборка из кубмапы!)
     if (cc > 0.03) {
         vec3 ccRefl = reflect(-viewDir, ccN);
-        vec3 ccEnv = sampleMidnightEnv(ccRefl, vWorld, ccRough, uQualityTier, uTunnelFactor);
-        float ccGain = (uQualityTier >= 3) ? 0.58 : ((uQualityTier == 2) ? 0.48 : ((uQualityTier == 1) ? 0.36 : 0.24));
-        specTotal += ccEnv * ccFresEnv * ccGain * mix(0.55, 1.0, ao);
+        vec3 ccEnv = sampleCarEnv(ccRefl, vWorld, effCcRough, uTunnelFactor);
+        float ccHorOcc = isVehicle ? mix(0.62, 1.0, smoothstep(-0.38, 0.05, ccRefl.y)) : 1.0;
+        float ccGain = (uQualityTier >= 3) ? 0.96 : ((uQualityTier == 2) ? 0.84 : ((uQualityTier == 1) ? 0.68 : 0.48));
+        if (isGlass) ccGain *= 1.12;
+        specTotal += ccEnv * ccFresEnv * ccGain * ccHorOcc * mix(0.45, 1.0, totalAo);
     }
 
-    // Тонкое металлическое зерно краски строго на кузове на ULTRA
+    // Матовая бархатистость резины шин на скользящих углах (dusty rubber sheen)
+    if (isRubber) {
+        float rubberSheen = pow(1.0 - ndv, 3.2) * 0.026 * openSky * totalAo;
+        diffTotal += vec3(0.09, 0.095, 0.105) * rubberSheen;
+    }
+
+    // Металлическое микро-зерно краски в ЛОКАЛЬНЫХ координатах кузова (привязано к металлу, не плывёт при езде!)
     float flake = 0.0;
-    if (uQualityTier >= 3 && isCarPaint) {
-        float fl = hash31(floor(vWorld * 165.0));
-        flake = step(0.84, fl) * (fl - 0.84) * 1.4;
+    if (isCarPaint && uQualityTier >= 2) {
+        float scaleF = (uQualityTier >= 3) ? 230.0 : 170.0;
+        float fl = hash31(floor(vLocalPos * scaleF));
+        flake = step(0.82, fl) * (fl - 0.82) * (uQualityTier >= 3 ? 2.4 : 1.5);
     }
 
-    // 7. Слабый направленный свет ночного неба/города (с картой теней)
+    // 8. Направленный свет ночного неба/города (с чёткими тенями от спойлера, зеркал и арок)
     vec3 moonDir = normalize(vec3(-0.36, 0.72, 0.59));
-    vec3 moonRad = vec3(0.66, 0.80, 1.0) * (0.16 * openSky * carShadow);
-    evalPbrLight(moonDir, moonRad, n, ccN, viewDir, albedo, F0, metallic, rough, alphaRough, cc, ccAlpha, false, 0.0, diffTotal, specTotal);
+    vec3 moonRad = vec3(0.66, 0.80, 1.0) * (0.18 * openSky * carShadow);
+    evalPbrLight(moonDir, moonRad, n, ccN, viewDir, albedo, F0, metallic, effRough, alphaRough, cc, ccAlpha, isCarPaint || isGlass, 0.0, diffTotal, specTotal);
 
-    // 8. Уличные фонари (3 / 4 / 6 / 8 по пресету)
+    // 9. Уличные фонари: живые блики на капоте, крыше, дверях, дисках и хроме (с учётом теней деталей кузова)
     for (int i = 0; i < 8; i++) {
         if (i >= uLampCount) break;
         vec3 toL = uLamps[i] - vWorld;
@@ -1404,12 +1438,14 @@ void main() {
         vec3 lDir = toL / lDist;
         float downCone = mix(smoothstep(-0.08, 0.42, lDir.y), 1.0, uTunnelFactor * 0.85);
         float att = (radialFade * downCone) / (1.0 + d2 * 0.0135);
-        vec3 radiance = uLampCols[i] * (att * 1.45);
+        // Детали кузова в тени (под спойлером, под зеркалами, в арках) естественно приглушают верхний свет фонарей
+        float lampSelfShadow = isVehicle ? mix(mix(0.66, 1.0, carShadow), 1.0, smoothstep(0.65, 0.15, lDir.y)) : 1.0;
+        vec3 radiance = uLampCols[i] * (att * 1.48 * lampSelfShadow * mix(0.65, 1.0, groundProxAo));
         bool doCc = (uQualityTier >= 2) || (uQualityTier == 1 && i < 2);
-        evalPbrLight(lDir, radiance, n, ccN, viewDir, albedo, F0, metallic, rough, alphaRough, cc, ccAlpha, doCc, flake, diffTotal, specTotal);
+        evalPbrLight(lDir, radiance, n, ccN, viewDir, albedo, F0, metallic, effRough, alphaRough, cc, ccAlpha, doCc, flake, diffTotal, specTotal);
     }
 
-    // 9. Неоновые вывески, витрины и автоматы (0 / 2 / 4 / 6 по пресету)
+    // 10. Неоновые вывески, витрины и автоматы (цветные рефлексы по дверям, капоту и дискам)
     for (int i = 0; i < 6; i++) {
         if (i >= uNeonCount) break;
         vec3 toN = uNeonPos[i] - vWorld;
@@ -1419,13 +1455,13 @@ void main() {
         if (radialFade <= 0.001) continue;
         float att = radialFade / (1.0 + d2 * 0.018);
         vec3 nDir = toN / nDist;
-        vec3 radiance = uNeonCol[i] * (att * 0.68);
+        vec3 radiance = uNeonCol[i] * (att * 0.72 * mix(0.70, 1.0, groundProxAo));
         bool doCcNeon = (uQualityTier >= 2);
-        evalPbrLight(nDir, radiance, n, ccN, viewDir, albedo, F0, metallic, rough, alphaRough, cc, ccAlpha, doCcNeon, 0.0, diffTotal, specTotal);
+        evalPbrLight(nDir, radiance, n, ccN, viewDir, albedo, F0, metallic, effRough, alphaRough, cc, ccAlpha, doCcNeon, flake * 0.5, diffTotal, specTotal);
     }
 
-    // 10. Фары (только для уличных объектов) / отсвет стопов и контур силуэта (для автомобиля)
-    if (uReceiveHeadlight > 0.5) {
+    // 11. Фары (только для уличных объектов) / отсвет стопов и тонкий контур силуэта (для автомобиля)
+    if (!isVehicle) {
         float hSum = propHeadlightBeam(vWorld, n, uHeadL, uHeadDir, uHeadLeft)
                    + propHeadlightBeam(vWorld, n, uHeadR, uHeadDir, uHeadLeft);
         diffTotal += (1.0 - metallic) * albedo * vec3(0.95, 0.97, 1.0) * hSum * 2.25;
@@ -1439,26 +1475,36 @@ void main() {
                 diffTotal += (1.0 - metallic) * albedo * vec3(1.0, 0.04, 0.02) * max(dot(n, tDir), 0.0) * tAtt * mix(0.18, 0.55, uBrake);
             }
         }
-        float rim = pow(1.0 - ccNdv, 4.5) * max(0.0, geomN.y * 0.6 + 0.4) * openSky;
-        specTotal += vec3(0.022, 0.032, 0.052) * rim * (0.25 + 0.75 * cc);
+        // Тонкий естественный силуэтный отблеск ночного неба на верхних кромках кузова (не на резине!)
+        if (!isRubber) {
+            float rim = pow(1.0 - ccNdv, 4.8) * max(0.0, geomN.y * 0.6 + 0.4) * openSky * totalAo;
+            specTotal += vec3(0.018, 0.028, 0.048) * rim * (0.20 + 0.80 * cc);
+        }
     }
 
-    // 11. Синий отсвет пламени выхлопа
+    // 12. Синий отсвет пламени выхлопа
     if (uFlameInt > 0.02 && uUnlitNightMix < 0.5) {
         vec3 toF = uFlamePos - vWorld;
         float df2 = dot(toF, toF);
         float fAtt = 1.0 / (1.0 + df2 * 0.85);
         vec3 fDir = toF * inversesqrt(max(df2, 0.01));
         vec3 fRad = vec3(0.18, 0.58, 1.0) * (fAtt * uFlameInt * 1.45);
-        evalPbrLight(fDir, fRad, n, ccN, viewDir, albedo, F0, metallic, rough, alphaRough, cc, ccAlpha, uQualityTier >= 2, 0.0, diffTotal, specTotal);
+        evalPbrLight(fDir, fRad, n, ccN, viewDir, albedo, F0, metallic, effRough, alphaRough, cc, ccAlpha, uQualityTier >= 2, 0.0, diffTotal, specTotal);
     }
 
-    // 12. Emissive Map (sRGB -> Linear) * emissiveFactor + динамический uEmissiveBoost (фары/стопы/задний ход)
+    // 13. Emissive Map (sRGB -> Linear) + оптическая направленность фар/фонарей (живая глубина оптики без плоской заливки!)
     vec3 emissivePart = uEmissive;
     if (uHasEmissiveTex > 0.5) {
         emissivePart *= srgbToLinear(texture(uEmissiveTex, vUv).rgb);
     }
-    emissivePart += uEmissiveBoost;
+    vec3 dynEmissive = uEmissiveBoost;
+    if (isOpticalLight) {
+        // В центре линзы оптика ярче, к краям корпуса — насыщеннее и глубже (эффект настоящего рефлектора/линзы)
+        float opticFocus = 0.72 + 0.36 * pow(ndv, 1.45);
+        emissivePart *= opticFocus;
+        dynEmissive *= opticFocus;
+    }
+    emissivePart += dynEmissive;
 
     vec3 col;
     if (uUnlitNightMix > 0.5) {
@@ -1467,12 +1513,12 @@ void main() {
         float litMask = smoothstep(0.34, 0.80, luma);
         col = rawLin * vec3(0.04, 0.05, 0.07) + diffTotal * 0.90 + rawLin * litMask * 0.82 + specTotal * 0.28 + emissivePart;
     } else {
-        // Мягкое сжатие экстремальных пиков блика: глянец и хром остаются живыми, но кузов не взрывает Bloom
-        vec3 cappedSpec = specTotal / (vec3(1.0) + max(vec3(0.0), specTotal - vec3(0.95)) * 0.55);
+        // Мягкое сжатие экстремальных пиков блика: кузов и хром живые, без паразитного белого ореола Bloom
+        vec3 cappedSpec = specTotal / (vec3(1.0) + max(vec3(0.0), specTotal - vec3(1.05)) * 0.55);
         col = diffTotal + cappedSpec + emissivePart;
     }
 
-    // Ночная воздушная перспектива за 18м (на самой машине 0% дымки)
+    // Ночная воздушная перспектива за 18м (на самом автомобиле 0% дымки)
     vec3 horizonFog = vec3(0.006, 0.009, 0.016);
     float fogD = max(0.0, length(vWorld - uCam) - 18.0);
     float f = 1.0 - exp(-fogD * 0.0030);
@@ -1484,7 +1530,17 @@ void main() {
         col = clamp(pow(max(col, vec3(0.0)), vec3(uContrast)), 0.0, 1.0);
         col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
     }
-    float finalAlpha = (uAlphaMode == 2) ? clamp(alpha + fresPow * 0.36, 0.22, 0.94) : 1.0;
+
+    // Физический Френель прозрачности стекла: прозрачное под прямым углом (видно салон/фары), плотно отражает под острым
+    float finalAlpha = 1.0;
+    if (uAlphaMode == 2) {
+        if (isGlass) {
+            float glassF = 0.04 + 0.96 * fresPow;
+            finalAlpha = clamp(alpha + glassF * (1.0 - alpha) * 0.85, alpha, 0.95);
+        } else {
+            finalAlpha = clamp(alpha + fresPow * 0.36, 0.22, 0.94);
+        }
+    }
     outColor = vec4(col, finalAlpha);
 }
 """
@@ -1676,6 +1732,10 @@ void main() {
         mHasClearcoatRoughTex = GLES30.glGetUniformLocation(modelProg, "uHasClearcoatRoughTex")
         mClearcoatUvScale = GLES30.glGetUniformLocation(modelProg, "uClearcoatUvScale")
         mIsCarPaint = GLES30.glGetUniformLocation(modelProg, "uIsCarPaint")
+        mMatClass = GLES30.glGetUniformLocation(modelProg, "uMatClass")
+        mEnvCube = GLES30.glGetUniformLocation(modelProg, "uEnvCube")
+        mEnvMaxMip = GLES30.glGetUniformLocation(modelProg, "uEnvMaxMip")
+        mCarGroundY = GLES30.glGetUniformLocation(modelProg, "uCarGroundY")
         mFlamePos = GLES30.glGetUniformLocation(modelProg, "uFlamePos")
         mFlameInt = GLES30.glGetUniformLocation(modelProg, "uFlameInt")
         mHeadL = GLES30.glGetUniformLocation(modelProg, "uHeadL")
@@ -2094,6 +2154,7 @@ void main() {
             GLES30.glUniform1f(mClearcoat, mat.clearcoat)
             GLES30.glUniform1f(mClearcoatRoughness, mat.clearcoatRoughness)
             GLES30.glUniform1f(mIsCarPaint, if (mat.isCarPaint) 1f else 0f)
+            GLES30.glUniform1i(mMatClass, mat.materialClass)
 
             GLES30.glUniform3f(
                 mEmissive,
@@ -2167,15 +2228,18 @@ void main() {
         shadowMapper.ensureSize(quality.shadowMapSize)
         if (!shadowMapper.ready) return
 
-        val ext = quality.shadowExtent
+        // В 3D-гараже сужаем орто-каскад до 7.5м прямо вокруг машины — в 3-4 раза выше плотность текселей теней деталей кузова!
+        val inGarage = (gameMode == GameMode.GARAGE)
+        val ext = if (inGarage) min(quality.shadowExtent, 7.5f) else quality.shadowExtent
         val chunkR = ext + 18f
         val batchR = ext + 12f
         val propR = ext + 14f
         val propR2 = propR * propR
 
         val cfx = sin(car.h); val cfz = cos(car.h)
-        val centerX = car.x + cfx * 8f
-        val centerZ = car.z + cfz * 8f
+        val ahead = if (inGarage) 0f else 8f
+        val centerX = car.x + cfx * ahead
+        val centerZ = car.z + cfz * ahead
         shadowMapper.updateLightMatrix(centerX, centerZ, ext)
         shadowMapper.beginShadowPass()
 
@@ -2413,7 +2477,8 @@ void main() {
                 carYaw = car.h,
                 shadowTexId = ct.carShadowTex,
                 hdrOutput = sceneHdr,
-                drawSkids = quality.skidMarks
+                drawSkids = quality.skidMarks,
+                carY = car.y
             )
         }
 
@@ -2462,6 +2527,16 @@ void main() {
             GLES30.glUniform1i(mOcclusionTex, 4)
             GLES30.glUniform1i(mEmissiveTex, 5)
             GLES30.glUniform1i(mClearcoatRoughTex, 6)
+            GLES30.glUniform1i(mEnvCube, 7)
+
+            val envCubeId = ct?.carEnvCube ?: texManager.fallbackCubeTexId
+            val envMip = ct?.carEnvMaxMip ?: 0f
+            GLES30.glUniform1f(mEnvMaxMip, envMip)
+            GLES30.glUniform1f(mCarGroundY, car.y)
+            if (envCubeId != 0) {
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE7)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_CUBE_MAP, envCubeId)
+            }
 
             // Безопасная привязка валидных 2D-текстур для неиспользуемых слотов (без фиктивных загрузок)
             val fallback2D = texManager.whiteTexId
@@ -2484,6 +2559,7 @@ void main() {
             GLES30.glUniform1f(mHasClearcoatRoughTex, 0f)
             GLES30.glUniform2f(mClearcoatUvScale, 1f, 1f)
             GLES30.glUniform1f(mIsCarPaint, 0f)
+            GLES30.glUniform1i(mMatClass, 0)
             GLES30.glUniform1f(mReceiveHeadlight, 1f)
             drawLandmarks(quality, ex, ez)
 

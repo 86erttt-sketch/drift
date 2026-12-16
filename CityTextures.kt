@@ -12,9 +12,14 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import java.util.Random
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -77,8 +82,10 @@ class CityTextures(
 
     val smokeSprite: Int
     val carShadowTex: Int
+    val carEnvCube: Int
+    val carEnvMaxMip: Float
 
-    private val ownedIds = ArrayList<Int>(28)
+    private val ownedIds = ArrayList<Int>(32)
     private var scratchPixels = IntArray(0)
 
     private fun obtainScratch(count: Int): IntArray {
@@ -188,6 +195,22 @@ class CityTextures(
 
         smokeSprite = up(buildSmokeSprite(smokeSz), repeat = false)
         carShadowTex = up(buildCarShadowTexture(shSz), repeat = false, mip = false)
+
+        val envCubeSz = when (resolutionTier) {
+            0 -> 64
+            1, 2 -> 128
+            else -> 256
+        }
+        carEnvMaxMip = when (envCubeSz) {
+            64 -> 5.0f
+            128 -> 6.0f
+            else -> 7.0f
+        }
+        val envId = tex.uploadCubemap(buildTokyoNightEnvCubemap(envCubeSz), generateMipmaps = true, recycleAfter = true)
+        if (envId != 0 && envId != tex.fallbackCubeTexId) {
+            ownedIds.add(envId)
+        }
+        carEnvCube = envId
     }
 
     fun release() {
@@ -1793,40 +1816,229 @@ class CityTextures(
         return bmp
     }
 
+    /**
+     * Многослойная мягкая контактная тень под автомобилем (AO днища + пятна контакта 4 шин + широкая полутень):
+     * - Учитывает сужение силуэта к переднему и заднему бамперам
+     * - Плавное гауссово затухание к краям квада (без видимых прямоугольных границ на мокром асфальте)
+     * - Глубокие контактные пятна под каждым колесом для ощущения реального веса автомобиля
+     */
     private fun buildCarShadowTexture(sz: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val pixels = obtainScratch(sz * sz)
-        val wx = 0.63f; val wzF = 0.52f; val wzR = -0.525f
+        // Координаты в пространстве расширенного квада (hw=1.48м, hl=2.95м)
+        val wx = 0.555f
+        val wzF = 0.450f
+        val wzR = -0.455f
 
         for (y in 0 until sz) {
             val ny = (y / (sz - 1f)) * 2f - 1f
+            // Лёгкое сужение силуэта кузова на свесах бамперов (перед/зад)
+            val bumperTaper = 1f - 0.12f * ((abs(ny) - 0.42f) / 0.36f).coerceIn(0f, 1f)
             for (x in 0 until sz) {
                 val nx = (x / (sz - 1f)) * 2f - 1f
-                val dxOut = max(0f, abs(nx) - 0.44f) / 0.56f
-                val dyOut = max(0f, abs(ny) - 0.58f) / 0.42f
-                val dOut = sqrt(dxOut * dxOut + dyOut * dyOut)
-                val softCore = (1f - dOut).coerceIn(0f, 1f)
-                val softA = softCore * softCore * (3f - 2f * softCore) * 0.54f
+                val ax = abs(nx)
+                val ay = abs(ny)
 
-                val dxIn = max(0f, abs(nx) - 0.40f) / 0.32f
-                val dyIn = max(0f, abs(ny) - 0.56f) / 0.24f
-                val dIn = sqrt(dxIn * dxIn + dyIn * dyIn)
-                val coreIn = (1f - dIn).coerceIn(0f, 1f)
-                val coreA = coreIn * coreIn * 0.48f
+                // 1. Широкая мягкая полутень рассеянного ночного неба (гауссово затухание, 0 на краю квада)
+                val dxPen = max(0f, ax - 0.46f * bumperTaper) / 0.50f
+                val dyPen = max(0f, ay - 0.58f) / 0.40f
+                val dPen2 = dxPen * dxPen + dyPen * dyPen
+                val edgeFade = (1f - max(0f, (max(ax, ay) - 0.84f) / 0.16f)).coerceIn(0f, 1f)
+                val penumbra = exp(-dPen2 * 3.2f) * 0.42f * edgeFade
 
-                var wheelA = 0f
+                // 2. Плотная центральная тень под днищем и порогами
+                val dxCore = max(0f, ax - 0.42f * bumperTaper) / 0.24f
+                val dyCore = max(0f, ay - 0.56f) / 0.20f
+                val dCore = sqrt(dxCore * dxCore + dyCore * dyCore)
+                val coreS = (1f - dCore).coerceIn(0f, 1f)
+                val underbodyCore = coreS * coreS * (3f - 2f * coreS) * 0.56f
+
+                // 3. Глубокие контактные тени прямо под пятнами 4 шин (прямоугольно-скруглённый профиль)
+                var tireContact = 0f
                 for (sx in floatArrayOf(-wx, wx)) {
                     for (szp in floatArrayOf(wzF, wzR)) {
-                        val wd = sqrt(((nx - sx) / 0.16f) * ((nx - sx) / 0.16f) + ((ny - szp) / 0.13f) * ((ny - szp) / 0.13f))
-                        val wc = (1f - wd).coerceIn(0f, 1f)
-                        wheelA = max(wheelA, wc * wc * 0.65f)
+                        val tdx = max(0f, abs(nx - sx) - 0.045f) / 0.115f
+                        val tdy = max(0f, abs(ny - szp) - 0.055f) / 0.115f
+                        val td2 = tdx * tdx + tdy * tdy
+                        val tc = exp(-td2 * 3.6f) * 0.72f
+                        tireContact = max(tireContact, tc)
                     }
                 }
-                val alpha = min(0.94f, softA + coreA + wheelA * 0.55f)
+
+                // 4. Комбинируем слои с естественным мягким насыщением (не режет в жёсткую единицу)
+                val combined = 1f - (1f - penumbra) * (1f - underbodyCore) * (1f - tireContact)
+                val alpha = combined.coerceIn(0f, 0.94f)
                 pixels[y * sz + x] = Color.argb((alpha * 255f).toInt(), 0, 0, 0)
             }
         }
         bmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
         return bmp
+    }
+
+    /**
+     * Бесшовная 6-гранная кубическая карта ночного Токио / Shutoku для фотореалистичных отражений на кузове:
+     * - Закодирована с HDR-запасом 3.0x (в шейдере распаковывается через pow(s, 2.2) * 3.0)
+     * - Чёткий горизонт, тёмный ночной зенит (без звёзд/галактик), силуэты небоскрёбов Токио с рядами окон,
+     *   плавные верхние ленты фонарей эстакады Shutoku (для длинных бликов на капоте/крыше/дверях)
+     *   и тёмный влажный асфальт в нижней полусфере (создаёт фирменный контрастный перелом отражений на бортах!)
+     */
+    private fun buildTokyoNightEnvCubemap(sz: Int): Array<Bitmap> {
+        val hdrRange = 3.0f
+        val invHdr = 1f / hdrRange
+        val invGamma = 1.0 / 2.2
+        val faces = Array(6) { Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888) }
+        val pixels = obtainScratch(sz * sz)
+
+        // Предвычисляем профиль небоскрёбов Токио по 128 секторам азимута (высота, тон окна, плотность)
+        val bldCount = 96
+        val bldHeight = FloatArray(bldCount)
+        val bldWarm = FloatArray(bldCount)
+        val bldAccent = FloatArray(bldCount)
+        for (i in 0 until bldCount) {
+            val h1 = hash2(i, 11, 701)
+            val h2 = hash2(i, 23, 709)
+            // Оставляем просветы дороги по оси ±Z и плотные кварталы по бокам
+            val ang = (i.toFloat() / bldCount) * 6.2831853f
+            val roadCorridor = abs(sin(ang)) // 0 вдоль дороги, 1 по бокам
+            val baseH = 0.045f + (0.055f + 0.21f * h1 * h1) * (0.38f + 0.62f * roadCorridor)
+            bldHeight[i] = baseH
+            bldWarm[i] = h2
+            bldAccent[i] = hash2(i, 37, 719)
+        }
+
+        for (face in 0 until 6) {
+            for (py in 0 until sz) {
+                val v = (py + 0.5f) / sz * 2f - 1f
+                for (px in 0 until sz) {
+                    val u = (px + 0.5f) / sz * 2f - 1f
+                    val dx: Float
+                    val dy: Float
+                    val dz: Float
+                    when (face) {
+                        0 -> { dx =  1f; dy = -v; dz = -u } // +X
+                        1 -> { dx = -1f; dy = -v; dz =  u } // -X
+                        2 -> { dx =  u;  dy =  1f; dz =  v } // +Y
+                        3 -> { dx =  u;  dy = -1f; dz = -v } // -Y
+                        4 -> { dx =  u;  dy = -v; dz =  1f } // +Z
+                        else -> { dx = -u; dy = -v; dz = -1f } // -Z
+                    }
+                    val invLen = 1f / sqrt(dx * dx + dy * dy + dz * dz)
+                    val nx = dx * invLen
+                    val ny = dy * invLen
+                    val nz = dz * invLen
+
+                    val az = atan2(nx.toDouble(), nz.toDouble()).toFloat() // -PI..PI
+                    val azNorm = (az / 6.2831853f + 1f) % 1f
+                    val bIdx = (azNorm * bldCount).toInt().coerceIn(0, bldCount - 1)
+                    val bLocalU = (azNorm * bldCount) - bIdx
+
+                    var r: Float
+                    var g: Float
+                    var b: Float
+
+                    if (ny >= 0f) {
+                        // Ночное небо Токио: глубокий тёмный зенит + сдержанное городское свечение у горизонта
+                        val skyT = ny.toDouble().pow(0.45).toFloat()
+                        r = 0.036f + (0.0045f - 0.036f) * skyT
+                        g = 0.044f + (0.0070f - 0.044f) * skyT
+                        b = 0.068f + (0.0155f - 0.068f) * skyT
+
+                        val horGlow = exp(-ny * 9.5f)
+                        r += 0.052f * horGlow
+                        g += 0.046f * horGlow
+                        b += 0.055f * horGlow
+
+                        // Силуэты небоскрёбов и мягкие ряды ночных окон
+                        val bh = bldHeight[bIdx]
+                        if (ny < bh) {
+                            // Тёмное стекло/бетон силуэта башни создаёт выразительный тёмный контраст в отражении!
+                            r = 0.010f + 0.010f * (ny / max(bh, 0.01f))
+                            g = 0.013f + 0.012f * (ny / max(bh, 0.01f))
+                            b = 0.022f + 0.018f * (ny / max(bh, 0.01f))
+
+                            // Сетка окон небоскрёба
+                            val colF = bLocalU * 5f
+                            val rowF = ny * 72f
+                            val cIdx = floor(colF).toInt()
+                            val rIdx = floor(rowF).toInt()
+                            val cf = colF - cIdx
+                            val rf = rowF - rIdx
+                            if (cf > 0.16f && cf < 0.84f && rf > 0.22f && rf < 0.78f) {
+                                val wSeed = hash2(bIdx * 13 + cIdx, rIdx, 733)
+                                val flSeed = hash2(bIdx, rIdx, 743)
+                                if (wSeed > 0.56f && flSeed > 0.22f) {
+                                    val wInt = (0.32f + 0.68f * hash2(bIdx + cIdx * 7, rIdx * 3, 751)) *
+                                        (1f - 0.35f * (ny / max(bh, 0.01f)))
+                                    val warm = bldWarm[bIdx]
+                                    val wr = 0.72f + 0.38f * warm
+                                    val wg = 0.82f + 0.06f * warm
+                                    val wb = 1.05f - 0.42f * warm
+                                    r += wr * wInt * 0.62f
+                                    g += wg * wInt * 0.62f
+                                    b += wb * wInt * 0.62f
+                                }
+                            }
+                            // Деликатные вывески на нижних этажах (без кислотного пересвета)
+                            if (ny < 0.042f && bldAccent[bIdx] > 0.74f && bLocalU > 0.20f && bLocalU < 0.80f) {
+                                val signKind = hash2(bIdx, 5, 761)
+                                val sr: Float; val sg: Float; val sb: Float
+                                when {
+                                    signKind < 0.38f -> { sr = 1.05f; sg = 0.62f; sb = 0.22f } // тёплый янтарь
+                                    signKind < 0.74f -> { sr = 0.32f; sg = 0.74f; sb = 1.05f } // холодный циан/белый
+                                    else -> { sr = 0.95f; sg = 0.18f; sb = 0.24f }             // глубокий красный Токио
+                                }
+                                val edge = (1f - abs(ny - 0.021f) / 0.021f).coerceIn(0f, 1f)
+                                r += sr * edge * 0.75f
+                                g += sg * edge * 0.75f
+                                b += sb * edge * 0.75f
+                            }
+                        }
+
+                        // Продольные верхние огни эстакады Shutoku (создают длинные гладкие блики на капоте, крыше и дверях!)
+                        // Две параллельные линии фонарей вдоль коридора трассы (nx ~ +-0.42..0.58, ny ~ 0.32..0.72)
+                        val sideBand = exp(-((abs(nx) - 0.48f) / 0.16f).let { it * it })
+                        val elevBand = exp(-((ny - 0.50f) / 0.18f).let { it * it })
+                        val zMod = (0.5f + 0.5f * cos(nz * 11.0f)).let { it * it * it }
+                        val highwayRibbon = sideBand * elevBand * (0.28f + 0.72f * zMod)
+                        // Тёплый натриевый + нейтрально-холодный LED оттенок магистрали
+                        r += 1.48f * highwayRibbon
+                        g += 1.16f * highwayRibbon
+                        b += 0.82f * highwayRibbon
+
+                        // Мягкий верхний студийный/мостовой блик над крышей (деликатный, без белой полосы)
+                        val overheadSoft = exp(-((ny - 0.76f) / 0.17f).let { it * it }) *
+                            exp(-((nx) / 0.26f).let { it * it }) *
+                            (0.35f + 0.65f * (0.5f + 0.5f * cos(nz * 8.5f)))
+                        r += 0.42f * overheadSoft
+                        g += 0.46f * overheadSoft
+                        b += 0.56f * overheadSoft
+                    } else {
+                        // Нижняя полусфера: тёмный мокрый асфальт (создаёт глубокий контрастный перелом на дверях и порогах!)
+                        val downT = (-ny).coerceIn(0f, 1f)
+                        val horizSoft = exp(-downT * 8.5f)
+                        r = 0.007f + 0.024f * horizSoft
+                        g = 0.008f + 0.028f * horizSoft
+                        b = 0.011f + 0.042f * horizSoft
+
+                        // Слабые вытянутые отражения фонарей на мокрой дороге снизу вверх на пороги и двери
+                        val wetSide = exp(-((abs(nx) - 0.46f) / 0.22f).let { it * it })
+                        val wetElev = exp(-((downT - 0.28f) / 0.22f).let { it * it })
+                        val wetZ = (0.5f + 0.5f * cos(nz * 9.0f)).let { it * it }
+                        val roadRefl = wetSide * wetElev * (0.25f + 0.75f * wetZ) * 0.28f
+                        r += 0.95f * roadRefl
+                        g += 0.76f * roadRefl
+                        b += 0.58f * roadRefl
+                    }
+
+                    // Упаковываем линейный HDR (0..3.0) в sRGB 8-бит для точной аппаратной трилинейной фильтрации
+                    val cr = ((r * invHdr).coerceIn(0f, 1f).toDouble().pow(invGamma) * 255.0).toInt().coerceIn(0, 255)
+                    val cg = ((g * invHdr).coerceIn(0f, 1f).toDouble().pow(invGamma) * 255.0).toInt().coerceIn(0, 255)
+                    val cb = ((b * invHdr).coerceIn(0f, 1f).toDouble().pow(invGamma) * 255.0).toInt().coerceIn(0, 255)
+                    pixels[py * sz + px] = Color.argb(255, cr, cg, cb)
+                }
+            }
+            faces[face].setPixels(pixels, 0, sz, 0, 0, sz, sz)
+        }
+        return faces
     }
 }

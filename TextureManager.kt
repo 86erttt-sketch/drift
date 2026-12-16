@@ -13,6 +13,8 @@ class TextureManager {
         private set
     var blackTexId: Int = 0
         private set
+    var fallbackCubeTexId: Int = 0
+        private set
     var maxTexSize: Int = 2048
         private set
     private var maxAnisotropy: Float = 1f
@@ -24,6 +26,7 @@ class TextureManager {
         textures.clear()
         whiteTexId = 0
         blackTexId = 0
+        fallbackCubeTexId = 0
         maxTexSize = 2048
         maxAnisotropy = 1f
     }
@@ -42,6 +45,7 @@ class TextureManager {
         }
         whiteTexId = createSolidRgba(255, 255, 255, 255)
         blackTexId = createSolidRgba(0, 0, 0, 255)
+        fallbackCubeTexId = createSolidCubemap(18, 22, 32, 255)
     }
 
     fun uploadEncodedImage(bytes: ByteArray): Int {
@@ -144,8 +148,73 @@ class TextureManager {
         return id
     }
 
+    fun uploadCubemap(
+        faces: Array<Bitmap>,
+        generateMipmaps: Boolean = true,
+        recycleAfter: Boolean = true
+    ): Int {
+        if (faces.size != 6) {
+            if (recycleAfter) for (f in faces) f.recycle()
+            return fallbackCubeTexId
+        }
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        val id = ids[0]
+        if (id == 0) {
+            if (recycleAfter) for (f in faces) f.recycle()
+            return fallbackCubeTexId
+        }
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_CUBE_MAP, id)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_WRAP_R, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(
+            GLES30.GL_TEXTURE_CUBE_MAP,
+            GLES30.GL_TEXTURE_MIN_FILTER,
+            if (generateMipmaps) GLES30.GL_LINEAR_MIPMAP_LINEAR else GLES30.GL_LINEAR
+        )
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        for (i in 0 until 6) {
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, faces[i], 0)
+            if (recycleAfter) faces[i].recycle()
+        }
+        if (generateMipmaps) {
+            GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_CUBE_MAP)
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_CUBE_MAP, 0)
+        textures.add(id)
+        return id
+    }
+
+    private fun createSolidCubemap(r: Int, g: Int, b: Int, a: Int): Int {
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        val id = ids[0]
+        if (id == 0) return 0
+        val buf = ByteBuffer.allocateDirect(4)
+        buf.put(r.toByte()).put(g.toByte()).put(b.toByte()).put(a.toByte())
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_CUBE_MAP, id)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_WRAP_R, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        for (i in 0 until 6) {
+            buf.position(0)
+            GLES30.glTexImage2D(
+                GLES30.GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GLES30.GL_RGBA, 1, 1, 0,
+                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf
+            )
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_CUBE_MAP, 0)
+        textures.add(id)
+        return id
+    }
+
     fun deleteTexture(id: Int) {
-        if (id == 0 || id == whiteTexId || id == blackTexId) return
+        if (id == 0 || id == whiteTexId || id == blackTexId || id == fallbackCubeTexId) return
         GLES30.glDeleteTextures(1, intArrayOf(id), 0)
         textures.remove(id)
     }
@@ -179,5 +248,6 @@ class TextureManager {
         }
         whiteTexId = 0
         blackTexId = 0
+        fallbackCubeTexId = 0
     }
 }
