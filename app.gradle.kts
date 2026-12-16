@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 51
-        versionName = "2.20-challenger-black-overhaul"
+        versionCode = 52
+        versionName = "2.20.1-challenger-build-fix"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

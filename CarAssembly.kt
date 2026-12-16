@@ -126,7 +126,7 @@ class CarAssembly private constructor(
                 setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.014f, 0.006f)
 
                 // 4) Задний ход: только две узкие боковые LED-щели по краям тёмной панели DODGE и только при реальном движении назад
-                val revLevel = if (reversing && physics.forwardSpeed < -0.25f) 1.35f else 0.0f
+                val revLevel = if (reversing && vehicle.forwardSpeed < -0.25f) 1.35f else 0.0f
                 setGroupEmissive(reverseLightsGroup, revLevel, 0.96f, 0.97f, 1.0f)
             }
         }

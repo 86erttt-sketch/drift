@@ -485,9 +485,10 @@ object MeshGeometryUtils {
             t += 3
         }
 
-        val first = if (trueIdx.isNotEmpty()) compactIndexedSubset(src, trueIdx) else null
-        val second = if (falseIdx.isNotEmpty()) compactIndexedSubset(src, falseIdx) else null
-        return Pair(first, second)
+        return Pair(
+            compactSubset(src, trueIdx),
+            compactSubset(src, falseIdx)
+        )
     }
 
     fun splitPrimitiveByPredicate(
