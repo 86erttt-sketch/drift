@@ -519,10 +519,10 @@ class CarAssembly private constructor(
             )
             when {
                 lower == "carpaint" -> {
-                    // Двухслойный металлик Bayside Blue R34: бархатная металлическая база + зеркальный полиуретановый лак
-                    mat.baseColor[0] = 0.90f; mat.baseColor[1] = 0.90f; mat.baseColor[2] = 0.92f
-                    mat.metallic = 0.42f; mat.roughness = 0.28f; mat.clearcoat = 1.0f; mat.clearcoatRoughness = 0.042f
-                    mat.occlusionStrength = 0.50f
+                    // Двухслойный металлик Bayside Blue R34: глубокая сапфирово-синяя база + глубокий глянцевый лак
+                    mat.baseColor[0] = 0.86f; mat.baseColor[1] = 0.89f; mat.baseColor[2] = 0.96f
+                    mat.metallic = 0.46f; mat.roughness = 0.27f; mat.clearcoat = 1.0f; mat.clearcoatRoughness = 0.038f
+                    mat.occlusionStrength = 0.52f
                     mat.isCarPaint = true
                     mat.materialClass = 1
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
@@ -1217,11 +1217,11 @@ class CarAssembly private constructor(
             when {
                 lower == "paint" -> {
                     // Глубокий двухслойный металлик Midnight Purple + зеркальный лак Clearcoat (без пластикового глянца!)
-                    mat.baseColor[0] = 0.21f; mat.baseColor[1] = 0.100f; mat.baseColor[2] = 0.36f
-                    mat.metallic = 0.48f; mat.roughness = 0.26f
+                    mat.baseColor[0] = 0.22f; mat.baseColor[1] = 0.098f; mat.baseColor[2] = 0.38f
+                    mat.metallic = 0.50f; mat.roughness = 0.26f
                     mat.clearcoat = 1.0f
-                    // Деликатная микровариация шероховатости лака из GLB-карты в глянцевом диапазоне 0.04..0.068
-                    mat.clearcoatRoughness = if (mat.hasClearcoatRoughnessTex) 0.072f else 0.044f
+                    // Деликатная микровариация шероховатости лака из GLB-карты в глянцевом диапазоне 0.036..0.058
+                    mat.clearcoatRoughness = if (mat.hasClearcoatRoughnessTex) 0.062f else 0.038f
                     mat.isCarPaint = true
                     mat.materialClass = 1
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true

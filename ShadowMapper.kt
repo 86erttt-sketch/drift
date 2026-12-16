@@ -201,7 +201,7 @@ void main() {
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         // Точный polygonOffset сохраняет тонкие тени деталей кузова (спойлер, зеркала, арки) без shadow acne
         GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
-        GLES30.glPolygonOffset(0.95f, 1.4f)
+        GLES30.glPolygonOffset(0.80f, 1.15f)
 
         GLES30.glUseProgram(depthProg)
         GLES30.glUniformMatrix4fv(uLightVP, 1, false, lightVP, 0)

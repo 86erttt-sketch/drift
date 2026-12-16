@@ -1839,35 +1839,36 @@ class CityTextures(
                 val ax = abs(nx)
                 val ay = abs(ny)
 
-                // 1. Широкая мягкая полутень рассеянного ночного неба (гауссово затухание, 0 на краю квада)
-                val dxPen = max(0f, ax - 0.46f * bumperTaper) / 0.50f
-                val dyPen = max(0f, ay - 0.58f) / 0.40f
+                // 1. Широкая мягкая полутень рассеянного ночного неба (плавное гауссово затухание к краям квада)
+                val dxPen = max(0f, ax - 0.44f * bumperTaper) / 0.52f
+                val dyPen = max(0f, ay - 0.56f) / 0.42f
                 val dPen2 = dxPen * dxPen + dyPen * dyPen
-                val edgeFade = (1f - max(0f, (max(ax, ay) - 0.84f) / 0.16f)).coerceIn(0f, 1f)
-                val penumbra = exp(-dPen2 * 3.2f) * 0.42f * edgeFade
+                val edgeFade = (1f - max(0f, (max(ax, ay) - 0.82f) / 0.18f)).coerceIn(0f, 1f)
+                val edgeSmooth = edgeFade * edgeFade * (3f - 2f * edgeFade)
+                val penumbra = exp(-dPen2 * 2.85f) * 0.48f * edgeSmooth
 
-                // 2. Плотная центральная тень под днищем и порогами
-                val dxCore = max(0f, ax - 0.42f * bumperTaper) / 0.24f
-                val dyCore = max(0f, ay - 0.56f) / 0.20f
+                // 2. Плотная центральная тень под днищем, порогами и диффузором
+                val dxCore = max(0f, ax - 0.41f * bumperTaper) / 0.22f
+                val dyCore = max(0f, ay - 0.55f) / 0.19f
                 val dCore = sqrt(dxCore * dxCore + dyCore * dyCore)
                 val coreS = (1f - dCore).coerceIn(0f, 1f)
-                val underbodyCore = coreS * coreS * (3f - 2f * coreS) * 0.56f
+                val underbodyCore = coreS * coreS * (3f - 2f * coreS) * 0.66f
 
-                // 3. Глубокие контактные тени прямо под пятнами 4 шин (прямоугольно-скруглённый профиль)
+                // 3. Глубокие контактные тени прямо под пятнами 4 шин
                 var tireContact = 0f
                 for (sx in floatArrayOf(-wx, wx)) {
                     for (szp in floatArrayOf(wzF, wzR)) {
-                        val tdx = max(0f, abs(nx - sx) - 0.045f) / 0.115f
-                        val tdy = max(0f, abs(ny - szp) - 0.055f) / 0.115f
+                        val tdx = max(0f, abs(nx - sx) - 0.042f) / 0.110f
+                        val tdy = max(0f, abs(ny - szp) - 0.052f) / 0.110f
                         val td2 = tdx * tdx + tdy * tdy
-                        val tc = exp(-td2 * 3.6f) * 0.72f
+                        val tc = exp(-td2 * 3.4f) * 0.78f
                         tireContact = max(tireContact, tc)
                     }
                 }
 
-                // 4. Комбинируем слои с естественным мягким насыщением (не режет в жёсткую единицу)
+                // 4. Комбинируем слои с естественным мягким насыщением
                 val combined = 1f - (1f - penumbra) * (1f - underbodyCore) * (1f - tireContact)
-                val alpha = combined.coerceIn(0f, 0.94f)
+                val alpha = combined.coerceIn(0f, 0.95f)
                 pixels[y * sz + x] = Color.argb((alpha * 255f).toInt(), 0, 0, 0)
             }
         }
@@ -1956,62 +1957,65 @@ class CityTextures(
                             g = 0.013f + 0.012f * (ny / max(bh, 0.01f))
                             b = 0.022f + 0.018f * (ny / max(bh, 0.01f))
 
-                            // Сетка окон небоскрёба
-                            val colF = bLocalU * 5f
-                            val rowF = ny * 72f
+                            // Мягкая многоэтажная сетка окон небоскрёба (без резкого пиксельного алиасинга на изгибах кузова)
+                            val colF = bLocalU * 4f
+                            val rowF = ny * 46f
                             val cIdx = floor(colF).toInt()
                             val rIdx = floor(rowF).toInt()
                             val cf = colF - cIdx
                             val rf = rowF - rIdx
-                            if (cf > 0.16f && cf < 0.84f && rf > 0.22f && rf < 0.78f) {
+                            val winMaskX = (1f - ((abs(cf - 0.5f) - 0.18f) / 0.22f).coerceIn(0f, 1f))
+                            val winMaskY = (1f - ((abs(rf - 0.5f) - 0.16f) / 0.22f).coerceIn(0f, 1f))
+                            val winSoft = winMaskX * winMaskY
+                            if (winSoft > 0.01f) {
                                 val wSeed = hash2(bIdx * 13 + cIdx, rIdx, 733)
                                 val flSeed = hash2(bIdx, rIdx, 743)
-                                if (wSeed > 0.56f && flSeed > 0.22f) {
-                                    val wInt = (0.32f + 0.68f * hash2(bIdx + cIdx * 7, rIdx * 3, 751)) *
-                                        (1f - 0.35f * (ny / max(bh, 0.01f)))
+                                if (wSeed > 0.54f && flSeed > 0.20f) {
+                                    val wInt = (0.34f + 0.66f * hash2(bIdx + cIdx * 7, rIdx * 3, 751)) *
+                                        (1f - 0.30f * (ny / max(bh, 0.01f))) * winSoft
                                     val warm = bldWarm[bIdx]
-                                    val wr = 0.72f + 0.38f * warm
-                                    val wg = 0.82f + 0.06f * warm
-                                    val wb = 1.05f - 0.42f * warm
-                                    r += wr * wInt * 0.62f
-                                    g += wg * wInt * 0.62f
-                                    b += wb * wInt * 0.62f
+                                    val wr = 0.72f + 0.40f * warm
+                                    val wg = 0.84f + 0.06f * warm
+                                    val wb = 1.08f - 0.44f * warm
+                                    r += wr * wInt * 0.58f
+                                    g += wg * wInt * 0.58f
+                                    b += wb * wInt * 0.58f
                                 }
                             }
-                            // Деликатные вывески на нижних этажах (без кислотного пересвета)
-                            if (ny < 0.042f && bldAccent[bIdx] > 0.74f && bLocalU > 0.20f && bLocalU < 0.80f) {
+                            // Мягкие вертикальные и горизонтальные неоновые вывески на фасадах (как в ночном Токио)
+                            if (ny < 0.065f && bldAccent[bIdx] > 0.70f && bLocalU > 0.16f && bLocalU < 0.84f) {
                                 val signKind = hash2(bIdx, 5, 761)
                                 val sr: Float; val sg: Float; val sb: Float
                                 when {
-                                    signKind < 0.38f -> { sr = 1.05f; sg = 0.62f; sb = 0.22f } // тёплый янтарь
-                                    signKind < 0.74f -> { sr = 0.32f; sg = 0.74f; sb = 1.05f } // холодный циан/белый
-                                    else -> { sr = 0.95f; sg = 0.18f; sb = 0.24f }             // глубокий красный Токио
+                                    signKind < 0.38f -> { sr = 1.08f; sg = 0.56f; sb = 0.18f } // тёплый неоновый янтарь/оранж
+                                    signKind < 0.74f -> { sr = 0.30f; sg = 0.78f; sb = 1.12f } // холодный белый/циан
+                                    else -> { sr = 0.98f; sg = 0.16f; sb = 0.22f }             // глубокий красный Токио
                                 }
-                                val edge = (1f - abs(ny - 0.021f) / 0.021f).coerceIn(0f, 1f)
-                                r += sr * edge * 0.75f
-                                g += sg * edge * 0.75f
-                                b += sb * edge * 0.75f
+                                val edgeY = (1f - abs(ny - 0.032f) / 0.032f).coerceIn(0f, 1f)
+                                val edgeX = (1f - abs(bLocalU - 0.5f) / 0.34f).coerceIn(0f, 1f)
+                                val signMask = edgeY * edgeY * edgeX
+                                r += sr * signMask * 0.72f
+                                g += sg * signMask * 0.72f
+                                b += sb * signMask * 0.72f
                             }
                         }
 
-                        // Продольные верхние огни эстакады Shutoku (создают длинные гладкие блики на капоте, крыше и дверях!)
-                        // Две параллельные линии фонарей вдоль коридора трассы (nx ~ +-0.42..0.58, ny ~ 0.32..0.72)
-                        val sideBand = exp(-((abs(nx) - 0.48f) / 0.16f).let { it * it })
-                        val elevBand = exp(-((ny - 0.50f) / 0.18f).let { it * it })
-                        val zMod = (0.5f + 0.5f * cos(nz * 11.0f)).let { it * it * it }
-                        val highwayRibbon = sideBand * elevBand * (0.28f + 0.72f * zMod)
-                        // Тёплый натриевый + нейтрально-холодный LED оттенок магистрали
-                        r += 1.48f * highwayRibbon
-                        g += 1.16f * highwayRibbon
-                        b += 0.82f * highwayRibbon
+                        // Длинные плавные ленты верхних фонарей магистрали Shutoku (создают широкие жидкие блики по капоту, крыше и плечам дверей!)
+                        val sideBand = exp(-((abs(nx) - 0.46f) / 0.20f).let { it * it })
+                        val elevBand = exp(-((ny - 0.48f) / 0.22f).let { it * it })
+                        val zWave = 0.62f + 0.38f * cos(nz * 4.5f)
+                        val highwayRibbon = sideBand * elevBand * zWave
+                        r += 1.38f * highwayRibbon
+                        g += 1.14f * highwayRibbon
+                        b += 0.92f * highwayRibbon
 
-                        // Мягкий верхний студийный/мостовой блик над крышей (деликатный, без белой полосы)
-                        val overheadSoft = exp(-((ny - 0.76f) / 0.17f).let { it * it }) *
-                            exp(-((nx) / 0.26f).let { it * it }) *
-                            (0.35f + 0.65f * (0.5f + 0.5f * cos(nz * 8.5f)))
-                        r += 0.42f * overheadSoft
-                        g += 0.46f * overheadSoft
-                        b += 0.56f * overheadSoft
+                        // Широкий верхний световой купол над крышей и капотом (мягкий градиент без точечного шума)
+                        val overheadSoft = exp(-((ny - 0.74f) / 0.22f).let { it * it }) *
+                            exp(-((nx) / 0.34f).let { it * it }) *
+                            (0.65f + 0.35f * cos(nz * 3.6f))
+                        r += 0.46f * overheadSoft
+                        g += 0.52f * overheadSoft
+                        b += 0.64f * overheadSoft
                     } else {
                         // Нижняя полусфера: тёмный мокрый асфальт (создаёт глубокий контрастный перелом на дверях и порогах!)
                         val downT = (-ny).coerceIn(0f, 1f)
