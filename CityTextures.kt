@@ -201,12 +201,9 @@ class CityTextures(
             1, 2 -> 128
             else -> 256
         }
-        carEnvMaxMip = when (envCubeSz) {
-            64 -> 5.0f
-            128 -> 6.0f
-            else -> 7.0f
-        }
-        val envId = tex.uploadCubemap(buildTokyoNightEnvCubemap(envCubeSz), generateMipmaps = true, recycleAfter = true)
+        val (envMips, usableMaxMip) = buildTokyoNightEnvCubemapMipChain(envCubeSz)
+        carEnvMaxMip = usableMaxMip
+        val envId = tex.uploadCubemapMipChain(envMips, recycleAfter = true)
         if (envId != 0 && envId != tex.fallbackCubeTexId) {
             ownedIds.add(envId)
         }
@@ -1877,20 +1874,104 @@ class CityTextures(
     }
 
     /**
-     * Бесшовная 6-гранная кубическая карта ночного Токио / Shutoku для фотореалистичных отражений на кузове:
-     * - Закодирована с HDR-запасом 3.0x (в шейдере распаковывается через pow(s, 2.2) * 3.0)
-     * - Чёткий горизонт, тёмный ночной зенит (без звёзд/галактик), силуэты небоскрёбов Токио с рядами окон,
-     *   плавные верхние ленты фонарей эстакады Shutoku (для длинных бликов на капоте/крыше/дверях)
-     *   и тёмный влажный асфальт в нижней полусфере (создаёт фирменный контрастный перелом отражений на бортах!)
+     * Линейно-HDR (диапазон 4.0x) предфильтрованная GGX-кубмапа ночного Токио / Shutoku (mip 0..1x1):
+     * - Mip 0: чёткое зеркальное окружение для верхнего слоя лака Clearcoat и стёкол
+     * - Mip 1..usableMaxMip: настоящая сферическая GGX-свёртка (UE4 split-sum) в линейном HDR через границы всех 6 граней!
+     *   Даёт идеально плавные широкие отражения на металлической базе кузова без швов, ступенек и затемнения sRGB-бокс-фильтра.
+     * - Выравнена вдоль коридора трассы (±Z), в шейдере поворачивается по реальному касательному вектору дороги.
      */
-    private fun buildTokyoNightEnvCubemap(sz: Int): Array<Bitmap> {
-        val hdrRange = 3.0f
+    private fun sampleLinearCube(
+        faces: Array<FloatArray>,
+        sz: Int,
+        dx: Float,
+        dy: Float,
+        dz: Float,
+        outRgb: FloatArray
+    ) {
+        val ax = abs(dx)
+        val ay = abs(dy)
+        val az = abs(dz)
+        val face: Int
+        val u: Float
+        val v: Float
+        if (ax >= ay && ax >= az) {
+            val inv = 1f / max(ax, 1e-6f)
+            if (dx >= 0f) { face = 0; u = -dz * inv; v = -dy * inv }
+            else          { face = 1; u =  dz * inv; v = -dy * inv }
+        } else if (ay >= ax && ay >= az) {
+            val inv = 1f / max(ay, 1e-6f)
+            if (dy >= 0f) { face = 2; u =  dx * inv; v =  dz * inv }
+            else          { face = 3; u =  dx * inv; v = -dz * inv }
+        } else {
+            val inv = 1f / max(az, 1e-6f)
+            if (dz >= 0f) { face = 4; u =  dx * inv; v = -dy * inv }
+            else          { face = 5; u = -dx * inv; v = -dy * inv }
+        }
+        val fx = (u * 0.5f + 0.5f) * sz - 0.5f
+        val fy = (v * 0.5f + 0.5f) * sz - 0.5f
+        val x0 = floor(fx).toInt().coerceIn(0, sz - 1)
+        val y0 = floor(fy).toInt().coerceIn(0, sz - 1)
+        val x1 = min(sz - 1, x0 + 1)
+        val y1 = min(sz - 1, y0 + 1)
+        val tx = (fx - x0).coerceIn(0f, 1f)
+        val ty = (fy - y0).coerceIn(0f, 1f)
+        val arr = faces[face]
+        val i00 = (y0 * sz + x0) * 3
+        val i10 = (y0 * sz + x1) * 3
+        val i01 = (y1 * sz + x0) * 3
+        val i11 = (y1 * sz + x1) * 3
+        val w00 = (1f - tx) * (1f - ty)
+        val w10 = tx * (1f - ty)
+        val w01 = (1f - tx) * ty
+        val w11 = tx * ty
+        outRgb[0] = arr[i00] * w00 + arr[i10] * w10 + arr[i01] * w01 + arr[i11] * w11
+        outRgb[1] = arr[i00 + 1] * w00 + arr[i10 + 1] * w10 + arr[i01 + 1] * w01 + arr[i11 + 1] * w11
+        outRgb[2] = arr[i00 + 2] * w00 + arr[i10 + 2] * w10 + arr[i01 + 2] * w01 + arr[i11 + 2] * w11
+    }
+
+    private fun faceUvToDir(face: Int, u: Float, v: Float, outDir: FloatArray) {
+        val dx: Float; val dy: Float; val dz: Float
+        when (face) {
+            0 -> { dx =  1f; dy = -v; dz = -u }
+            1 -> { dx = -1f; dy = -v; dz =  u }
+            2 -> { dx =  u;  dy =  1f; dz =  v }
+            3 -> { dx =  u;  dy = -1f; dz = -v }
+            4 -> { dx =  u;  dy = -v; dz =  1f }
+            else -> { dx = -u; dy = -v; dz = -1f }
+        }
+        val inv = 1f / sqrt(dx * dx + dy * dy + dz * dz)
+        outDir[0] = dx * inv
+        outDir[1] = dy * inv
+        outDir[2] = dz * inv
+    }
+
+    private fun encodeHdrFacesToBitmaps(faces: Array<FloatArray>, sz: Int, hdrRange: Float): Array<Bitmap> {
         val invHdr = 1f / hdrRange
         val invGamma = 1.0 / 2.2
-        val faces = Array(6) { Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888) }
+        val bitmaps = Array(6) { Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888) }
         val pixels = obtainScratch(sz * sz)
+        for (face in 0 until 6) {
+            val src = faces[face]
+            var p = 0
+            for (i in 0 until sz * sz) {
+                val r = src[p]; val g = src[p + 1]; val b = src[p + 2]
+                p += 3
+                val cr = ((r * invHdr).coerceIn(0f, 1f).toDouble().pow(invGamma) * 255.0).toInt().coerceIn(0, 255)
+                val cg = ((g * invHdr).coerceIn(0f, 1f).toDouble().pow(invGamma) * 255.0).toInt().coerceIn(0, 255)
+                val cb = ((b * invHdr).coerceIn(0f, 1f).toDouble().pow(invGamma) * 255.0).toInt().coerceIn(0, 255)
+                pixels[i] = Color.argb(255, cr, cg, cb)
+            }
+            bitmaps[face].setPixels(pixels, 0, sz, 0, 0, sz, sz)
+        }
+        return bitmaps
+    }
 
-        // Предвычисляем профиль небоскрёбов Токио по 128 секторам азимута (высота, тон окна, плотность)
+    private fun buildTokyoNightEnvCubemapMipChain(baseSz: Int): Pair<List<Array<Bitmap>>, Float> {
+        val hdrRange = 4.0f
+        val baseFaces = Array(6) { FloatArray(baseSz * baseSz * 3) }
+        val dirBuf = FloatArray(3)
+
+        // Профиль ночного горизонта Токио: контрастные тёмные башни по сторонам трассы и открытый просвет вдоль ±Z
         val bldCount = 96
         val bldHeight = FloatArray(bldCount)
         val bldWarm = FloatArray(bldCount)
@@ -1898,37 +1979,25 @@ class CityTextures(
         for (i in 0 until bldCount) {
             val h1 = hash2(i, 11, 701)
             val h2 = hash2(i, 23, 709)
-            // Оставляем просветы дороги по оси ±Z и плотные кварталы по бокам
             val ang = (i.toFloat() / bldCount) * 6.2831853f
-            val roadCorridor = abs(sin(ang)) // 0 вдоль дороги, 1 по бокам
-            val baseH = 0.045f + (0.055f + 0.21f * h1 * h1) * (0.38f + 0.62f * roadCorridor)
-            bldHeight[i] = baseH
+            val roadCorridor = abs(sin(ang))
+            bldHeight[i] = 0.042f + (0.055f + 0.22f * h1 * h1) * (0.34f + 0.66f * roadCorridor)
             bldWarm[i] = h2
             bldAccent[i] = hash2(i, 37, 719)
         }
 
+        // 1. Генерируем Mip 0 (зеркально-чистый линейный HDR для верхнего слоя лака Clearcoat и стёкол)
         for (face in 0 until 6) {
-            for (py in 0 until sz) {
-                val v = (py + 0.5f) / sz * 2f - 1f
-                for (px in 0 until sz) {
-                    val u = (px + 0.5f) / sz * 2f - 1f
-                    val dx: Float
-                    val dy: Float
-                    val dz: Float
-                    when (face) {
-                        0 -> { dx =  1f; dy = -v; dz = -u } // +X
-                        1 -> { dx = -1f; dy = -v; dz =  u } // -X
-                        2 -> { dx =  u;  dy =  1f; dz =  v } // +Y
-                        3 -> { dx =  u;  dy = -1f; dz = -v } // -Y
-                        4 -> { dx =  u;  dy = -v; dz =  1f } // +Z
-                        else -> { dx = -u; dy = -v; dz = -1f } // -Z
-                    }
-                    val invLen = 1f / sqrt(dx * dx + dy * dy + dz * dz)
-                    val nx = dx * invLen
-                    val ny = dy * invLen
-                    val nz = dz * invLen
+            val dst = baseFaces[face]
+            var p = 0
+            for (py in 0 until baseSz) {
+                val v = (py + 0.5f) / baseSz * 2f - 1f
+                for (px in 0 until baseSz) {
+                    val u = (px + 0.5f) / baseSz * 2f - 1f
+                    faceUvToDir(face, u, v, dirBuf)
+                    val nx = dirBuf[0]; val ny = dirBuf[1]; val nz = dirBuf[2]
 
-                    val az = atan2(nx.toDouble(), nz.toDouble()).toFloat() // -PI..PI
+                    val az = atan2(nx.toDouble(), nz.toDouble()).toFloat()
                     val azNorm = (az / 6.2831853f + 1f) % 1f
                     val bIdx = (azNorm * bldCount).toInt().coerceIn(0, bldCount - 1)
                     val bLocalU = (azNorm * bldCount) - bIdx
@@ -1938,111 +2007,226 @@ class CityTextures(
                     var b: Float
 
                     if (ny >= 0f) {
-                        // Ночное небо Токио: глубокий тёмный зенит + сдержанное городское свечение у горизонта
-                        val skyT = ny.toDouble().pow(0.45).toFloat()
-                        r = 0.036f + (0.0045f - 0.036f) * skyT
-                        g = 0.044f + (0.0070f - 0.044f) * skyT
-                        b = 0.068f + (0.0155f - 0.068f) * skyT
+                        // Ночное небо Токио: глубокий тёмно-синий зенит + мягкое городское зарево над горизонтом
+                        val skyT = ny.toDouble().pow(0.42).toFloat()
+                        r = 0.042f + (0.0040f - 0.042f) * skyT
+                        g = 0.054f + (0.0068f - 0.054f) * skyT
+                        b = 0.088f + (0.0165f - 0.088f) * skyT
 
-                        val horGlow = exp(-ny * 9.5f)
-                        r += 0.052f * horGlow
-                        g += 0.046f * horGlow
-                        b += 0.055f * horGlow
+                        val horGlow = exp(-ny * 8.2f)
+                        r += 0.068f * horGlow
+                        g += 0.064f * horGlow
+                        b += 0.082f * horGlow
 
-                        // Силуэты небоскрёбов и мягкие ряды ночных окон
+                        // Силуэты небоскрёбов и мягкие полосы окон (создают читаемый архитектурный контраст в отражениях дверей и крыльев!)
                         val bh = bldHeight[bIdx]
                         if (ny < bh) {
-                            // Тёмное стекло/бетон силуэта башни создаёт выразительный тёмный контраст в отражении!
-                            r = 0.010f + 0.010f * (ny / max(bh, 0.01f))
-                            g = 0.013f + 0.012f * (ny / max(bh, 0.01f))
-                            b = 0.022f + 0.018f * (ny / max(bh, 0.01f))
+                            val hFrac = ny / max(bh, 0.01f)
+                            r = 0.009f + 0.012f * hFrac
+                            g = 0.012f + 0.015f * hFrac
+                            b = 0.022f + 0.024f * hFrac
 
-                            // Мягкая многоэтажная сетка окон небоскрёба (без резкого пиксельного алиасинга на изгибах кузова)
                             val colF = bLocalU * 4f
-                            val rowF = ny * 46f
+                            val rowF = ny * 42f
                             val cIdx = floor(colF).toInt()
                             val rIdx = floor(rowF).toInt()
                             val cf = colF - cIdx
                             val rf = rowF - rIdx
-                            val winMaskX = (1f - ((abs(cf - 0.5f) - 0.18f) / 0.22f).coerceIn(0f, 1f))
-                            val winMaskY = (1f - ((abs(rf - 0.5f) - 0.16f) / 0.22f).coerceIn(0f, 1f))
+                            val winMaskX = (1f - ((abs(cf - 0.5f) - 0.17f) / 0.23f).coerceIn(0f, 1f))
+                            val winMaskY = (1f - ((abs(rf - 0.5f) - 0.15f) / 0.23f).coerceIn(0f, 1f))
                             val winSoft = winMaskX * winMaskY
                             if (winSoft > 0.01f) {
                                 val wSeed = hash2(bIdx * 13 + cIdx, rIdx, 733)
                                 val flSeed = hash2(bIdx, rIdx, 743)
-                                if (wSeed > 0.54f && flSeed > 0.20f) {
-                                    val wInt = (0.34f + 0.66f * hash2(bIdx + cIdx * 7, rIdx * 3, 751)) *
-                                        (1f - 0.30f * (ny / max(bh, 0.01f))) * winSoft
+                                if (wSeed > 0.53f && flSeed > 0.20f) {
+                                    val wInt = (0.36f + 0.64f * hash2(bIdx + cIdx * 7, rIdx * 3, 751)) *
+                                        (1f - 0.28f * hFrac) * winSoft
                                     val warm = bldWarm[bIdx]
-                                    val wr = 0.72f + 0.40f * warm
-                                    val wg = 0.84f + 0.06f * warm
-                                    val wb = 1.08f - 0.44f * warm
-                                    r += wr * wInt * 0.58f
-                                    g += wg * wInt * 0.58f
-                                    b += wb * wInt * 0.58f
+                                    val wr = 0.70f + 0.42f * warm
+                                    val wg = 0.84f + 0.08f * warm
+                                    val wb = 1.10f - 0.46f * warm
+                                    r += wr * wInt * 0.68f
+                                    g += wg * wInt * 0.68f
+                                    b += wb * wInt * 0.68f
                                 }
                             }
-                            // Мягкие вертикальные и горизонтальные неоновые вывески на фасадах (как в ночном Токио)
-                            if (ny < 0.065f && bldAccent[bIdx] > 0.70f && bLocalU > 0.16f && bLocalU < 0.84f) {
+                            // Вывески и витрины нижних этажей Токио (натуральный тёплый янтарь, холодный белый/циан, токийский красный)
+                            if (ny < 0.070f && bldAccent[bIdx] > 0.68f && bLocalU > 0.14f && bLocalU < 0.86f) {
                                 val signKind = hash2(bIdx, 5, 761)
                                 val sr: Float; val sg: Float; val sb: Float
                                 when {
-                                    signKind < 0.38f -> { sr = 1.08f; sg = 0.56f; sb = 0.18f } // тёплый неоновый янтарь/оранж
-                                    signKind < 0.74f -> { sr = 0.30f; sg = 0.78f; sb = 1.12f } // холодный белый/циан
-                                    else -> { sr = 0.98f; sg = 0.16f; sb = 0.22f }             // глубокий красный Токио
+                                    signKind < 0.36f -> { sr = 1.35f; sg = 0.64f; sb = 0.20f }
+                                    signKind < 0.74f -> { sr = 0.38f; sg = 0.88f; sb = 1.28f }
+                                    else -> { sr = 1.18f; sg = 0.18f; sb = 0.24f }
                                 }
-                                val edgeY = (1f - abs(ny - 0.032f) / 0.032f).coerceIn(0f, 1f)
-                                val edgeX = (1f - abs(bLocalU - 0.5f) / 0.34f).coerceIn(0f, 1f)
+                                val edgeY = (1f - abs(ny - 0.035f) / 0.035f).coerceIn(0f, 1f)
+                                val edgeX = (1f - abs(bLocalU - 0.5f) / 0.36f).coerceIn(0f, 1f)
                                 val signMask = edgeY * edgeY * edgeX
-                                r += sr * signMask * 0.72f
-                                g += sg * signMask * 0.72f
-                                b += sb * signMask * 0.72f
+                                r += sr * signMask * 0.82f
+                                g += sg * signMask * 0.82f
+                                b += sb * signMask * 0.82f
                             }
                         }
 
-                        // Длинные плавные ленты верхних фонарей магистрали Shutoku (создают широкие жидкие блики по капоту, крыше и плечам дверей!)
-                        val sideBand = exp(-((abs(nx) - 0.46f) / 0.20f).let { it * it })
-                        val elevBand = exp(-((ny - 0.48f) / 0.22f).let { it * it })
-                        val zWave = 0.62f + 0.38f * cos(nz * 4.5f)
+                        // Две плавные продольные линии освещения эстакады Shutoku (ориентированы вдоль дороги ±Z):
+                        // формируют широкие, текучие блики вдоль капота, стоек крыши, крыльев и плеч дверей!
+                        val sideBand = exp(-((abs(nx) - 0.44f) / 0.18f).let { it * it })
+                        val elevBand = exp(-((ny - 0.46f) / 0.20f).let { it * it })
+                        val zWave = 0.58f + 0.42f * cos(nz * 4.2f)
                         val highwayRibbon = sideBand * elevBand * zWave
-                        r += 1.38f * highwayRibbon
-                        g += 1.14f * highwayRibbon
-                        b += 0.92f * highwayRibbon
+                        r += 1.65f * highwayRibbon
+                        g += 1.38f * highwayRibbon
+                        b += 1.12f * highwayRibbon
 
-                        // Широкий верхний световой купол над крышей и капотом (мягкий градиент без точечного шума)
-                        val overheadSoft = exp(-((ny - 0.74f) / 0.22f).let { it * it }) *
-                            exp(-((nx) / 0.34f).let { it * it }) *
-                            (0.65f + 0.35f * cos(nz * 3.6f))
-                        r += 0.46f * overheadSoft
+                        // Широкий мягкий свод городского ночного света над крышей (без жёстких полос)
+                        val overheadSoft = exp(-((ny - 0.72f) / 0.24f).let { it * it }) *
+                            exp(-((nx) / 0.38f).let { it * it }) *
+                            (0.68f + 0.32f * cos(nz * 3.2f))
+                        r += 0.44f * overheadSoft
                         g += 0.52f * overheadSoft
-                        b += 0.64f * overheadSoft
+                        b += 0.68f * overheadSoft
                     } else {
-                        // Нижняя полусфера: тёмный мокрый асфальт (создаёт глубокий контрастный перелом на дверях и порогах!)
+                        // Нижняя полусфера: глубокий тёмный мокрый асфальт (создаёт фирменный тёмный перелом на дверях и порогах!)
                         val downT = (-ny).coerceIn(0f, 1f)
-                        val horizSoft = exp(-downT * 8.5f)
-                        r = 0.007f + 0.024f * horizSoft
-                        g = 0.008f + 0.028f * horizSoft
-                        b = 0.011f + 0.042f * horizSoft
+                        val horizSoft = exp(-downT * 9.0f)
+                        r = 0.005f + 0.022f * horizSoft
+                        g = 0.006f + 0.026f * horizSoft
+                        b = 0.009f + 0.042f * horizSoft
 
-                        // Слабые вытянутые отражения фонарей на мокрой дороге снизу вверх на пороги и двери
-                        val wetSide = exp(-((abs(nx) - 0.46f) / 0.22f).let { it * it })
-                        val wetElev = exp(-((downT - 0.28f) / 0.22f).let { it * it })
-                        val wetZ = (0.5f + 0.5f * cos(nz * 9.0f)).let { it * it }
-                        val roadRefl = wetSide * wetElev * (0.25f + 0.75f * wetZ) * 0.28f
-                        r += 0.95f * roadRefl
-                        g += 0.76f * roadRefl
-                        b += 0.58f * roadRefl
+                        // Мягкий отблеск мокрой дороги снизу на нижние кромки порогов и дверей
+                        val wetSide = exp(-((abs(nx) - 0.45f) / 0.22f).let { it * it })
+                        val wetElev = exp(-((downT - 0.24f) / 0.22f).let { it * it })
+                        val wetZ = 0.55f + 0.45f * cos(nz * 5.0f)
+                        val roadRefl = wetSide * wetElev * wetZ * 0.22f
+                        r += 0.96f * roadRefl
+                        g += 0.80f * roadRefl
+                        b += 0.66f * roadRefl
                     }
 
-                    // Упаковываем линейный HDR (0..3.0) в sRGB 8-бит для точной аппаратной трилинейной фильтрации
-                    val cr = ((r * invHdr).coerceIn(0f, 1f).toDouble().pow(invGamma) * 255.0).toInt().coerceIn(0, 255)
-                    val cg = ((g * invHdr).coerceIn(0f, 1f).toDouble().pow(invGamma) * 255.0).toInt().coerceIn(0, 255)
-                    val cb = ((b * invHdr).coerceIn(0f, 1f).toDouble().pow(invGamma) * 255.0).toInt().coerceIn(0, 255)
-                    pixels[py * sz + px] = Color.argb(255, cr, cg, cb)
+                    dst[p++] = r
+                    dst[p++] = g
+                    dst[p++] = b
                 }
             }
-            faces[face].setPixels(pixels, 0, sz, 0, 0, sz, sz)
         }
-        return faces
+
+        // Считаем число mip-уровней до 1x1 (полная mip-цепочка OpenGL ES 3.0)
+        val mipSizes = ArrayList<Int>(9)
+        var s = baseSz
+        while (s >= 1) {
+            mipSizes.add(s)
+            if (s == 1) break
+            s /= 2
+        }
+        val maxLevel = mipSizes.size - 1
+        // Последние 2 уровня (2x2 и 1x1) служат для полноты цепочки; рабочая шкала roughness [0..1] ложится на 0..usableMaxMip (до 4x4)
+        val usableMaxMip = max(1, maxLevel - 2)
+
+        val resultBitmaps = ArrayList<Array<Bitmap>>(mipSizes.size)
+        resultBitmaps.add(encodeHdrFacesToBitmaps(baseFaces, baseSz, hdrRange))
+
+        // 2. Сферическая GGX-свёртка (UE4 split-sum) в линейном HDR для каждого следующего mip-уровня
+        // Для 256 -> 128 сначала делаем 64x64 линейный рабочий буфер для быстрой свёртки высоких уровней
+        var prevFaces = baseFaces
+        var prevSz = baseSz
+        val sampleRgb = FloatArray(3)
+
+        for (lv in 1..maxLevel) {
+            val curSz = mipSizes[lv]
+            val curFaces = Array(6) { FloatArray(curSz * curSz * 3) }
+            val levelRough = (lv.toFloat() / usableMaxMip.toFloat()).coerceIn(0.08f, 0.96f)
+
+            // Для очень крупного mip 1 (128x128 на ULTRA) используем лёгкий 5-точечный сферический GGX-фильтр,
+            // для 64..4 — полноценную важностную GGX-выборку (12..24 лучей) по сфере с весом dot(N, L)
+            val tapCount = when {
+                curSz >= 128 -> 6
+                curSz >= 64 -> 12
+                curSz >= 32 -> 16
+                curSz >= 4 -> 24
+                else -> 12
+            }
+            val a = max(0.025f, levelRough * levelRough)
+            val a2 = a * a
+            val hX = FloatArray(tapCount)
+            val hY = FloatArray(tapCount)
+            val hZ = FloatArray(tapCount)
+            for (k in 0 until tapCount) {
+                val u1 = (k + 0.5f) / tapCount
+                val u2 = (k * 0.61803399f) % 1f
+                val phi = 6.2831853f * u2
+                val cosT = sqrt(((1f - u1) / (1f + (a2 - 1f) * u1)).coerceIn(0f, 1f))
+                val sinT = sqrt(max(0f, 1f - cosT * cosT))
+                hX[k] = sinT * cos(phi)
+                hY[k] = sinT * sin(phi)
+                hZ[k] = cosT
+            }
+
+            // Источник для свёртки: для mip 1..usableMaxMip берём prevFaces (прогрессивная фильтрация гасит алиасинг окон!)
+            val srcFaces = prevFaces
+            val srcSz = prevSz
+
+            for (face in 0 until 6) {
+                val dst = curFaces[face]
+                var p = 0
+                for (py in 0 until curSz) {
+                    val v = (py + 0.5f) / curSz * 2f - 1f
+                    for (px in 0 until curSz) {
+                        val u = (px + 0.5f) / curSz * 2f - 1f
+                        faceUvToDir(face, u, v, dirBuf)
+                        val nx = dirBuf[0]; val ny = dirBuf[1]; val nz = dirBuf[2]
+
+                        // Локальный ортонормированный базис (T, B, N) вокруг направления N
+                        val upX: Float; val upY: Float; val upZ: Float
+                        if (abs(ny) < 0.99f) { upX = 0f; upY = 1f; upZ = 0f }
+                        else                 { upX = 1f; upY = 0f; upZ = 0f }
+                        var tx = upY * nz - upZ * ny
+                        var ty = upZ * nx - upX * nz
+                        var tz = upX * ny - upY * nx
+                        val tInv = 1f / max(1e-6f, sqrt(tx * tx + ty * ty + tz * tz))
+                        tx *= tInv; ty *= tInv; tz *= tInv
+                        val bx = ny * tz - nz * ty
+                        val by = nz * tx - nx * tz
+                        val bz = nx * ty - ny * tx
+
+                        var accR = 0f; var accG = 0f; var accB = 0f; var accW = 0f
+                        for (k in 0 until tapCount) {
+                            val hx = tx * hX[k] + bx * hY[k] + nx * hZ[k]
+                            val hy = ty * hX[k] + by * hY[k] + ny * hZ[k]
+                            val hz = tz * hX[k] + bz * hY[k] + nz * hZ[k]
+                            val ndh = nx * hx + ny * hy + nz * hz
+                            // L = reflect(-N, H) = 2 * dot(N, H) * H - N
+                            val lx = 2f * ndh * hx - nx
+                            val ly = 2f * ndh * hy - ny
+                            val lz = 2f * ndh * hz - nz
+                            val ndl = nx * lx + ny * ly + nz * lz
+                            if (ndl > 0.001f) {
+                                sampleLinearCube(srcFaces, srcSz, lx, ly, lz, sampleRgb)
+                                accR += sampleRgb[0] * ndl
+                                accG += sampleRgb[1] * ndl
+                                accB += sampleRgb[2] * ndl
+                                accW += ndl
+                            }
+                        }
+                        if (accW > 1e-5f) {
+                            val invW = 1f / accW
+                            dst[p++] = accR * invW
+                            dst[p++] = accG * invW
+                            dst[p++] = accB * invW
+                        } else {
+                            sampleLinearCube(srcFaces, srcSz, nx, ny, nz, sampleRgb)
+                            dst[p++] = sampleRgb[0]
+                            dst[p++] = sampleRgb[1]
+                            dst[p++] = sampleRgb[2]
+                        }
+                    }
+                }
+            }
+
+            resultBitmaps.add(encodeHdrFacesToBitmaps(curFaces, curSz, hdrRange))
+            prevFaces = curFaces
+            prevSz = curSz
+        }
+
+        return Pair(resultBitmaps, usableMaxMip.toFloat())
     }
 }

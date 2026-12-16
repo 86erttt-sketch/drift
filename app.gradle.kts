@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 44
-        versionName = "2.14-headlight-balance"
+        versionCode = 46
+        versionName = "2.16-realistic-car-paint"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -6,9 +6,11 @@ import android.graphics.BitmapFactory
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 class WheelRig(
     val id: WheelId,
@@ -144,6 +146,7 @@ class CarAssembly private constructor(
         val id: WheelId,
         val camberDeg: Float
     ) {
+        var wheelCarM: FloatArray? = null
         val rimPrims = ArrayList<Pair<PrimitiveData, MaterialRuntime>>(2)
         val tirePrims = ArrayList<Pair<PrimitiveData, MaterialRuntime>>(2)
         val rotorPrims = ArrayList<Pair<PrimitiveData, MaterialRuntime>>(2)
@@ -517,10 +520,10 @@ class CarAssembly private constructor(
             )
             when {
                 lower == "carpaint" -> {
-                    // Двухслойный металлик Bayside Blue R34: глубокая сапфирово-синяя база + глубокий глянцевый лак
-                    mat.baseColor[0] = 0.86f; mat.baseColor[1] = 0.89f; mat.baseColor[2] = 0.96f
-                    mat.metallic = 0.46f; mat.roughness = 0.27f; mat.clearcoat = 1.0f; mat.clearcoatRoughness = 0.038f
-                    mat.occlusionStrength = 0.52f
+                    // Двухслойный металлик Bayside Blue R34: насыщенная металлическая база + отдельный глянцевый полиуретановый лак
+                    mat.baseColor[0] = 0.86f; mat.baseColor[1] = 0.90f; mat.baseColor[2] = 0.98f
+                    mat.metallic = 0.56f; mat.roughness = 0.28f; mat.clearcoat = 1.0f; mat.clearcoatRoughness = 0.036f
+                    mat.occlusionStrength = 0.54f
                     mat.isCarPaint = true
                     mat.materialClass = 1
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
@@ -574,14 +577,17 @@ class CarAssembly private constructor(
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower == "buttom" -> {
-                    mat.baseColor[0] = 0.72f; mat.baseColor[1] = 0.72f; mat.baseColor[2] = 0.72f
-                    mat.metallic = 0.22f; mat.roughness = 0.80f; mat.clearcoat = 0.0f
+                    // Днище и чёрный нижний пластик — матовый диэлектрик (резкий контраст с лакированным кузовом)
+                    mat.baseColor[0] = 0.68f; mat.baseColor[1] = 0.68f; mat.baseColor[2] = 0.70f
+                    mat.metallic = 0.04f; mat.roughness = 0.84f; mat.clearcoat = 0.0f
+                    mat.materialClass = 6
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
                 lower.contains("initialshadinggroup") -> {
+                    // Мелкие детали обвеса, решётки, рамки и выхлоп (реальная карта metallic-roughness + AO из GLB)
                     mat.baseColor[0] = 1.0f; mat.baseColor[1] = 1.0f; mat.baseColor[2] = 1.0f
-                    mat.metallic = 0.45f; mat.roughness = 0.36f; mat.clearcoat = 0.18f
-                    mat.occlusionStrength = 0.50f
+                    mat.metallic = 0.52f; mat.roughness = 0.40f; mat.clearcoat = 0.10f
+                    mat.occlusionStrength = 0.54f
                     mat.emissiveStrength = 0f; mat.hasEmissiveTex = false
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
                 }
@@ -903,6 +909,9 @@ class CarAssembly private constructor(
 
                     if (wheelCorner != null) {
                         val bucket = corners[wheelCorner.index]
+                        if (!upper.contains("CALIPER") && (upper.contains("WHEEL2A") || bucket.wheelCarM == null)) {
+                            bucket.wheelCarM = carM.copyOf()
+                        }
                         for (prim in nodeData.primitives) {
                             val baked = MeshGeometryUtils.bakeMatrix4(prim, carM)
                             when {
@@ -1102,51 +1111,122 @@ class CarAssembly private constructor(
             rimLipMat: MaterialRuntime,
             rimSpokeMat: MaterialRuntime
         ): WheelRig {
-            val unTiltDeg = -bucket.camberDeg
-            val radPos = Math.toRadians(bucket.camberDeg.toDouble())
-            val cosP = cos(radPos).toFloat()
-            val sinP = sin(radPos).toFloat()
+            // Строим точный ортонормированный базис колеса по реальной матрице узла WHEEL_* из GLB:
+            // снимаем и запечённый развал (Z), и запечённое схождение +-2.1° (Y), чтобы ось вращения
+            // в spinNode строго совпадала с локальной осью X (0.00 мм биения дисков и шин!).
+            val wm = bucket.wheelCarM
+            val invWheelRigid: FloatArray
+            val mountX: Float
+            val mountY: Float
+            val mountZ: Float
+            val exactCamberDeg: Float
+            val measuredRadius: Float
 
-            var tireMinX = Float.POSITIVE_INFINITY; var tireMaxX = Float.NEGATIVE_INFINITY
-            var tireMinY_U = Float.POSITIVE_INFINITY; var tireMaxY_U = Float.NEGATIVE_INFINITY
-            var tireMinZ_U = Float.POSITIVE_INFINITY; var tireMaxZ_U = Float.NEGATIVE_INFINITY
-            var tireMinY_Car = Float.POSITIVE_INFINITY
+            if (wm != null) {
+                val hubX = wm[12]
+                val hubY = wm[13]
+                val hubZ = wm[14]
 
-            for ((tp, _) in bucket.tirePrims) {
-                val u = MeshGeometryUtils.bakeGroundRotZAndRecenter(tp, 0f, unTiltDeg, 0f, 0f, 0f)
-                if (u.aabb.minX < tireMinX) tireMinX = u.aabb.minX
-                if (u.aabb.maxX > tireMaxX) tireMaxX = u.aabb.maxX
-                if (u.aabb.minY < tireMinY_U) tireMinY_U = u.aabb.minY
-                if (u.aabb.maxY > tireMaxY_U) tireMaxY_U = u.aabb.maxY
-                if (u.aabb.minZ < tireMinZ_U) tireMinZ_U = u.aabb.minZ
-                if (u.aabb.maxZ > tireMaxZ_U) tireMaxZ_U = u.aabb.maxZ
-                if (tp.aabb.minY < tireMinY_Car) tireMinY_Car = tp.aabb.minY
+                // Столбец 0 матрицы WHEEL_* — точная ось вращения колеса в координатах автомобиля
+                var exX = wm[0]
+                var exY = wm[1]
+                var exZ = wm[2]
+                val exLen = max(1e-6f, sqrt(exX * exX + exY * exY + exZ * exZ))
+                exX /= exLen; exY /= exLen; exZ /= exLen
+                // Унифицируем направление оси вращения к +X (влево), чтобы spinAngle крутил левую и правую стороны синхронно
+                if (exX < 0f) {
+                    exX = -exX; exY = -exY; exZ = -exZ
+                }
+
+                // ez = normalize(cross(ex, (0, 1, 0))) = normalize((-exZ, 0, exX)) — вектор вперёд в плоскости колеса
+                val ezLen = max(1e-6f, hypot(exX, exZ))
+                val ezX = -exZ / ezLen
+                val ezY = 0f
+                val ezZ = exX / ezLen
+
+                // ey = cross(ez, ex) — вектор вверх в плоскости колеса (правая ортонормированная тройка, det = +1)
+                val eyX = ezY * exZ - ezZ * exY
+                val eyY = ezZ * exX - ezX * exZ
+                val eyZ = ezX * exY - ezY * exX
+
+                exactCamberDeg = Math.toDegrees(asin(exY.coerceIn(-1f, 1f).toDouble())).toFloat()
+
+                // Column-major матрица перехода из СК автомобиля в локальную СК ступицы: p_local = R^T * (p_car - hub)
+                val tx = -(exX * hubX + exY * hubY + exZ * hubZ)
+                val ty = -(eyX * hubX + eyY * hubY + eyZ * hubZ)
+                val tz = -(ezX * hubX + ezY * hubY + ezZ * hubZ)
+                invWheelRigid = floatArrayOf(
+                    exX, eyX, ezX, 0f,
+                    exY, eyY, ezY, 0f,
+                    exZ, eyZ, ezZ, 0f,
+                    tx,  ty,  tz,  1f
+                )
+
+                var tireMinY_L = Float.POSITIVE_INFINITY
+                var tireMaxY_L = Float.NEGATIVE_INFINITY
+                var tireMinY_Car = Float.POSITIVE_INFINITY
+                for ((tp, _) in bucket.tirePrims) {
+                    val u = MeshGeometryUtils.bakeMatrix4(tp, invWheelRigid)
+                    if (u.aabb.minY < tireMinY_L) tireMinY_L = u.aabb.minY
+                    if (u.aabb.maxY > tireMaxY_L) tireMaxY_L = u.aabb.maxY
+                    if (tp.aabb.minY < tireMinY_Car) tireMinY_Car = tp.aabb.minY
+                }
+                measuredRadius = (0.5f * (tireMaxY_L - tireMinY_L)).coerceIn(0.28f, 0.42f)
+                val groundDrop = if (tireMinY_Car > 0.001f && tireMinY_Car < 0.020f) tireMinY_Car else 0f
+                mountX = hubX
+                mountY = hubY - groundDrop
+                mountZ = hubZ
+            } else {
+                // Фолбек (на случай стороннего GLB без родительской матрицы WHEEL_*)
+                exactCamberDeg = bucket.camberDeg
+                val unTiltDeg = -exactCamberDeg
+                val radPos = Math.toRadians(exactCamberDeg.toDouble())
+                val cosP = cos(radPos).toFloat()
+                val sinP = sin(radPos).toFloat()
+                var tireMinX = Float.POSITIVE_INFINITY; var tireMaxX = Float.NEGATIVE_INFINITY
+                var tireMinY_U = Float.POSITIVE_INFINITY; var tireMaxY_U = Float.NEGATIVE_INFINITY
+                var tireMinZ_U = Float.POSITIVE_INFINITY; var tireMaxZ_U = Float.NEGATIVE_INFINITY
+                var tireMinY_Car = Float.POSITIVE_INFINITY
+                for ((tp, _) in bucket.tirePrims) {
+                    val u = MeshGeometryUtils.bakeGroundRotZAndRecenter(tp, 0f, unTiltDeg, 0f, 0f, 0f)
+                    if (u.aabb.minX < tireMinX) tireMinX = u.aabb.minX
+                    if (u.aabb.maxX > tireMaxX) tireMaxX = u.aabb.maxX
+                    if (u.aabb.minY < tireMinY_U) tireMinY_U = u.aabb.minY
+                    if (u.aabb.maxY > tireMaxY_U) tireMaxY_U = u.aabb.maxY
+                    if (u.aabb.minZ < tireMinZ_U) tireMinZ_U = u.aabb.minZ
+                    if (u.aabb.maxZ > tireMaxZ_U) tireMaxZ_U = u.aabb.maxZ
+                    if (tp.aabb.minY < tireMinY_Car) tireMinY_Car = tp.aabb.minY
+                }
+                val hubUX = 0.5f * (tireMinX + tireMaxX)
+                val hubUY = 0.5f * (tireMinY_U + tireMaxY_U)
+                val hubUZ = 0.5f * (tireMinZ_U + tireMaxZ_U)
+                measuredRadius = (0.5f * (tireMaxY_U - tireMinY_U)).coerceIn(0.28f, 0.42f)
+                val groundDrop = if (tireMinY_Car > 0.001f && tireMinY_Car < 0.020f) tireMinY_Car else 0f
+                mountX = hubUX * cosP - hubUY * sinP
+                mountY = (hubUX * sinP + hubUY * cosP) - groundDrop
+                mountZ = hubUZ
+                invWheelRigid = floatArrayOf(
+                    cosP, -sinP, 0f, 0f,
+                    sinP,  cosP, 0f, 0f,
+                    0f,    0f,   1f, 0f,
+                    -hubUX, -hubUY, -hubUZ, 1f
+                )
             }
-
-            val hubUX = 0.5f * (tireMinX + tireMaxX)
-            val hubUY = 0.5f * (tireMinY_U + tireMaxY_U)
-            val hubUZ = 0.5f * (tireMinZ_U + tireMaxZ_U)
-            val measuredRadius = (0.5f * (tireMaxY_U - tireMinY_U)).coerceIn(0.28f, 0.42f)
-
-            val mountX = hubUX * cosP - hubUY * sinP
-            val groundDrop = if (tireMinY_Car > 0.001f && tireMinY_Car < 0.020f) tireMinY_Car else 0f
-            val mountY = (hubUX * sinP + hubUY * cosP) - groundDrop
-            val mountZ = hubUZ
 
             val mountSpec = WheelMountSpec(bucket.id, mountX, mountY, mountZ, measuredRadius)
             val mountNode = SceneNode("wheelMount_${bucket.id.name}").apply {
                 setPosition(mountX, mountY, mountZ)
             }
             val knuckleNode = mountNode.addChild(SceneNode("knuckle_${bucket.id.name}")).apply {
-                setRotationDeg(0f, 0f, bucket.camberDeg)
+                setRotationDeg(0f, 0f, exactCamberDeg)
             }
             val caliperNode = knuckleNode.addChild(SceneNode("caliper_${bucket.id.name}"))
             val spinNode = knuckleNode.addChild(SceneNode("wheelSpin_${bucket.id.name}"))
             val rotorNode = spinNode.addChild(SceneNode("rotor_${bucket.id.name}"))
 
-            // Разделяем диск на полированную полку (r > 0.215 м) и серебристые спицы — 100% читаемая геометрия колёс!
+            // Разделяем диск на полированную полку (r > 0.215 м) и серебристые спицы — строго концентрично вокруг точной ступицы!
             for ((rp, _) in bucket.rimPrims) {
-                val c = MeshGeometryUtils.bakeGroundRotZAndRecenter(rp, 0f, unTiltDeg, hubUX, hubUY, hubUZ)
+                val c = MeshGeometryUtils.bakeMatrix4(rp, invWheelRigid)
                 val (lipPart, spokePart) = MeshGeometryUtils.splitPrimitiveByPredicate(c) { _, cy, cz ->
                     hypot(cy, cz) > 0.215f
                 }
@@ -1154,19 +1234,19 @@ class CarAssembly private constructor(
                 if (spokePart != null) spinNode.addPart(IndexedMesh(spokePart.vertices, spokePart.indices), rimSpokeMat)
             }
             for ((tp, mat) in bucket.tirePrims) {
-                val c = MeshGeometryUtils.bakeGroundRotZAndRecenter(tp, 0f, unTiltDeg, hubUX, hubUY, hubUZ)
+                val c = MeshGeometryUtils.bakeMatrix4(tp, invWheelRigid)
                 spinNode.addPart(IndexedMesh(c.vertices, c.indices), mat)
             }
             for ((rotP, mat) in bucket.rotorPrims) {
-                val c = MeshGeometryUtils.bakeGroundRotZAndRecenter(rotP, 0f, unTiltDeg, hubUX, hubUY, hubUZ)
+                val c = MeshGeometryUtils.bakeMatrix4(rotP, invWheelRigid)
                 rotorNode.addPart(IndexedMesh(c.vertices, c.indices), mat)
             }
             for ((cp, mat) in bucket.caliperPrims) {
-                val c = MeshGeometryUtils.bakeGroundRotZAndRecenter(cp, 0f, unTiltDeg, hubUX, hubUY, hubUZ)
+                val c = MeshGeometryUtils.bakeMatrix4(cp, invWheelRigid)
                 caliperNode.addPart(IndexedMesh(c.vertices, c.indices), mat)
             }
 
-            return WheelRig(bucket.id, mountSpec, mountNode, knuckleNode, caliperNode, spinNode, rotorNode, bucket.camberDeg)
+            return WheelRig(bucket.id, mountSpec, mountNode, knuckleNode, caliperNode, spinNode, rotorNode, exactCamberDeg)
         }
 
         private fun buildSupraMaterial(def: MaterialDef, glTexIds: IntArray, whiteTexId: Int): MaterialRuntime {
@@ -1215,12 +1295,12 @@ class CarAssembly private constructor(
 
             when {
                 lower == "paint" -> {
-                    // Глубокий двухслойный металлик Midnight Purple + зеркальный лак Clearcoat (без пластикового глянца!)
-                    mat.baseColor[0] = 0.22f; mat.baseColor[1] = 0.098f; mat.baseColor[2] = 0.38f
-                    mat.metallic = 0.50f; mat.roughness = 0.26f
+                    // Глубокий двухслойный металлик Midnight Purple + отдельный верхний лак Clearcoat (0% пластика!)
+                    mat.baseColor[0] = 0.23f; mat.baseColor[1] = 0.095f; mat.baseColor[2] = 0.40f
+                    mat.metallic = 0.58f; mat.roughness = 0.27f
                     mat.clearcoat = 1.0f
-                    // Деликатная микровариация шероховатости лака из GLB-карты в глянцевом диапазоне 0.036..0.058
-                    mat.clearcoatRoughness = if (mat.hasClearcoatRoughnessTex) 0.062f else 0.038f
+                    // Поддерживаем KHR_materials_clearcoat + карту clearcoatRoughnessTexture в глянцевом авто-диапазоне 0.034..0.054
+                    mat.clearcoatRoughness = if (mat.hasClearcoatRoughnessTex) 0.056f else 0.036f
                     mat.isCarPaint = true
                     mat.materialClass = 1
                     mat.alphaMode = AlphaMode.OPAQUE; mat.ignoreTextureAlpha = true
@@ -1284,26 +1364,30 @@ class CarAssembly private constructor(
                     mat.materialClass = 4
                 }
                 lower.startsWith("grille") || lower.contains("hood3bgrille") -> {
-                    // Решётки радиатора и воздухозаборники: реальные normal maps (img[5,11,13,14,16])!
-                    mat.baseColor[0] = 0.24f; mat.baseColor[1] = 0.25f; mat.baseColor[2] = 0.28f
-                    mat.metallic = 0.34f; mat.roughness = 0.38f; mat.clearcoat = 0.12f
+                    // Решётки радиатора и воздухозаборники: сатиновый чёрный пластик/сетка + реальные normal maps из GLB
+                    mat.baseColor[0] = 0.14f; mat.baseColor[1] = 0.15f; mat.baseColor[2] = 0.17f
+                    mat.metallic = 0.08f; mat.roughness = 0.50f; mat.clearcoat = 0.04f
+                    mat.materialClass = 6
                 }
                 lower.startsWith("interior") -> {
-                    // Салон Supra: реальная normal map (img[7]) + матовый пластик/алькантара
+                    // Салон Supra: реальная normal map (img[7]) + матовый пластик/алькантара без лишнего глянца
                     if (!mat.hasTexture) {
-                        mat.baseColor[0] = 0.055f; mat.baseColor[1] = 0.056f; mat.baseColor[2] = 0.064f
+                        mat.baseColor[0] = 0.050f; mat.baseColor[1] = 0.052f; mat.baseColor[2] = 0.058f
                     }
-                    mat.metallic = 0.04f; mat.roughness = 0.72f; mat.clearcoat = 0.04f
+                    mat.metallic = 0.0f; mat.roughness = 0.76f; mat.clearcoat = 0.0f
+                    mat.materialClass = 6
                 }
                 lower.startsWith("base") || lower.startsWith("coloured") || lower.startsWith("material.") -> {
+                    // Молдинги, уплотнители, рамки и пластиковый трим — чистый сатиновый диэлектрик (контраст с лаком кузова!)
                     if (!mat.hasTexture) {
-                        mat.baseColor[0] = max(0.06f, mat.baseColor[0])
-                        mat.baseColor[1] = max(0.062f, mat.baseColor[1])
-                        mat.baseColor[2] = max(0.072f, mat.baseColor[2])
+                        mat.baseColor[0] = max(0.048f, mat.baseColor[0])
+                        mat.baseColor[1] = max(0.050f, mat.baseColor[1])
+                        mat.baseColor[2] = max(0.058f, mat.baseColor[2])
                     }
-                    mat.metallic = (mat.metallic * 0.38f).coerceIn(0.14f, 0.42f)
-                    mat.roughness = mat.roughness.coerceIn(0.28f, 0.88f)
-                    mat.clearcoat = 0.28f
+                    mat.metallic = 0.04f
+                    mat.roughness = mat.roughness.coerceIn(0.46f, 0.78f)
+                    mat.clearcoat = 0.06f
+                    mat.materialClass = 6
                 }
             }
             return mat

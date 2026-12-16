@@ -187,6 +187,52 @@ class TextureManager {
         return id
     }
 
+    /**
+     * Загружает готовую цепочку предварительно отфильтрованных (GGX) mip-уровней кубической карты
+     * в OpenGL ES 3.0 без sRGB box-фильтрации glGenerateMipmap и без швов между гранями.
+     */
+    fun uploadCubemapMipChain(
+        mipLevels: List<Array<Bitmap>>,
+        recycleAfter: Boolean = true
+    ): Int {
+        if (mipLevels.isEmpty() || mipLevels.any { it.size != 6 }) {
+            if (recycleAfter) {
+                for (faces in mipLevels) for (f in faces) f.recycle()
+            }
+            return fallbackCubeTexId
+        }
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        val id = ids[0]
+        if (id == 0) {
+            if (recycleAfter) {
+                for (faces in mipLevels) for (f in faces) f.recycle()
+            }
+            return fallbackCubeTexId
+        }
+        val maxLevel = mipLevels.size - 1
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_CUBE_MAP, id)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_WRAP_R, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_BASE_LEVEL, 0)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_TEXTURE_MAX_LEVEL, maxLevel)
+
+        for (level in 0..maxLevel) {
+            val faces = mipLevels[level]
+            for (face in 0 until 6) {
+                GLUtils.texImage2D(GLES30.GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, level, faces[face], 0)
+                if (recycleAfter) faces[face].recycle()
+            }
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_CUBE_MAP, 0)
+        textures.add(id)
+        return id
+    }
+
     private fun createSolidCubemap(r: Int, g: Int, b: Int, a: Int): Int {
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
