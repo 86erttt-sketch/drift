@@ -476,30 +476,30 @@ float headlightBeam(vec3 worldPos, vec3 n, vec3 headPos, vec3 headFwd, vec3 head
     float fwd = dot(toP, headFwd);
     if (fwd <= 0.25) return 0.0;
     float dist = length(toP);
-    if (dist > 78.0) return 0.0;
+    if (dist > 84.0) return 0.0;
 
     float lat = dot(toP, headLeft);
     float latTan = lat / fwd;
     float vertTan = toP.y / fwd;
 
-    // Горизонтальная светотеневая граница (СТГ): лёгкий наклон ближнего света вниз (-0.018), ступенька вверх на левую обочину (+0.032)
-    float cutoffY = -0.018 + 0.050 * smoothstep(-0.04, 0.16, latTan);
-    float topCutoff = 1.0 - smoothstep(cutoffY - 0.018, cutoffY + 0.024, vertTan);
+    // Мягкая естественная светотеневая граница (СТГ) со ступенькой на левую обочину без жёсткого обрыва
+    float cutoffY = -0.018 + 0.046 * smoothstep(-0.06, 0.18, latTan);
+    float topCutoff = 1.0 - smoothstep(cutoffY - 0.038, cutoffY + 0.044, vertTan);
     if (topCutoff <= 0.001) return 0.0;
-    float bottomFade = smoothstep(-0.85, -0.16, vertTan);
+    float bottomFade = smoothstep(-0.92, -0.12, vertTan);
 
-    float coreH = 1.0 - smoothstep(0.09, 0.28, abs(latTan));
-    float wideH = 1.0 - smoothstep(0.24, 0.66, abs(latTan));
-    float hotV = smoothstep(cutoffY - 0.26, cutoffY - 0.015, vertTan);
-    float nearFill = smoothstep(18.0, 2.5, dist) * (1.0 - smoothstep(0.18, 0.62, abs(latTan)));
+    float coreH = 1.0 - smoothstep(0.06, 0.36, abs(latTan));
+    float wideH = 1.0 - smoothstep(0.18, 0.76, abs(latTan));
+    float hotV = smoothstep(cutoffY - 0.28, cutoffY - 0.02, vertTan);
+    float nearFill = smoothstep(16.0, 3.0, dist) * (1.0 - smoothstep(0.14, 0.68, abs(latTan)));
 
-    float pattern = (coreH * (1.05 + 0.75 * hotV) + wideH * 0.56 + nearFill * 0.55) * topCutoff * bottomFade;
-    float rangeFade = smoothstep(84.0, 24.0, dist);
-    float att = rangeFade / (1.0 + dist * 0.038 + dist * dist * 0.0014);
+    float pattern = (coreH * (0.96 + 0.62 * hotV) + wideH * 0.52 + nearFill * 0.28) * topCutoff * bottomFade;
+    float rangeFade = smoothstep(84.0, 22.0, dist);
+    float att = rangeFade / (1.28 + dist * 0.038 + dist * dist * 0.00120);
 
     vec3 dir = toP / max(dist, 0.001);
     float ndlRaw = max(dot(n, -dir), 0.0);
-    // Каменная крошка асфальта эффективно рассеивает свет фар даже при скользящем падении
+    // Каменная крошка асфальта мягко рассеивает свет фар под скользящим углом
     float ndl = isRoadSurf ? (0.34 + 0.66 * pow(ndlRaw, 0.28)) : ndlRaw;
     return pattern * att * ndl;
 }
@@ -925,16 +925,18 @@ void main() {
         specTotal += streetRefl * openSky * wetness * (0.16 + 0.84 * roadFres) * wetReflScale;
     }
 
-    // 4. РЕАЛИСТИЧНЫЕ ПЕРЕДНИЕ ФАРЫ (Skyline R34 & Supra MK4: белый ксеноновый пучок освещает дорогу и разметку)
+    // 4. СБАЛАНСИРОВАННЫЕ ПЕРЕДНИЕ ФАРЫ (чистый белый свет, мягкое пятно без пересвета вблизи и реалистичная дальность)
     bool isRoadLike = (uMatType == 0 || uMatType == 17 || uMatType == 20 || uMatType == 21);
-    float headSum = headlightBeam(vWorld, n, uHeadL, uHeadDir, uHeadLeft, isRoadLike)
+    float headRaw = headlightBeam(vWorld, n, uHeadL, uHeadDir, uHeadLeft, isRoadLike)
                   + headlightBeam(vWorld, n, uHeadR, uHeadDir, uHeadLeft, isRoadLike);
-    float retroBoost = (uMatType == 0 || uMatType == 21) ? (1.0 + paintMask * 0.95) : ((uMatType == 14) ? 1.65 : 1.0);
+    // Мягкая компрессия пика в ближней зоне перекрытия двух фар убирает резкое белое пятно, сохраняя дальность
+    float headSum = headRaw / (1.0 + headRaw * 0.14);
+    float retroBoost = (uMatType == 0 || uMatType == 21) ? (1.0 + paintMask * 0.55) : ((uMatType == 14) ? 1.32 : 1.0);
     vec3 headCol = vec3(0.95, 0.98, 1.0);
-    light += headSum * headCol * 3.85 * retroBoost;
+    light += headSum * headCol * 3.65 * retroBoost;
     if (uMatType == 0 && headSum > 0.005) {
-        // Зеркальный отблеск пучка фар на мокром асфальте и зерне щебня
-        float wetBeamSheen = (0.12 + wetness * 0.52) * (0.35 + 0.65 * roadFres) + sparkle * 0.75;
+        // Деликатный отблеск пучка фар на мокром асфальте без выбеливания дороги
+        float wetBeamSheen = (0.04 + wetness * 0.24) * (0.35 + 0.65 * roadFres) + sparkle * 0.45;
         specTotal += headCol * headSum * wetBeamSheen;
     }
 
@@ -1178,18 +1180,18 @@ float propHeadlightBeam(vec3 worldPos, vec3 n, vec3 headPos, vec3 headFwd, vec3 
     float fwd = dot(toP, headFwd);
     if (fwd <= 0.35) return 0.0;
     float dist = length(toP);
-    if (dist > 74.0) return 0.0;
+    if (dist > 78.0) return 0.0;
     float latTan = dot(toP, headLeft) / fwd;
     float vertTan = toP.y / fwd;
-    float cutoffY = -0.015 + 0.045 * smoothstep(-0.04, 0.16, latTan);
-    float topCutoff = 1.0 - smoothstep(cutoffY - 0.018, cutoffY + 0.024, vertTan);
+    float cutoffY = -0.018 + 0.046 * smoothstep(-0.06, 0.18, latTan);
+    float topCutoff = 1.0 - smoothstep(cutoffY - 0.036, cutoffY + 0.042, vertTan);
     if (topCutoff <= 0.001) return 0.0;
-    float coreH = 1.0 - smoothstep(0.08, 0.26, abs(latTan));
-    float wideH = 1.0 - smoothstep(0.22, 0.58, abs(latTan));
-    float rangeFade = smoothstep(74.0, 20.0, dist);
-    float att = rangeFade / (1.0 + dist * 0.055 + dist * dist * 0.0022);
+    float coreH = 1.0 - smoothstep(0.06, 0.34, abs(latTan));
+    float wideH = 1.0 - smoothstep(0.18, 0.72, abs(latTan));
+    float rangeFade = smoothstep(78.0, 20.0, dist);
+    float att = rangeFade / (1.65 + dist * 0.055 + dist * dist * 0.0018);
     vec3 dir = toP / max(dist, 0.001);
-    return (coreH * 1.15 + wideH * 0.45) * topCutoff * att * max(dot(n, -dir), 0.0);
+    return (coreH * 0.95 + wideH * 0.42) * topCutoff * att * max(dot(n, -dir), 0.0);
 }
 
 float calcModelShadow(vec3 worldPos, vec3 n, bool isVehicleMesh) {
@@ -1495,9 +1497,10 @@ void main() {
 
     // 11. Фары (только для уличных объектов) / отсвет стопов и тонкий контур силуэта (для автомобиля)
     if (!isVehicle) {
-        float hSum = propHeadlightBeam(vWorld, n, uHeadL, uHeadDir, uHeadLeft)
+        float hRaw = propHeadlightBeam(vWorld, n, uHeadL, uHeadDir, uHeadLeft)
                    + propHeadlightBeam(vWorld, n, uHeadR, uHeadDir, uHeadLeft);
-        diffTotal += (1.0 - metallic) * albedo * vec3(0.95, 0.97, 1.0) * hSum * 2.25;
+        float hSum = hRaw / (1.0 + hRaw * 0.25);
+        diffTotal += (1.0 - metallic) * albedo * vec3(0.95, 0.98, 1.0) * hSum * 1.65;
     } else {
         if (uAlphaMode != 2) {
             vec3 toT = uTailPos - vWorld;
