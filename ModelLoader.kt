@@ -257,6 +257,106 @@ object MeshGeometryUtils {
         )
     }
 
+    /**
+     * Разделяет треугольники примитива по произвольному предикату центра треугольника (cx, cy, cz):
+     * first = треугольники, где predicate == true; second = остальные.
+     */
+    fun splitPrimitiveByPredicate(
+        src: PrimitiveData,
+        predicate: (cx: Float, cy: Float, cz: Float) -> Boolean
+    ): Pair<PrimitiveData?, PrimitiveData?> {
+        val trueIdx = ArrayList<Int>(src.indices.size / 2)
+        val falseIdx = ArrayList<Int>(src.indices.size / 2)
+
+        var t = 0
+        while (t + 2 < src.indices.size) {
+            val i0 = src.indices[t]
+            val i1 = src.indices[t + 1]
+            val i2 = src.indices[t + 2]
+            val cx = (src.vertices[i0 * 8] + src.vertices[i1 * 8] + src.vertices[i2 * 8]) / 3f
+            val cy = (src.vertices[i0 * 8 + 1] + src.vertices[i1 * 8 + 1] + src.vertices[i2 * 8 + 1]) / 3f
+            val cz = (src.vertices[i0 * 8 + 2] + src.vertices[i1 * 8 + 2] + src.vertices[i2 * 8 + 2]) / 3f
+            if (predicate(cx, cy, cz)) {
+                trueIdx.add(i0); trueIdx.add(i1); trueIdx.add(i2)
+            } else {
+                falseIdx.add(i0); falseIdx.add(i1); falseIdx.add(i2)
+            }
+            t += 3
+        }
+
+        return Pair(
+            compactSubset(src, trueIdx),
+            compactSubset(src, falseIdx)
+        )
+    }
+
+    /**
+     * Запекает сдвиг по Y (groundShiftY), затем поворот вокруг оси Z (rotZDeg) и перенос начала координат
+     * в (originX, originY, originZ). Используется для выпрямления запечённого развала колёс перед вращением
+     * вокруг локальной оси X без малейшего биения.
+     */
+    fun bakeGroundRotZAndRecenter(
+        src: PrimitiveData,
+        groundShiftY: Float,
+        rotZDeg: Float,
+        originX: Float,
+        originY: Float,
+        originZ: Float
+    ): PrimitiveData {
+        val rad = Math.toRadians(rotZDeg.toDouble())
+        val c = kotlin.math.cos(rad).toFloat()
+        val s = kotlin.math.sin(rad).toFloat()
+
+        val dstVerts = FloatArray(src.vertices.size)
+        var mnX = Float.POSITIVE_INFINITY
+        var mnY = Float.POSITIVE_INFINITY
+        var mnZ = Float.POSITIVE_INFINITY
+        var mxX = Float.NEGATIVE_INFINITY
+        var mxY = Float.NEGATIVE_INFINITY
+        var mxZ = Float.NEGATIVE_INFINITY
+
+        var i = 0
+        while (i < src.vertices.size) {
+            val x = src.vertices[i]
+            val y = src.vertices[i + 1] + groundShiftY
+            val z = src.vertices[i + 2]
+
+            val rx = x * c - y * s - originX
+            val ry = x * s + y * c - originY
+            val rz = z - originZ
+
+            dstVerts[i] = rx
+            dstVerts[i + 1] = ry
+            dstVerts[i + 2] = rz
+            if (rx < mnX) mnX = rx; if (rx > mxX) mxX = rx
+            if (ry < mnY) mnY = ry; if (ry > mxY) mxY = ry
+            if (rz < mnZ) mnZ = rz; if (rz > mxZ) mxZ = rz
+
+            val nx = src.vertices[i + 3]
+            val ny = src.vertices[i + 4]
+            val nz = src.vertices[i + 5]
+            val rnx = nx * c - ny * s
+            val rny = nx * s + ny * c
+            val nl = sqrt(rnx * rnx + rny * rny + nz * nz)
+            if (nl > 1e-6f) {
+                dstVerts[i + 3] = rnx / nl
+                dstVerts[i + 4] = rny / nl
+                dstVerts[i + 5] = nz / nl
+            } else {
+                dstVerts[i + 3] = 0f
+                dstVerts[i + 4] = 1f
+                dstVerts[i + 5] = 0f
+            }
+
+            dstVerts[i + 6] = src.vertices[i + 6]
+            dstVerts[i + 7] = src.vertices[i + 7]
+            i += 8
+        }
+
+        val aabb = if (dstVerts.isNotEmpty()) Aabb(mnX, mnY, mnZ, mxX, mxY, mxZ) else Aabb.empty()
+        return PrimitiveData(dstVerts, src.indices.copyOf(), src.materialIndex, aabb)
+    }
+
     private fun compactSubset(src: PrimitiveData, selectedIndices: List<Int>): PrimitiveData? {
         if (selectedIndices.isEmpty()) return null
         val remap = IntArray(src.vertexCount) { -1 }

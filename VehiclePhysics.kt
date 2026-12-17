@@ -35,7 +35,7 @@ data class HandlingConfig(
     var casterMaxDeg: Float = 42.0f,
 
     // --- Ручной тормоз и плавный переход в дрифт ---
-    var handbrakeMaxTorque: Float = 2100.0f,
+    var handbrakeMaxTorque: Float = 2550.0f,
     var handbrakeEngageRate: Float = 2.8f,
     var handbrakeReleaseRate: Float = 4.5f,
     var handbrakeMinSpeed: Float = 4.5f,
@@ -60,8 +60,8 @@ data class HandlingConfig(
     var rearDriftBLatDrop: Float = 2.6f,
 
     // --- Демпфирование рысканья ---
-    var gripYawDamping: Float = 260.0f,
-    var driftYawDamping: Float = 560.0f
+    var gripYawDamping: Float = 310.0f,
+    var driftYawDamping: Float = 670.0f
 )
 
 data class WheelMountSpec(
@@ -195,7 +195,7 @@ class PacejkaTireModel(
 }
 
 /**
- * 6-DOF физика Nissan Silvia Spec-R (S15):
+ * 6-DOF физика Nissan Skyline GT-R R34 V-Spec II:
  * - 4 независимые стойки подвески (пружина, раздельные демпферы сжатия/отбоя, стабилизаторы)
  * - Реальный перенос веса (клевок при торможении, приседание на газе, крен в повороте)
  * - Автомат состояний тормоз / пауза на остановке / плавный задний ход
@@ -206,14 +206,14 @@ class VehiclePhysics(
     val handling: HandlingConfig = HandlingConfig(),
     private val tireModel: TireModel = PacejkaTireModel(handling)
 ) {
-    // Параметры Nissan Silvia S15 Spec-R
-    private val mass = 1240f
+    // Параметры Nissan Skyline GT-R R34 V-Spec II (база 2.675 м, колея ~1.64 м, радиус колёс 0.34 м)
+    private val mass = 1480f
     private val gravity = 9.81f
-    private val cgHeight = 0.45f
-    private val inertiaPitch = 1850f
-    private val inertiaYaw = 1900f
-    private val inertiaRoll = 480f
-    private val wheelInertia = 1.25f
+    private val cgHeight = 0.44f
+    private val inertiaPitch = 2280f
+    private val inertiaYaw = 2320f
+    private val inertiaRoll = 590f
+    private val wheelInertia = 1.48f
 
     private val gearRatios = floatArrayOf(3.30f, 2.08f, 1.48f, 1.14f, 0.90f, 0.72f)
     private val reverseGearRatio = 3.18f
@@ -222,10 +222,10 @@ class VehiclePhysics(
     private val reverseHoldDelay = 0.20f
 
     val wheels = arrayOf(
-        WheelState(WheelConfig(WheelId.FL,  0.7303f, 0.3083f,  1.2558f, 0.3083f, 0.16f, 36000f, 3600f, 4200f, 15000f, true,  false, 0.66f, false)),
-        WheelState(WheelConfig(WheelId.FR, -0.7303f, 0.3083f,  1.2558f, 0.3083f, 0.16f, 36000f, 3600f, 4200f, 15000f, true,  false, 0.66f, false)),
-        WheelState(WheelConfig(WheelId.RL,  0.7303f, 0.3083f, -1.2710f, 0.3083f, 0.16f, 32000f, 3600f, 4200f, 14000f, false, true,  0.34f, true)),
-        WheelState(WheelConfig(WheelId.RR, -0.7303f, 0.3083f, -1.2710f, 0.3083f, 0.16f, 32000f, 3600f, 4200f, 14000f, false, true,  0.34f, true))
+        WheelState(WheelConfig(WheelId.FL,  0.8282f, 0.3521f,  1.3400f, 0.3406f, 0.16f, 43000f, 4300f, 5000f, 18000f, true,  false, 0.66f, false)),
+        WheelState(WheelConfig(WheelId.FR, -0.8282f, 0.3521f,  1.3400f, 0.3406f, 0.16f, 43000f, 4300f, 5000f, 18000f, true,  false, 0.66f, false)),
+        WheelState(WheelConfig(WheelId.RL,  0.8110f, 0.3563f, -1.3354f, 0.3406f, 0.16f, 38500f, 4300f, 5000f, 16800f, false, true,  0.34f, true)),
+        WheelState(WheelConfig(WheelId.RR, -0.8110f, 0.3563f, -1.3354f, 0.3406f, 0.16f, 38500f, 4300f, 5000f, 16800f, false, true,  0.34f, true))
     )
 
     private var staticCompression: Float = computeStaticCompression()
@@ -284,11 +284,11 @@ class VehiclePhysics(
     var collisionNormalX: Float = 0f
     var collisionNormalZ: Float = 0f
 
-    // 8 контрольных точек 3D-коллайдера днища и бамперов Silvia S15 (локальные координаты кузова)
-    // Защищают передний сплиттер, пороги, подрамники и задний бампер/диффузор от проваливания в асфальт
-    private val underbodyLocalX = floatArrayOf( 0.84f, -0.84f,  0.76f, -0.76f,  0.76f, -0.76f,  0.84f, -0.84f)
-    private val underbodyLocalY = floatArrayOf( 0.175f, 0.175f, 0.145f, 0.145f, 0.145f, 0.145f, 0.185f, 0.185f)
-    private val underbodyLocalZ = floatArrayOf( 2.16f,  2.16f,  1.26f,  1.26f, -1.27f, -1.27f, -2.22f, -2.22f)
+    // 8 контрольных точек 3D-коллайдера днища и бамперов Skyline GT-R R34 (локальные координаты кузова)
+    // Защищают карбоновый сплиттер, пороги и задний диффузор от проваливания в асфальт
+    private val underbodyLocalX = floatArrayOf( 0.92f, -0.92f,  0.84f, -0.84f,  0.84f, -0.84f,  0.92f, -0.92f)
+    private val underbodyLocalY = floatArrayOf( 0.165f, 0.165f, 0.155f, 0.155f, 0.155f, 0.155f, 0.175f, 0.175f)
+    private val underbodyLocalZ = floatArrayOf( 2.42f,  2.42f,  1.34f,  1.34f, -1.34f, -1.34f, -2.30f, -2.30f)
 
     private val newComps = FloatArray(4)
     private val prevOmegas = FloatArray(4)
@@ -581,7 +581,7 @@ class VehiclePhysics(
 
             val speedTaper = ((maxReverseSpeed + vf) / 2.8f).coerceIn(0f, 1f)
             wheelDriveTorque = if (reverseThrottle > 0.005f && !hbActive) {
-                val engTorque = 195f * reverseThrottle * speedTaper
+                val engTorque = 235f * reverseThrottle * speedTaper
                 -engTorque * revTotalRatio * 0.85f
             } else {
                 val engBrake = -45f * tanh(avgRearOmega / 3.0f)
@@ -607,7 +607,7 @@ class VehiclePhysics(
 
             val rpmNorm = ((engineRpm - 1000f) / 6600f).coerceIn(0f, 1f)
             wheelDriveTorque = if (gas && !serviceBrakeActive) {
-                val engTorque = if (engineRpm >= 7750f) 0f else (290f + 165f * sin(rpmNorm * PI.toFloat() * 0.85f))
+                val engTorque = if (engineRpm >= 7750f) 0f else (375f + 225f * sin(rpmNorm * PI.toFloat() * 0.85f))
                 var tcsScale = 1f
                 if (driftBlend < 0.25f) {
                     val gripStrength = 1f - driftBlend / 0.25f

@@ -43,9 +43,9 @@ class ExhaustFlameEffect {
     var worldTipZ: Float = 0f
         private set
 
-    private val tipLocalX = 0.398f
-    private val tipLocalY = 0.292f
-    private val tipLocalZ = -2.205f
+    private val tipLocalX = 0.409f
+    private val tipLocalY = 0.303f
+    private val tipLocalZ = -2.223f
 
     private val vs = """#version 300 es
 uniform mat4 uVP;
@@ -59,9 +59,9 @@ void main() {
     vUv = aUv;
     float flutter = sin(uTime * 85.0 + aLocalPos.z * 14.0) * 0.018 * aLocalPos.z;
     vec3 p = vec3(
-        0.398 + aLocalPos.x + flutter,
-        0.292 + aLocalPos.y + flutter * 0.6,
-        -2.205 - aLocalPos.z * uLength
+        0.409 + aLocalPos.x + flutter,
+        0.303 + aLocalPos.y + flutter * 0.6,
+        -2.223 - aLocalPos.z * uLength
     );
     gl_Position = uVP * (uCarModel * vec4(p, 1.0));
 }

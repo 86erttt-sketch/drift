@@ -297,8 +297,8 @@ void main() {
         GLES30.glEnableVertexAttribArray(3)
         GLES30.glVertexAttribPointer(3, 1, GLES30.GL_FLOAT, false, 24, 20)
 
-        val hw = 1.18f
-        val hl = 2.44f
+        val hw = 1.28f
+        val hl = 2.68f
         val shVerts = floatArrayOf(
             -hw, -hl, 0f, 0f,
              hw, -hl, 1f, 0f,

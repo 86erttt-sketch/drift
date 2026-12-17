@@ -39,7 +39,7 @@ class OrbitalCamera {
 
     private var smoothYawRel: Float = 0f
     private var smoothPitch: Float = 0.24f
-    private var smoothDist: Float = 6.3f
+    private var smoothDist: Float = 6.55f
     private var smoothLookY: Float = 0.85f
     private var smoothLookX: Float = 0f
     private var smoothLookZ: Float = 0f
@@ -64,7 +64,7 @@ class OrbitalCamera {
         mode = CameraMode.CHASE
         targetYawRel = 0f
         targetPitch = 0.24f
-        targetDist = 6.3f
+        targetDist = 6.55f
         targetLookX = 0f; targetLookY = 0.85f; targetLookZ = 0f
         if (carHeading != null) {
             chaseHeading = carHeading
@@ -91,23 +91,23 @@ class OrbitalCamera {
         mode = preset
         when (preset) {
             CameraMode.CHASE -> {
-                targetYawRel = 0f; targetPitch = 0.24f; targetDist = 6.3f
+                targetYawRel = 0f; targetPitch = 0.24f; targetDist = 6.55f
                 targetLookX = 0f; targetLookY = 0.85f; targetLookZ = 0f
             }
             CameraMode.PRESET_REAR -> {
-                targetYawRel = 0f; targetPitch = 0.20f; targetDist = 5.4f
+                targetYawRel = 0f; targetPitch = 0.20f; targetDist = 5.65f
                 targetLookX = 0f; targetLookY = 0.78f; targetLookZ = 0f
             }
             CameraMode.PRESET_FRONT -> {
-                targetYawRel = Math.PI.toFloat(); targetPitch = 0.16f; targetDist = 5.2f
+                targetYawRel = Math.PI.toFloat(); targetPitch = 0.16f; targetDist = 5.50f
                 targetLookX = 0f; targetLookY = 0.72f; targetLookZ = 0.2f
             }
             CameraMode.PRESET_LEFT -> {
-                targetYawRel = (Math.PI * 0.5).toFloat(); targetPitch = 0.14f; targetDist = 5.2f
+                targetYawRel = (Math.PI * 0.5).toFloat(); targetPitch = 0.14f; targetDist = 5.50f
                 targetLookX = 0f; targetLookY = 0.72f; targetLookZ = 0f
             }
             CameraMode.PRESET_RIGHT -> {
-                targetYawRel = -(Math.PI * 0.5).toFloat(); targetPitch = 0.14f; targetDist = 5.2f
+                targetYawRel = -(Math.PI * 0.5).toFloat(); targetPitch = 0.14f; targetDist = 5.50f
                 targetLookX = 0f; targetLookY = 0.72f; targetLookZ = 0f
             }
             CameraMode.PRESET_TOP -> {
@@ -116,7 +116,7 @@ class OrbitalCamera {
             }
             CameraMode.PRESET_WHEEL -> {
                 targetYawRel = 1.18f; targetPitch = 0.06f; targetDist = 3.15f
-                targetLookX = 0.55f; targetLookY = 0.40f; targetLookZ = 1.10f
+                targetLookX = 0.68f; targetLookY = 0.38f; targetLookZ = 1.34f
             }
             CameraMode.ORBIT -> {}
         }
@@ -184,7 +184,7 @@ class OrbitalCamera {
             val clx = cfz
             val clz = -cfx
 
-            val camDist = 6.30f + speedNorm * 0.65f
+            val camDist = 6.55f + speedNorm * 0.65f
             eyeX = car.x - cfx * camDist + clx * chaseLatOffset
             eyeY = 2.15f - speedNorm * 0.14f + speedShake
             eyeZ = car.z - cfz * camDist + clz * chaseLatOffset
@@ -215,7 +215,7 @@ class OrbitalCamera {
             val dirY = sinP
             val dirZ = -cos(worldOrbitYaw) * cosP
 
-            val dist = max(3.05f, smoothDist)
+            val dist = max(3.25f, smoothDist)
             var px = lookX + dirX * dist
             var py = max(0.36f, lookY + dirY * dist)
             var pz = lookZ + dirZ * dist
@@ -241,8 +241,8 @@ class OrbitalCamera {
             val vy = py - (car.y + 0.72f)
             val vz = pz - car.z
             val distToCar = sqrt(vx * vx + vy * vy + vz * vz)
-            if (distToCar < 2.85f && distToCar > 0.01f) {
-                val sc = 2.85f / distToCar
+            if (distToCar < 3.05f && distToCar > 0.01f) {
+                val sc = 3.05f / distToCar
                 px = car.x + vx * sc
                 py = max(0.38f, (car.y + 0.72f) + vy * sc)
                 pz = car.z + vz * sc

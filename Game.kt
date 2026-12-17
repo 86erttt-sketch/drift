@@ -304,9 +304,9 @@ class Car(private val track: Track) {
         nearestIdx = 0
     }
 
-    // 6 контрольных точек периметра кузова Silvia S15 (передний бампер, борта, задний бампер)
-    private val hullLocalX = floatArrayOf( 0.85f, -0.85f,  0.86f, -0.86f,  0.85f, -0.85f)
-    private val hullLocalZ = floatArrayOf( 2.18f,  2.18f,  0.00f,  0.00f, -2.24f, -2.24f)
+    // 6 контрольных точек периметра кузова Skyline GT-R R34 (передний сплиттер, борта, задний бампер)
+    private val hullLocalX = floatArrayOf( 0.94f, -0.94f,  0.96f, -0.96f,  0.94f, -0.94f)
+    private val hullLocalZ = floatArrayOf( 2.48f,  2.48f,  0.00f,  0.00f, -2.34f, -2.34f)
 
     fun update(dt: Float) {
         physics.step(

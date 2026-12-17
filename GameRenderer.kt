@@ -1434,13 +1434,13 @@ void main() {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ct.roadNormalDetail)
 
-        val headY = 0.59f + car.y
-        GLES30.glUniform3f(wHeadL, car.x + fx * 2.05f + lx * 0.56f, headY, car.z + fz * 2.05f + lz * 0.56f)
-        GLES30.glUniform3f(wHeadR, car.x + fx * 2.05f - lx * 0.56f, headY, car.z + fz * 2.05f - lz * 0.56f)
+        val headY = 0.70f + car.y
+        GLES30.glUniform3f(wHeadL, car.x + fx * 2.16f + lx * 0.58f, headY, car.z + fz * 2.16f + lz * 0.58f)
+        GLES30.glUniform3f(wHeadR, car.x + fx * 2.16f - lx * 0.58f, headY, car.z + fz * 2.16f - lz * 0.58f)
         GLES30.glUniform3f(wHeadDir, fx, 0f, fz)
         GLES30.glUniform3f(wHeadLeft, lx, 0f, lz)
 
-        GLES30.glUniform3f(wTailPos, car.x - fx * 2.25f, 0.72f + car.y, car.z - fz * 2.25f)
+        GLES30.glUniform3f(wTailPos, car.x - fx * 2.22f, 0.89f + car.y, car.z - fz * 2.22f)
         GLES30.glUniform1f(wBrake, if (car.isBraking) 1f else 0f)
         GLES30.glUniform1f(wReverse, if (car.isReversing) 1f else 0f)
         GLES30.glUniform3f(wFlamePos, exhaustFlame.worldTipX, exhaustFlame.worldTipY, exhaustFlame.worldTipZ)
@@ -1791,12 +1791,12 @@ void main() {
             GLES30.glUniform3fv(mNeonCol, 4, neonColBuf, 0)
             val mFx = sin(car.h); val mFz = cos(car.h)
             val mLx = mFz; val mLz = -mFx
-            val mHeadY = 0.59f + car.y
-            GLES30.glUniform3f(mHeadL, car.x + mFx * 2.05f + mLx * 0.56f, mHeadY, car.z + mFz * 2.05f + mLz * 0.56f)
-            GLES30.glUniform3f(mHeadR, car.x + mFx * 2.05f - mLx * 0.56f, mHeadY, car.z + mFz * 2.05f - mLz * 0.56f)
+            val mHeadY = 0.70f + car.y
+            GLES30.glUniform3f(mHeadL, car.x + mFx * 2.16f + mLx * 0.58f, mHeadY, car.z + mFz * 2.16f + mLz * 0.58f)
+            GLES30.glUniform3f(mHeadR, car.x + mFx * 2.16f - mLx * 0.58f, mHeadY, car.z + mFz * 2.16f - mLz * 0.58f)
             GLES30.glUniform3f(mHeadDir, mFx, 0f, mFz)
             GLES30.glUniform3f(mHeadLeft, mLx, 0f, mLz)
-            GLES30.glUniform3f(mTailPos, car.x - mFx * 2.25f, 0.72f + car.y, car.z - mFz * 2.25f)
+            GLES30.glUniform3f(mTailPos, car.x - mFx * 2.22f, 0.89f + car.y, car.z - mFz * 2.22f)
             GLES30.glUniform1f(mBrake, if (car.isBraking) 1f else 0f)
             GLES30.glUniform3f(mFlamePos, exhaustFlame.worldTipX, exhaustFlame.worldTipY, exhaustFlame.worldTipZ)
             GLES30.glUniform1f(mFlameInt, exhaustFlame.flameIntensity)
@@ -1839,9 +1839,9 @@ void main() {
                 vp = vp,
                 camRightX = rX, camRightY = 0f, camRightZ = rZ,
                 camUpX = uX, camUpY = uY, camUpZ = uZ,
-                tailX = car.x - cFx * 2.25f,
-                tailY = 0.72f + car.y,
-                tailZ = car.z - cFz * 2.25f,
+                tailX = car.x - cFx * 2.22f,
+                tailY = 0.89f + car.y,
+                tailZ = car.z - cFz * 2.22f,
                 lampX = lampPosBuf[0],
                 lampY = lampPosBuf[1],
                 lampZ = lampPosBuf[2],
