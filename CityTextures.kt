@@ -192,7 +192,8 @@ class CityTextures(
         foliageAlbedo = up(buildFoliageTexture(256))
         curveChevronAlbedo = up(buildCurveChevronTexture(256))
         roadMarkingAlbedo = up(buildRoadMarkingTexture(256))
-        val (rockAlbBmp, rockNrmBmp) = buildMountainRockPair(concSz)
+        val rockSz = min(maxGpu, when (resolutionTier) { 0 -> 256; 1 -> 512; else -> 1024 })
+        val (rockAlbBmp, rockNrmBmp) = buildMountainRockPair(rockSz)
         mountainRockAlbedo = up(rockAlbBmp)
         mountainRockNormal = up(rockNrmBmp)
 
@@ -1351,15 +1352,16 @@ class CityTextures(
             val r = cellRect(pair.first)
             pFill.color = Color.rgb(24, 28, 34)
             canvas.drawRoundRect(r, 10f * sc, 10f * sc, pFill)
-            val rad = min(r.width(), r.height()) * 0.40f
-            pFill.color = Color.rgb(220, 224, 228)
+            // Чёткий японский круглый знак ограничения скорости (белый световозвращающий фон, красная кайма, тёмно-синие цифры)
+            val rad = min(r.width(), r.height()) * 0.46f
+            pFill.color = Color.rgb(236, 240, 244)
             canvas.drawCircle(r.centerX(), r.centerY(), rad, pFill)
-            pStroke.color = Color.rgb(196, 36, 36)
-            pStroke.strokeWidth = 18f * sc
-            canvas.drawCircle(r.centerX(), r.centerY(), rad - 9f * sc, pStroke)
-            pText.color = Color.rgb(24, 48, 128)
-            pText.textSize = 72f * sc
-            canvas.drawText(pair.second, r.centerX(), r.centerY() + 25f * sc, pText)
+            pStroke.color = Color.rgb(212, 34, 34)
+            pStroke.strokeWidth = 22f * sc
+            canvas.drawCircle(r.centerX(), r.centerY(), rad - 13f * sc, pStroke)
+            pText.color = Color.rgb(18, 42, 126)
+            pText.textSize = 86f * sc
+            canvas.drawText(pair.second, r.centerX(), r.centerY() + 30f * sc, pText)
         }
 
         run {
@@ -1379,14 +1381,14 @@ class CityTextures(
 
         run {
             val r = cellRect(7)
-            pFill.color = Color.rgb(214, 152, 24)
+            pFill.color = Color.rgb(232, 168, 22)
             canvas.drawRoundRect(r, 10f * sc, 10f * sc, pFill)
-            pStroke.color = Color.rgb(22, 22, 24)
-            pStroke.strokeWidth = 8f * sc
+            pStroke.color = Color.rgb(18, 18, 20)
+            pStroke.strokeWidth = 10f * sc
             canvas.drawRoundRect(r, 10f * sc, 10f * sc, pStroke)
-            pText.color = Color.rgb(20, 20, 22)
-            pText.textSize = 96f * sc
-            canvas.drawText("<<<", r.centerX(), r.centerY() + 34f * sc, pText)
+            pText.color = Color.rgb(16, 16, 18)
+            pText.textSize = 112f * sc
+            canvas.drawText("<<<", r.centerX(), r.centerY() + 38f * sc, pText)
         }
         return bmp
     }
@@ -1688,45 +1690,79 @@ class CityTextures(
         return bmp
     }
 
+    /** Бесшовный клеточный (Worley F2-F1) шум для острых сколов и граней натуральной горной породы. */
+    private fun tileableWorleyEdge(u: Float, v: Float, periodX: Int, periodY: Int, seed: Int): Float {
+        val x = u * periodX
+        val y = v * periodY
+        val ix = floor(x).toInt()
+        val iy = floor(y).toInt()
+        var d1 = 9f
+        var d2 = 9f
+        for (oy in -1..1) {
+            for (ox in -1..1) {
+                val cx = ix + ox
+                val cy = iy + oy
+                val wx = ((cx % periodX) + periodX) % periodX
+                val wy = ((cy % periodY) + periodY) % periodY
+                val px = cx + 0.14f + 0.72f * hash2(wx, wy, seed)
+                val py = cy + 0.14f + 0.72f * hash2(wx, wy, seed + 53)
+                val dx = x - px
+                val dy = y - py
+                val d = dx * dx + dy * dy
+                if (d < d1) {
+                    d2 = d1
+                    d1 = d
+                } else if (d < d2) {
+                    d2 = d
+                }
+            }
+        }
+        return (sqrt(d2) - sqrt(d1)).coerceIn(0f, 1f)
+    }
+
     /**
-     * Бесшовная PBR-пара (Albedo + Tangent Normal) влажных японских горных скал (андезит/базальт + мох):
-     * - Все октавы шума строго целочисленные (100% бесшовный тайлинг без стыков!)
-     * - Убраны провалы яркости в чёрные пятна: базовый камень в естественном диапазоне 0.24..0.68 sRGB
-     * - Узкие аккуратные трещины и слоистые уступы с честной картой нормалей
+     * Высокодетализированная бесшовная PBR-пара (1024px на HIGH/ULTRA) колотого японского андезита/базальта и мха:
+     * - Угловатые грани горных блоков (Worley F2-F1) + слоистые сколы + мелкое зерно гранита
+     * - Чёткие узкие щели без размытых чёрных разводов и без швов тайлинга
+     * - Контрастная карта нормалей (Sobel 3x3) с чётким микрорельефом в свете фар и фонарей
      */
     private fun buildMountainRockPair(sz: Int): Pair<Bitmap, Bitmap> {
         val height = FloatArray(sz * sz)
+        val creviceArr = FloatArray(sz * sz)
         val mossArr = FloatArray(sz * sz)
         val mineralArr = FloatArray(sz * sz)
+        val rnd = Random(947)
 
         for (y in 0 until sz) {
             val v = y.toFloat() / sz
             for (x in 0 until sz) {
                 val u = x.toFloat() / sz
-                // Domain warp (целочисленные периоды -> 100% бесшовность!)
-                val wu = (u + (tileableNoise(u, v, 4, 4, 907) - 0.5f) * 0.11f + 1f) % 1f
-                val wv = (v + (tileableNoise(u, v, 4, 4, 919) - 0.5f) * 0.14f + 1f) % 1f
+                val wu = (u + (tileableNoise(u, v, 5, 5, 907) - 0.5f) * 0.085f + 1f) % 1f
+                val wv = (v + (tileableNoise(u, v, 5, 5, 919) - 0.5f) * 0.110f + 1f) % 1f
 
-                // Горизонтальная слоистость горной породы + крупные сколы + мелкое зерно камня
-                val strata = tileableNoise(wu, wv, 4, 12, 929)
-                val blocks = tileableNoise(wu, wv, 8, 8, 941)
-                val detail = tileableNoise(u, v, 20, 20, 953)
-                val grit = tileableNoise(u, v, 44, 44, 967)
+                // Крупные угловатые каменные блоки + средние сколы (Worley F2-F1 даёт реальные острые рёбра скал!)
+                val blockBig = tileableWorleyEdge(wu, wv, 5, 7, 929)
+                val blockMid = tileableWorleyEdge(wu, wv, 11, 13, 941)
+                val strata = tileableNoise(wu, wv, 4, 14, 953)
+                val detail = tileableNoise(u, v, 24, 24, 967)
+                val fineGrit = tileableNoise(u, v, 64, 64, 977)
+                val microGrain = (rnd.nextFloat() - 0.5f) * 0.065f
 
-                // Тонкие реалистичные трещины (узкая полоса 0.045, глубина макс 0.16 — никаких чёрных разводов!)
-                val ridge1 = abs(tileableNoise(wu, wv, 6, 10, 977) - 0.5f)
-                val ridge2 = abs(tileableNoise(wu, wv, 12, 6, 983) - 0.5f)
-                val crack1 = (1f - (ridge1 / 0.048f).coerceIn(0f, 1f))
-                val crack2 = (1f - (ridge2 / 0.040f).coerceIn(0f, 1f))
-                val crack = max(crack1 * crack1, crack2 * crack2 * 0.75f) * 0.22f
+                // Чёткие узкие трещины между каменными блоками (ширина ~0.075, без тёмных клякс!)
+                val seam1 = (1f - (blockBig / 0.095f).coerceIn(0f, 1f))
+                val seam2 = (1f - (blockMid / 0.080f).coerceIn(0f, 1f))
+                val crevice = max(seam1 * seam1, seam2 * seam2 * 0.72f)
 
-                val h = (strata * 0.36f + blocks * 0.32f + detail * 0.20f + grit * 0.12f - crack).coerceIn(0.08f, 1.0f)
+                val facetH = (0.34f * min(1f, blockBig * 1.45f) + 0.22f * min(1f, blockMid * 1.35f) +
+                    0.22f * strata + 0.14f * detail + 0.08f * fineGrit + microGrain - crevice * 0.26f)
+                    .coerceIn(0.10f, 1.0f)
+
                 val idx = y * sz + x
-                height[idx] = h
-                // Мох растёт в углублениях и по влажным уступам
-                val mNoise = tileableNoise(u, v, 6, 6, 991) * 0.65f + tileableNoise(u, v, 16, 16, 997) * 0.35f
-                mossArr[idx] = ((mNoise - 0.48f) * 2.1f + crack * 0.85f).coerceIn(0f, 0.72f)
-                mineralArr[idx] = tileableNoise(u, v, 8, 8, 1009)
+                height[idx] = facetH
+                creviceArr[idx] = crevice
+                val mPatch = tileableNoise(u, v, 7, 7, 991) * 0.62f + tileableNoise(u, v, 22, 22, 997) * 0.38f
+                mossArr[idx] = ((mPatch - 0.52f) * 2.1f + crevice * 0.55f).coerceIn(0f, 0.68f)
+                mineralArr[idx] = tileableNoise(u, v, 10, 10, 1009)
             }
         }
 
@@ -1734,37 +1770,44 @@ class CityTextures(
         val nrmBmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val pixels = obtainScratch(sz * sz)
 
-        // 1. Albedo: натуральный влажный тёмно-серый андезит с тёпло-бурыми минеральными прожилками и влажным мхом
+        // 1. Albedo: натуральный колотый японский андезит/гранит + минеральные грани + влажный мох в трещинах
         for (i in 0 until sz * sz) {
             val h = height[i]
+            val crv = creviceArr[i]
             val m = mossArr[i]
             val minT = mineralArr[i]
-            val baseVal = (0.26f + h * 0.38f).coerceIn(0.22f, 0.68f)
-            // Лёгкий естественный сдвиг оттенка камня (холодный сланец <-> тёплый бурый гранит)
-            val stoneR = baseVal * (0.90f + minT * 0.14f)
-            val stoneG = baseVal * (0.92f + minT * 0.08f)
-            val stoneB = baseVal * (0.98f - minT * 0.08f)
-            // Натуральный влажный горный мох
-            val mossR = baseVal * 0.48f
-            val mossG = baseVal * 0.74f
-            val mossB = baseVal * 0.50f
-            val r = ((stoneR + (mossR - stoneR) * m) * 255f).toInt().coerceIn(38, 215)
-            val g = ((stoneG + (mossG - stoneG) * m) * 255f).toInt().coerceIn(42, 220)
-            val b = ((stoneB + (mossB - stoneB) * m) * 255f).toInt().coerceIn(44, 225)
+            // Сбалансированный диапазон 0.27..0.72 sRGB — живой контраст рёбер камня без чёрных провалов
+            val edgeHi = ((h - 0.55f) * 0.24f).coerceIn(0f, 0.12f)
+            val baseVal = (0.28f + h * 0.36f + edgeHi - crv * 0.12f).coerceIn(0.22f, 0.74f)
+
+            val stoneR = baseVal * (0.91f + minT * 0.13f)
+            val stoneG = baseVal * (0.92f + minT * 0.07f)
+            val stoneB = baseVal * (0.97f - minT * 0.08f)
+
+            val mossR = baseVal * 0.44f
+            val mossG = baseVal * 0.72f
+            val mossB = baseVal * 0.46f
+
+            val r = ((stoneR + (mossR - stoneR) * m) * 255f).toInt().coerceIn(44, 218)
+            val g = ((stoneG + (mossG - stoneG) * m) * 255f).toInt().coerceIn(48, 222)
+            val b = ((stoneB + (mossB - stoneB) * m) * 255f).toInt().coerceIn(50, 226)
             pixels[i] = Color.argb(255, r, g, b)
         }
         albBmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
 
-        // 2. Tangent-Space Normal Map из точно той же карты высот (циклическая свёртка без швов)
-        val nStr = 3.2f
+        // 2. Tangent-Space Normal Map (циклический 3x3 Sobel — чёткие острые сколы и трещины породы)
+        val nStr = 3.8f
         for (y in 0 until sz) {
             val ym = (y + sz - 1) % sz
             val yp = (y + 1) % sz
+            val rM = ym * sz; val r0 = y * sz; val rP = yp * sz
             for (x in 0 until sz) {
                 val xm = (x + sz - 1) % sz
                 val xp = (x + 1) % sz
-                val gx = (height[y * sz + xp] - height[y * sz + xm]) * nStr
-                val gy = (height[yp * sz + x] - height[ym * sz + x]) * nStr
+                val gx = ((height[rM + xp] + 2f * height[r0 + xp] + height[rP + xp]) -
+                    (height[rM + xm] + 2f * height[r0 + xm] + height[rP + xm])) * (0.25f * nStr)
+                val gy = ((height[rP + xm] + 2f * height[rP + x] + height[rP + xp]) -
+                    (height[rM + xm] + 2f * height[rM + x] + height[rM + xp])) * (0.25f * nStr)
                 var nx = -gx
                 var ny = -gy
                 var nz = 1.0f
@@ -1773,7 +1816,7 @@ class CityTextures(
                 val cr = ((nx * 0.5f + 0.5f) * 255f).toInt().coerceIn(0, 255)
                 val cg = ((ny * 0.5f + 0.5f) * 255f).toInt().coerceIn(0, 255)
                 val cb = ((nz * 0.5f + 0.5f) * 255f).toInt().coerceIn(128, 255)
-                pixels[y * sz + x] = Color.argb(255, cr, cg, cb)
+                pixels[r0 + x] = Color.argb(255, cr, cg, cb)
             }
         }
         nrmBmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)

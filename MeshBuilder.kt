@@ -105,6 +105,27 @@ class WorldBatchBuilder {
         }
     }
 
+    fun triUv(
+        x0: Float, y0: Float, z0: Float, u0: Float, v0: Float,
+        x1: Float, y1: Float, z1: Float, u1: Float, v1: Float,
+        x2: Float, y2: Float, z2: Float, u2: Float, v2: Float,
+        nx: Float, ny: Float, nz: Float
+    ) {
+        val a = pushVert(x0, y0, z0, nx, ny, nz, u0, v0)
+        val b = pushVert(x1, y1, z1, nx, ny, nz, u1, v1)
+        val c = pushVert(x2, y2, z2, nx, ny, nz, u2, v2)
+        val e1x = x1 - x0; val e1y = y1 - y0; val e1z = z1 - z0
+        val e2x = x2 - x0; val e2y = y2 - y0; val e2z = z2 - z0
+        val gx = e1y * e2z - e1z * e2y
+        val gy = e1z * e2x - e1x * e2z
+        val gz = e1x * e2y - e1y * e2x
+        if (gx * nx + gy * ny + gz * nz >= 0f) {
+            pushIndex(a); pushIndex(b); pushIndex(c)
+        } else {
+            pushIndex(a); pushIndex(c); pushIndex(b)
+        }
+    }
+
     fun cable(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, r: Float = 0.08f) {
         val dx = x1 - x0; val dz = z1 - z0
         val hLen = max(0.01f, sqrt(dx * dx + dz * dz))

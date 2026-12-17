@@ -934,42 +934,59 @@ void main() {
         specStr = mix(0.22, 0.85, mWet);
 
     } else if (uMatType == 22) {
-        // Трипланарное наложение влажных горных скал и лесного мха (0% растяжений UV, 0% швов, 0% чёрных разводов!)
+        // Двухмасштабное трипланарное наложение колотых горных скал, мха и лесной подстилки (0% растяжений и повторений!)
         vec3 triW = pow(abs(n), vec3(4.0));
         triW /= max(triW.x + triW.y + triW.z, 0.0001);
-        float rockScale = 0.105;
-        vec2 uvX = vWorld.zy * rockScale;
-        vec2 uvY = vWorld.xz * rockScale;
-        vec2 uvZ = vWorld.xy * rockScale;
-        vec3 rockX = texture(uAlbedo, uvX).rgb;
-        vec3 rockY = texture(uAlbedo, uvY).rgb;
-        vec3 rockZ = texture(uAlbedo, uvZ).rgb;
-        vec3 rockSrgb = rockX * triW.x + rockY * triW.y + rockZ * triW.z;
-        vec3 rockLin = pow(max(rockSrgb, vec3(0.0)), vec3(2.10));
+        float macroScale = 0.068;
+        vec2 uvX = vWorld.zy * macroScale;
+        vec2 uvY = vWorld.xz * macroScale;
+        vec2 uvZ = vWorld.xy * macroScale;
+        vec3 rockMac = texture(uAlbedo, uvX).rgb * triW.x
+                     + texture(uAlbedo, uvY).rgb * triW.y
+                     + texture(uAlbedo, uvZ).rgb * triW.z;
 
-        // Плавная мировая макро-вариация оттенка скал (слои породы + влажность у подножия без тёмных пятен)
-        float macroStone = 0.86 + 0.28 * sin(vWorld.x * 0.035 + vWorld.z * 0.029) * cos(vWorld.y * 0.12);
-        rockLin *= macroStone * vec3(0.84, 0.90, 0.98);
+        // Мелкий второй слой фактуры камня вблизи (убирает видимый тайлинг и даёт чёткий микро-рельеф в свете фар!)
+        float detailFade = clamp(1.0 - camDist / 110.0, 0.0, 1.0);
+        vec3 rockSrgb = rockMac;
+        if (detailFade > 0.02 && uQualityTier >= 1) {
+            float detScale = 0.23;
+            vec3 rockDet = texture(uAlbedo, vWorld.zy * detScale + vec2(0.37, 0.19)).rgb * triW.x
+                         + texture(uAlbedo, vWorld.xz * detScale + vec2(0.37, 0.19)).rgb * triW.y
+                         + texture(uAlbedo, vWorld.xy * detScale + vec2(0.37, 0.19)).rgb * triW.z;
+            rockSrgb = mix(rockMac, rockMac * (0.62 + 0.86 * rockDet), detailFade * 0.72);
+        }
+        vec3 rockLin = pow(max(rockSrgb, vec3(0.0)), vec3(2.05));
 
-        // На пологих участках и обочинах камень естественно переходит в влажную лесную подстилку и мох
-        float mossSlope = smoothstep(0.60, 0.88, n.y);
-        float mossPatch = 0.55 + 0.45 * sin(vWorld.x * 0.08 - vWorld.z * 0.07);
-        vec3 forestFloor = rockLin * vec3(0.56, 0.96, 0.62);
-        baseCol = mix(rockLin, forestFloor, mossSlope * (0.48 + 0.36 * mossPatch));
+        // Плавная природная макро-вариация горной породы (без чёрных пятен и искусственных полос)
+        float macroVar = 0.88 + 0.24 * sin(vWorld.x * 0.029 + vWorld.z * 0.023) * cos(vWorld.y * 0.09);
+        rockLin *= macroVar * vec3(0.86, 0.90, 0.96);
 
-        // Трипланарная карта нормалей горной породы из uAux (mountainRockNormal) без диагональных швов!
-        if (uMicroDetail > 0.5 && uQualityTier >= 1 && camDist < 85.0) {
-            float nStr = ((uQualityTier >= 3) ? 0.52 : ((uQualityTier == 2) ? 0.40 : 0.28)) * (1.0 - camDist / 85.0);
+        // На пологих склонах камень естественно переходит в тёмную хвойную подстилку и влажный мох
+        float mossSlope = smoothstep(0.58, 0.86, n.y);
+        float mossPatch = 0.52 + 0.48 * sin(vWorld.x * 0.065 - vWorld.z * 0.058 + sin(vWorld.z * 0.021));
+        vec3 pineFloor = rockLin * vec3(0.46, 0.84, 0.50);
+        baseCol = mix(rockLin, pineFloor, mossSlope * (0.45 + 0.42 * mossPatch));
+
+        // Трипланарная карта нормалей колотых скал (uAux = mountainRockNormal) + мелкий рельеф вблизи
+        if (uMicroDetail > 0.5 && uQualityTier >= 1 && camDist < 105.0) {
+            float nFade = 1.0 - camDist / 105.0;
+            float nStr = ((uQualityTier >= 3) ? 0.62 : ((uQualityTier == 2) ? 0.48 : 0.34)) * nFade;
             vec2 nxT = texture(uAux, uvX).rg * 2.0 - 1.0;
             vec2 nyT = texture(uAux, uvY).rg * 2.0 - 1.0;
             vec2 nzT = texture(uAux, uvZ).rg * 2.0 - 1.0;
+            if (uQualityTier >= 2 && detailFade > 0.05) {
+                float dS = 0.23;
+                nxT = mix(nxT, nxT * 0.65 + (texture(uAux, vWorld.zy * dS + vec2(0.37, 0.19)).rg * 2.0 - 1.0) * 0.55, detailFade);
+                nyT = mix(nyT, nyT * 0.65 + (texture(uAux, vWorld.xz * dS + vec2(0.37, 0.19)).rg * 2.0 - 1.0) * 0.55, detailFade);
+                nzT = mix(nzT, nzT * 0.65 + (texture(uAux, vWorld.xy * dS + vec2(0.37, 0.19)).rg * 2.0 - 1.0) * 0.55, detailFade);
+            }
             vec3 pert = vec3(0.0, nxT.y, nxT.x) * triW.x
                       + vec3(nyT.x, 0.0, nyT.y) * triW.y
                       + vec3(nzT.x, nzT.y, 0.0) * triW.z;
             n = normalize(n + pert * nStr);
         }
-        rough = mix(0.74, 0.88, mossSlope);
-        specStr = mix(0.28, 0.14, mossSlope);
+        rough = mix(0.72, 0.88, mossSlope);
+        specStr = mix(0.30, 0.14, mossSlope);
     }
 
     // === ГЛУБОКАЯ НОЧЬ БЕЗ СЕРОЙ ЗАСВЕТКИ + ЕСТЕСТВЕННЫЕ ГЛУБОКИЕ ТЕНИ ===
@@ -1150,23 +1167,21 @@ void main() {
     }
 
     if (uIsTouge > 0.5) {
-        // Объёмный горный туман перевала Touge (референс: плотный сине-серый туман между деревьями и склонами + тёплый отсвет заката вдали)
+        // Объёмный горный туман перевала Touge (чистые ближние скалы и асфальт, глубокая сине-серая дымка и закатный отсвет вдали)
         vec3 rayDir = -viewDir;
         vec2 sunAz = normalize(vec2(-0.58, 0.81));
         float sunScatter = clamp(dot(normalize(rayDir.xz + vec2(0.0001)), sunAz) * 0.5 + 0.5, 0.0, 1.0);
-        vec3 mistBase = vec3(0.032, 0.068, 0.100);
+        vec3 mistBase = vec3(0.030, 0.064, 0.094);
         vec3 mistWarm = vec3(0.26, 0.12, 0.038) * (sunScatter * sunScatter) * smoothstep(-0.12, 0.14, rayDir.y);
         vec3 tougeFogCol = mistBase + mistWarm * 0.52;
 
-        // Низинный туман скапливается ниже линии камеры (в ущельях и между хвойными деревьями), а ближний асфальт остаётся чётким!
         float relY = vWorld.y - uCam.y;
-        float valleyPool = exp(-max(relY + 6.0, 0.0) * 0.055);
-        float mistWisp = 0.88 + 0.24 * sin(vWorld.x * 0.022 + vWorld.z * 0.018 + uTime * 0.12);
-        float fogDist = max(0.0, camDist - 15.0);
-        float dens = mix(0.0038, 0.0095, valleyPool) * mistWisp;
+        float valleyPool = exp(-max(relY + 6.0, 0.0) * 0.052);
+        float mistWisp = 0.89 + 0.22 * sin(vWorld.x * 0.022 + vWorld.z * 0.018 + uTime * 0.12);
+        float fogDist = max(0.0, camDist - 18.0);
+        float dens = mix(0.0028, 0.0074, valleyPool) * mistWisp;
         float f = 1.0 - exp(-fogDist * dens);
-        // Дополнительная мягкая пелена для деревьев и далёких горных хребтов
-        float ridgeMist = (uMatType == 22 || uMatType == 19) ? (1.0 - exp(-max(0.0, camDist - 12.0) * 0.0042 * valleyPool)) * 0.28 : 0.0;
+        float ridgeMist = (uMatType == 22 || uMatType == 19) ? (1.0 - exp(-max(0.0, camDist - 24.0) * 0.0026 * valleyPool)) * 0.22 : 0.0;
         col = mix(col, tougeFogCol, clamp(f + ridgeMist, 0.0, 0.94));
     } else {
         // Ночная воздушная перспектива города (без изменений!)
@@ -2881,7 +2896,8 @@ void main() {
         val tz = orbitalCamera.lookZ
         val fov = orbitalCamera.fovDeg
         val nearPlane = if (orbitalCamera.isFirstPerson) 0.08f else 0.35f
-        Matrix.perspectiveM(proj, 0, fov, aspect, nearPlane, 980f)
+        val farPlane = if (selectedMap == MapId.TOUGE_PASS) 2350f else 980f
+        Matrix.perspectiveM(proj, 0, fov, aspect, nearPlane, farPlane)
         Matrix.setLookAtM(view, 0, ex, ey, ez, tx, ty, tz, 0f, 1f, 0f)
         Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
         frustum.extractFromVP(vp)

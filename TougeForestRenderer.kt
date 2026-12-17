@@ -26,7 +26,7 @@ import kotlin.math.sqrt
 class TougeForestRenderer {
     companion object {
         private const val PINE_GLB_ASSET = "pine_trees_pack_lowpoly_game_ready_lods.glb"
-        private const val MAX_BATCH_INSTANCES = 1024
+        private const val MAX_BATCH_INSTANCES = 2048
         private const val FLOATS_PER_INST = 8 // vec4(x,y,z,scale) + vec4(cosYaw,sinYaw,tint,0)
 
         private const val CLASS_LARGE = 0
@@ -232,7 +232,7 @@ vec3 applyPineNormal(vec3 geomN, vec3 worldPos, vec2 uv) {
     float s = inversesqrt(invMax);
     mat3 tbn = mat3(T * s, B * s, geomN);
     vec3 mapN = texture(uNormalTex, uv).xyz * 2.0 - 1.0;
-    mapN.xy *= (uIsBillboard > 0.5) ? 0.55 : 0.80;
+    mapN.xy *= (uIsBillboard > 0.5) ? 0.62 : 0.96;
     float lenSq = dot(mapN, mapN);
     if (lenSq < 1e-5) return geomN;
     return normalize(tbn * (mapN * inversesqrt(lenSq)));
@@ -285,10 +285,10 @@ void main() {
     // Линеаризация исходных текстур коры и хвои GLB + адаптация под глубокую сумеречную палитру перевала
     vec3 albLin = pow(max(tex.rgb, vec3(0.0)), vec3(2.2));
     if (uIsFoliage > 0.5) {
-        // Сохраняем живую текстуру хвои сосны, слегка приглушая дневную яркость под сумерки перевала
-        albLin *= vec3(0.68, 0.84, 0.90) * vTint;
+        // Богатая натуральная хвоя японской горной сосны (сохраняет детализацию ветвей и иголок)
+        albLin *= vec3(0.66, 0.88, 0.86) * vTint;
     } else {
-        albLin *= vec3(0.84, 0.82, 0.84) * vTint;
+        albLin *= vec3(0.90, 0.84, 0.80) * vTint;
     }
 
     float ao = 1.0;
@@ -341,19 +341,19 @@ void main() {
     float spec = pow(max(dot(n, hSky), 0.0), mix(18.0, 6.0, rough)) * (foliage ? 0.06 : 0.04) * openSky;
     vec3 col = albLin * light + vec3(0.32, 0.48, 0.62) * spec;
 
-    // Точно тот же объёмный сине-серый горный туман, что и в worldFS (органичное растворение дальнего леса!)
+    // Точно тот же объёмный сине-серый горный туман, что и в worldFS (чистый ближний лес, мягкое растворение вдали)
     vec3 rayDir = -viewDir;
     vec2 sunAz = normalize(vec2(-0.58, 0.81));
     float sunScatter = clamp(dot(normalize(rayDir.xz + vec2(0.0001)), sunAz) * 0.5 + 0.5, 0.0, 1.0);
-    vec3 mistBase = vec3(0.032, 0.068, 0.100);
+    vec3 mistBase = vec3(0.030, 0.064, 0.094);
     vec3 mistWarm = vec3(0.26, 0.12, 0.038) * (sunScatter * sunScatter) * smoothstep(-0.12, 0.14, rayDir.y);
     vec3 tougeFogCol = mistBase + mistWarm * 0.52;
 
     float relY = vWorld.y - uCam.y;
-    float valleyPool = exp(-max(relY + 6.0, 0.0) * 0.055);
-    float mistWisp = 0.88 + 0.24 * sin(vWorld.x * 0.022 + vWorld.z * 0.018 + uTime * 0.12);
-    float fogDist = max(0.0, camDist - 16.0);
-    float dens = mix(0.0036, 0.0088, valleyPool) * mistWisp;
+    float valleyPool = exp(-max(relY + 6.0, 0.0) * 0.052);
+    float mistWisp = 0.89 + 0.22 * sin(vWorld.x * 0.022 + vWorld.z * 0.018 + uTime * 0.12);
+    float fogDist = max(0.0, camDist - 18.0);
+    float dens = mix(0.0028, 0.0074, valleyPool) * mistWisp;
     float f = 1.0 - exp(-fogDist * dens);
     col = mix(col, tougeFogCol, clamp(f, 0.0, 0.93));
 
@@ -517,9 +517,9 @@ void main() {
             mark(m.occlusionImageIndex, true)
         }
 
-        // Загружаем Bark и Clusters в полном разрешении; дальние Billboard-карты оптимизируем под тир качества
+        // Загружаем Bark и Clusters в полном разрешении; на HIGH/ULTRA и Billboard-карты идут в полном качестве 1024px
         val glTexIds = IntArray(imgCount)
-        val bbSample = if (texTier >= 3) 1 else 2
+        val bbSample = if (texTier >= 2) 1 else 2
         val coreSample = if (texTier == 0) 2 else 1
         for (i in 0 until imgCount) {
             if (!imgUsed[i]) continue
@@ -601,8 +601,8 @@ void main() {
                     isBillboard = isBb,
                     doubleSided = isFol,
                     alphaCutoff = when {
-                        isBb -> 0.42f
-                        isFol -> 0.36f
+                        isBb -> 0.38f
+                        isFol -> 0.32f
                         else -> 0f
                     }
                 )
@@ -760,11 +760,11 @@ void main() {
     }
 
     /**
-     * Размещает плотный многослойный японский хвойный лес (~2200–2600 сосен и подлеска) по обеим сторонам Touge:
-     * - Все 5 классов размеров из GLB (sapling, small, medium, big, large) со случайными вариациями масштаба и поворота
-     * - Жёсткая проверка расстояния до ВСЕХ 960 сегментов трассы (0 пересечений с дорогой, отбойниками, мостом и тоннелем!)
-     * - Пространственный хэш против наложения стволов друг на друга
-     * - Точная посадка на поверхность TougeBuilder.sampleTerrainY() с заглублением корневой шейки (0 висящих деревьев!)
+     * Размещает густой 5-слойный японский хвойный лес (~6000–7000 сосен и подлеска из GLB) вдоль всей трассы Touge:
+     * - Задействованы все 15 вариантов сосен (sapling, small, medium, big, large) со случайными масштабами и поворотами
+     * - Плотный придорожный ярус из молодых сосен и кустарников закрывает пустые просветы под стволами высоких сосен
+     * - Пространственный индекс проверяет дистанцию до ВСЕХ 960 сегментов трассы (0 пересечений с дорогой и отбойниками!)
+     * - Точная посадка через TougeBuilder.sampleTerrainYAtWorld() с заглублением корня под крутизну склона
      */
     private fun generateForestPlacements(t: Track) {
         placements.clear()
@@ -778,23 +778,11 @@ void main() {
             return rnd.nextInt(variants.size)
         }
 
-        // 1. Быстрая проверка: не попадает ли (wx, wz) на ЛЮБОЙ участок трассы (включая соседние петли шпилек!)
-        fun isClearOfAllRoadSegments(wx: Float, wz: Float, extraMargin: Float): Boolean {
-            // Шаг 2 по 960 сегментам (шаг ~5.7м) с запасом по радиусу даёт 100% защиту от выхода на дорогу
-            var k = 0
-            while (k < t.n) {
-                val dx = wx - t.cx[k]
-                val dz = wz - t.cz[k]
-                val minClear = t.halfWidth[k] + extraMargin
-                if (dx * dx + dz * dz < minClear * minClear) return false
-                k += 2
-            }
-            return true
-        }
+        val roadGrid = TougeBuilder.RoadSpatialGrid(t)
 
-        // 2. Пространственный хэш (ячейка 6м x 6м) для исключения пересечения деревьев друг с другом
-        val cellSize = 6.0f
-        val grid = HashMap<Long, ArrayList<Int>>(4096)
+        // Пространственный хэш (ячейка 5м x 5м) против наложения стволов друг на друга
+        val cellSize = 5.0f
+        val grid = HashMap<Long, ArrayList<Int>>(8192)
         fun cellKey(cx: Int, cz: Int): Long = (cx.toLong() shl 32) xor (cz.toLong() and 0xFFFFFFFFL)
 
         fun hasTreeTooClose(wx: Float, wz: Float, minSpacing: Float): Boolean {
@@ -823,13 +811,14 @@ void main() {
             grid.getOrPut(cellKey(gx, gz)) { ArrayList(4) }.add(id)
         }
 
-        val rnd = Random(420771)
+        val rnd = Random(420779)
 
         fun tryPlaceOnSide(
             segIdx: Int,
             side: Float,
             latMin: Float,
             latMax: Float,
+            alongSpread: Float,
             szClass: Int,
             scaleMin: Float,
             scaleMax: Float,
@@ -839,29 +828,28 @@ void main() {
             val i = ((segIdx % t.n) + t.n) % t.n
             if (t.isBridge[i] || t.isTunnel[i]) return
             val lat = latMin + rnd.nextFloat() * (latMax - latMin)
-            val alongJitter = (rnd.nextFloat() - 0.5f) * 2.4f
+            val alongJitter = (rnd.nextFloat() - 0.5f) * alongSpread
             val li = t.lx(i); val lzi = t.lz(i)
             val wx = t.cx[i] + li * side * (t.halfWidth[i] + lat) + t.tx[i] * alongJitter
             val wz = t.cz[i] + lzi * side * (t.halfWidth[i] + lat) + t.tz[i] * alongJitter
 
-            if (!isClearOfAllRoadSegments(wx, wz, roadClearance)) return
+            if (!roadGrid.isClearOfAllRoadSegments(wx, wz, roadClearance)) return
             if (hasTreeTooClose(wx, wz, minSpacing)) return
 
             val vIdx = pickVariant(szClass, rnd)
             val v = variants[vIdx]
             val sc = scaleMin + rnd.nextFloat() * (scaleMax - scaleMin)
-            val groundY = TougeBuilder.sampleTerrainY(t, i, side, lat)
-            // Заглубляем корень пропорционально крутизне склона, чтобы ни одно дерево не висело в воздухе
+            val groundY = TougeBuilder.sampleTerrainYAtWorld(t, wx, wz, i, side, roadGrid)
             val slopeBias = abs(TougeBuilder.sideElevationBias(t, i, side))
             val sink = when (szClass) {
-                CLASS_SAPLING -> 0.08f + slopeBias * 0.14f
-                CLASS_SMALL -> 0.18f + slopeBias * 0.25f
-                else -> 0.35f + slopeBias * 0.55f
+                CLASS_SAPLING -> 0.14f + slopeBias * 0.20f
+                CLASS_SMALL -> 0.28f + slopeBias * 0.36f
+                else -> 0.55f + slopeBias * 0.72f
             }
             val wy = groundY - sink
 
             val yaw = rnd.nextFloat() * (2f * PI.toFloat())
-            val tint = 0.80f + rnd.nextFloat() * 0.34f
+            val tint = 0.76f + rnd.nextFloat() * 0.38f
             val scaledH = v.heightM * sc
             val scaledR = v.radiusM * sc
             val sphereR = sqrt((scaledH * 0.55f) * (scaledH * 0.55f) + scaledR * scaledR)
@@ -883,60 +871,92 @@ void main() {
             )
         }
 
-        // Проходим по всей трассе (960 сегментов) и высаживаем 4 естественных слоя хвойного леса + подлесок!
+        // Высаживаем 5 плотных органичных ярусов хвойного леса по обеим сторонам перевала!
         for (i in 0 until t.n) {
             if (t.isBridge[i] || t.isTunnel[i]) continue
             for (side in floatArrayOf(-1f, 1f)) {
-                // Слой 1: Густой придорожный подлесок, молодые сосны и кустарники у самой обочины (убирает пустоту!)
-                if (rnd.nextFloat() < 0.72f) {
-                    val isSmall = rnd.nextFloat() < 0.42f
-                    tryPlaceOnSide(
-                        segIdx = i, side = side,
-                        latMin = 2.4f, latMax = 7.2f,
-                        szClass = if (isSmall) CLASS_SMALL else CLASS_SAPLING,
-                        scaleMin = if (isSmall) 0.72f else 0.90f,
-                        scaleMax = if (isSmall) 1.25f else 1.55f,
-                        minSpacing = if (isSmall) 2.2f else 1.5f,
-                        roadClearance = 2.35f
-                    )
+                // Ярус 0: Густой придорожный подлесок, молодые сосны и хвойные кусты (2 попытки — закрывает голый грунт и просветы под стволами!)
+                for (a in 0 until 2) {
+                    if (rnd.nextFloat() < 0.82f) {
+                        val isSmall = rnd.nextFloat() < 0.48f
+                        tryPlaceOnSide(
+                            segIdx = i, side = side,
+                            latMin = 2.0f, latMax = 8.2f, alongSpread = 2.8f,
+                            szClass = if (isSmall) CLASS_SMALL else CLASS_SAPLING,
+                            scaleMin = if (isSmall) 0.75f else 0.95f,
+                            scaleMax = if (isSmall) 1.38f else 1.85f,
+                            minSpacing = if (isSmall) 2.1f else 1.65f,
+                            roadClearance = 2.05f
+                        )
+                    }
                 }
 
-                // Слой 2: Плотная ближняя стена хвойного леса вдоль дороги (medium + big сосны 10..20 м)
-                if (rnd.nextFloat() < 0.85f) {
-                    val isBig = rnd.nextFloat() < 0.52f
-                    tryPlaceOnSide(
-                        segIdx = i, side = side,
-                        latMin = 5.6f, latMax = 15.5f,
-                        szClass = if (isBig) CLASS_BIG else CLASS_MEDIUM,
-                        scaleMin = 0.80f, scaleMax = 1.22f,
-                        minSpacing = 4.2f,
-                        roadClearance = 4.6f
-                    )
+                // Ярус 1: Плотная ближняя стена хвойного леса на склоне (3 попытки: small + medium + big сосны)
+                for (a in 0 until 3) {
+                    if (rnd.nextFloat() < 0.86f) {
+                        val r = rnd.nextFloat()
+                        val szClass = when {
+                            r < 0.24f -> CLASS_SMALL
+                            r < 0.64f -> CLASS_MEDIUM
+                            else -> CLASS_BIG
+                        }
+                        tryPlaceOnSide(
+                            segIdx = i, side = side,
+                            latMin = 4.4f, latMax = 18.5f, alongSpread = 3.0f,
+                            szClass = szClass,
+                            scaleMin = if (szClass == CLASS_SMALL) 0.95f else 0.82f,
+                            scaleMax = if (szClass == CLASS_SMALL) 1.45f else 1.24f,
+                            minSpacing = if (szClass == CLASS_SMALL) 2.5f else 3.2f,
+                            roadClearance = if (szClass == CLASS_SMALL) 3.0f else 4.2f
+                        )
+                    }
                 }
 
-                // Слой 3: Средний горный склон (big + large сосны 15..32 м — формируют объём и глубину леса)
-                if (rnd.nextFloat() < 0.76f) {
-                    val isLarge = rnd.nextFloat() < 0.45f
-                    tryPlaceOnSide(
-                        segIdx = i, side = side,
-                        latMin = 15.0f, latMax = 35.0f,
-                        szClass = if (isLarge) CLASS_LARGE else CLASS_BIG,
-                        scaleMin = if (isLarge) 0.78f else 0.92f,
-                        scaleMax = if (isLarge) 1.15f else 1.32f,
-                        minSpacing = 6.0f,
-                        roadClearance = 6.8f
-                    )
+                // Ярус 2: Густой средне-горный лес по склонам (2 попытки: medium + big + large)
+                for (a in 0 until 2) {
+                    if (rnd.nextFloat() < 0.84f) {
+                        val r = rnd.nextFloat()
+                        val szClass = when {
+                            r < 0.22f -> CLASS_MEDIUM
+                            r < 0.62f -> CLASS_BIG
+                            else -> CLASS_LARGE
+                        }
+                        tryPlaceOnSide(
+                            segIdx = i, side = side,
+                            latMin = 16.5f, latMax = 42.0f, alongSpread = 3.6f,
+                            szClass = szClass,
+                            scaleMin = if (szClass == CLASS_LARGE) 0.78f else 0.88f,
+                            scaleMax = if (szClass == CLASS_LARGE) 1.18f else 1.30f,
+                            minSpacing = 4.7f,
+                            roadClearance = 6.2f
+                        )
+                    }
                 }
 
-                // Слой 4: Дальний горный массив и силуэты хребтов в тумане (крупные сосны large/big до 64 м от трассы)
-                if (i % 2 == 0 && rnd.nextFloat() < 0.72f) {
+                // Ярус 3: Глубокий склон и лесистая долина (2 попытки: big + large сосны до 82 м)
+                for (a in 0 until 2) {
+                    if (rnd.nextFloat() < 0.74f) {
+                        val isLarge = rnd.nextFloat() < 0.58f
+                        tryPlaceOnSide(
+                            segIdx = i, side = side,
+                            latMin = 38.0f, latMax = 82.0f, alongSpread = 4.5f,
+                            szClass = if (isLarge) CLASS_LARGE else CLASS_BIG,
+                            scaleMin = 0.86f, scaleMax = 1.28f,
+                            minSpacing = 6.8f,
+                            roadClearance = 8.0f
+                        )
+                    }
+                }
+
+                // Ярус 4: Дальняя линия леса на склонах гор (рендерится лёгкими Billboard_LOD3, 78..132 м)
+                if (i % 2 == 0 && rnd.nextFloat() < 0.78f) {
                     tryPlaceOnSide(
                         segIdx = i, side = side,
-                        latMin = 34.0f, latMax = 65.0f,
-                        szClass = if (rnd.nextFloat() < 0.65f) CLASS_LARGE else CLASS_BIG,
-                        scaleMin = 0.88f, scaleMax = 1.28f,
-                        minSpacing = 8.5f,
-                        roadClearance = 8.0f
+                        latMin = 78.0f, latMax = 132.0f, alongSpread = 6.0f,
+                        szClass = if (rnd.nextFloat() < 0.72f) CLASS_LARGE else CLASS_BIG,
+                        scaleMin = 0.95f, scaleMax = 1.38f,
+                        minSpacing = 9.5f,
+                        roadClearance = 10.0f
                     )
                 }
             }
@@ -957,17 +977,17 @@ void main() {
         val d2: Float
         val dMax: Float
         when (quality) {
-            QualityLevel.LOW -> { d0 = 24f; d1 = 48f; d2 = 82f; dMax = 210f }
-            QualityLevel.MEDIUM -> { d0 = 32f; d1 = 64f; d2 = 105f; dMax = 275f }
-            QualityLevel.HIGH -> { d0 = 40f; d1 = 78f; d2 = 128f; dMax = 340f }
-            QualityLevel.ULTRA -> { d0 = 52f; d1 = 98f; d2 = 158f; dMax = 410f }
+            QualityLevel.LOW -> { d0 = 22f; d1 = 44f; d2 = 76f; dMax = 235f }
+            QualityLevel.MEDIUM -> { d0 = 28f; d1 = 58f; d2 = 98f; dMax = 310f }
+            QualityLevel.HIGH -> { d0 = 36f; d1 = 72f; d2 = 120f; dMax = 390f }
+            QualityLevel.ULTRA -> { d0 = 48f; d1 = 92f; d2 = 150f; dMax = 470f }
         }
         val d0Sq = d0 * d0
         val d1Sq = d1 * d1
         val d2Sq = d2 * d2
         val dMaxSq = dMax * dMax
-        val sapMaxSq = 115f * 115f
-        val smallMaxSq = 185f * 185f
+        val sapMaxSq = 110f * 110f
+        val smallMaxSq = 195f * 195f
 
         var visCount = 0
         for (i in 0 until placements.size) {
