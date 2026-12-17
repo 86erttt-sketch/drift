@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 59
-        versionName = "2.26-touge-world-polish"
+        versionCode = 61
+        versionName = "2.28-gta6-minimap"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

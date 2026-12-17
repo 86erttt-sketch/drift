@@ -1690,79 +1690,55 @@ class CityTextures(
         return bmp
     }
 
-    /** Бесшовный клеточный (Worley F2-F1) шум для острых сколов и граней натуральной горной породы. */
-    private fun tileableWorleyEdge(u: Float, v: Float, periodX: Int, periodY: Int, seed: Int): Float {
-        val x = u * periodX
-        val y = v * periodY
-        val ix = floor(x).toInt()
-        val iy = floor(y).toInt()
-        var d1 = 9f
-        var d2 = 9f
-        for (oy in -1..1) {
-            for (ox in -1..1) {
-                val cx = ix + ox
-                val cy = iy + oy
-                val wx = ((cx % periodX) + periodX) % periodX
-                val wy = ((cy % periodY) + periodY) % periodY
-                val px = cx + 0.14f + 0.72f * hash2(wx, wy, seed)
-                val py = cy + 0.14f + 0.72f * hash2(wx, wy, seed + 53)
-                val dx = x - px
-                val dy = y - py
-                val d = dx * dx + dy * dy
-                if (d < d1) {
-                    d2 = d1
-                    d1 = d
-                } else if (d < d2) {
-                    d2 = d
-                }
-            }
-        }
-        return (sqrt(d2) - sqrt(d1)).coerceIn(0f, 1f)
-    }
-
     /**
-     * Высокодетализированная бесшовная PBR-пара (1024px на HIGH/ULTRA) колотого японского андезита/базальта и мха:
-     * - Угловатые грани горных блоков (Worley F2-F1) + слоистые сколы + мелкое зерно гранита
-     * - Чёткие узкие щели без размытых чёрных разводов и без швов тайлинга
-     * - Контрастная карта нормалей (Sobel 3x3) с чётким микрорельефом в свете фар и фонарей
+     * Натуральная бесшовная PBR-пара японского горного склона (слоистый тёмный андезит + лесная земля + мох):
+     * - БЕЗ искусственной шестиугольной сетки Вороного / «черепашьего панциря»!
+     * - Природная горизонтально-слоистая структура горной породы (fBM 5 октав с лёгким сдвигом слоёв)
+     * - Мелкая минеральная крошка, тёмный влажный грунт, осыпавшиеся иглы и органичный горный мох
+     * - Естественная карта нормалей (Sobel 3x3) без тёмных клякс и геометрических узоров
      */
     private fun buildMountainRockPair(sz: Int): Pair<Bitmap, Bitmap> {
         val height = FloatArray(sz * sz)
-        val creviceArr = FloatArray(sz * sz)
         val mossArr = FloatArray(sz * sz)
-        val mineralArr = FloatArray(sz * sz)
-        val rnd = Random(947)
+        val earthArr = FloatArray(sz * sz)
+        val rnd = Random(1031)
 
         for (y in 0 until sz) {
             val v = y.toFloat() / sz
             for (x in 0 until sz) {
                 val u = x.toFloat() / sz
-                val wu = (u + (tileableNoise(u, v, 5, 5, 907) - 0.5f) * 0.085f + 1f) % 1f
-                val wv = (v + (tileableNoise(u, v, 5, 5, 919) - 0.5f) * 0.110f + 1f) % 1f
+                // Плавное искривление слоёв породы (все периоды строго целые -> 100% бесшовный тайлинг)
+                val warpX = (tileableNoise(u, v, 3, 3, 907) - 0.5f) * 0.14f +
+                    (tileableNoise(u, v, 7, 7, 919) - 0.5f) * 0.05f
+                val warpY = (tileableNoise(u, v, 3, 3, 929) - 0.5f) * 0.10f +
+                    (tileableNoise(u, v, 6, 6, 941) - 0.5f) * 0.04f
+                val wu = (u + warpX + 2f) % 1f
+                val wv = (v + warpY + 2f) % 1f
 
-                // Крупные угловатые каменные блоки + средние сколы (Worley F2-F1 даёт реальные острые рёбра скал!)
-                val blockBig = tileableWorleyEdge(wu, wv, 5, 7, 929)
-                val blockMid = tileableWorleyEdge(wu, wv, 11, 13, 941)
-                val strata = tileableNoise(wu, wv, 4, 14, 953)
-                val detail = tileableNoise(u, v, 24, 24, 967)
-                val fineGrit = tileableNoise(u, v, 64, 64, 977)
-                val microGrain = (rnd.nextFloat() - 0.5f) * 0.065f
+                // Горизонтальная слоистость горной породы + 5 октав природного рельефа (без сетки и ячеек!)
+                val strata1 = tileableNoise(wu, wv, 3, 12, 953)
+                val strata2 = tileableNoise(wu, wv, 6, 22, 967)
+                val rockMid = tileableNoise(wu, wv, 10, 10, 977)
+                val rockFine = tileableNoise(u, v, 24, 24, 983)
+                val rockMicro = tileableNoise(u, v, 56, 56, 991)
+                val pebble = (rnd.nextFloat() - 0.5f) * 0.08f
 
-                // Чёткие узкие трещины между каменными блоками (ширина ~0.075, без тёмных клякс!)
-                val seam1 = (1f - (blockBig / 0.095f).coerceIn(0f, 1f))
-                val seam2 = (1f - (blockMid / 0.080f).coerceIn(0f, 1f))
-                val crevice = max(seam1 * seam1, seam2 * seam2 * 0.72f)
-
-                val facetH = (0.34f * min(1f, blockBig * 1.45f) + 0.22f * min(1f, blockMid * 1.35f) +
-                    0.22f * strata + 0.14f * detail + 0.08f * fineGrit + microGrain - crevice * 0.26f)
-                    .coerceIn(0.10f, 1.0f)
+                // Мягкие слоистые уступы породы (естественная фактура осыпающегося сланца и вулканического камня)
+                val h = (
+                    strata1 * 0.30f +
+                    strata2 * 0.22f +
+                    rockMid * 0.22f +
+                    rockFine * 0.15f +
+                    rockMicro * 0.11f +
+                    pebble
+                ).coerceIn(0.08f, 0.98f)
 
                 val idx = y * sz + x
-                height[idx] = facetH
-                creviceArr[idx] = crevice
-                val mPatch = tileableNoise(u, v, 7, 7, 991) * 0.62f + tileableNoise(u, v, 22, 22, 997) * 0.38f
-                mossArr[idx] = ((mPatch - 0.52f) * 2.1f + crevice * 0.55f).coerceIn(0f, 0.68f)
-                mineralArr[idx] = tileableNoise(u, v, 10, 10, 1009)
+                height[idx] = h
+                val m1 = tileableNoise(u, v, 5, 5, 997)
+                val m2 = tileableNoise(u, v, 14, 14, 1009)
+                mossArr[idx] = ((m1 * 0.65f + m2 * 0.35f - 0.44f) * 2.2f).coerceIn(0f, 0.78f)
+                earthArr[idx] = tileableNoise(wu, wv, 4, 8, 1013)
             }
         }
 
@@ -1770,33 +1746,32 @@ class CityTextures(
         val nrmBmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
         val pixels = obtainScratch(sz * sz)
 
-        // 1. Albedo: натуральный колотый японский андезит/гранит + минеральные грани + влажный мох в трещинах
+        // 1. Albedo: тёмный влажный андезит + лесная земля + богатый горный мох (без контрастных чёрных линий!)
         for (i in 0 until sz * sz) {
             val h = height[i]
-            val crv = creviceArr[i]
             val m = mossArr[i]
-            val minT = mineralArr[i]
-            // Сбалансированный диапазон 0.27..0.72 sRGB — живой контраст рёбер камня без чёрных провалов
-            val edgeHi = ((h - 0.55f) * 0.24f).coerceIn(0f, 0.12f)
-            val baseVal = (0.28f + h * 0.36f + edgeHi - crv * 0.12f).coerceIn(0.22f, 0.74f)
+            val e = earthArr[i]
+            val baseVal = (0.20f + h * 0.34f).coerceIn(0.18f, 0.58f)
 
-            val stoneR = baseVal * (0.91f + minT * 0.13f)
-            val stoneG = baseVal * (0.92f + minT * 0.07f)
-            val stoneB = baseVal * (0.97f - minT * 0.08f)
+            // Смесь холодного серого горного камня и тёмной влажной бурой лесной земли
+            val stoneR = baseVal * (0.86f + e * 0.18f)
+            val stoneG = baseVal * (0.88f + e * 0.10f)
+            val stoneB = baseVal * (0.94f - e * 0.12f)
 
-            val mossR = baseVal * 0.44f
-            val mossG = baseVal * 0.72f
-            val mossB = baseVal * 0.46f
+            // Естественный тёмно-зелёный горный мох и хвоя
+            val mossR = baseVal * 0.42f
+            val mossG = baseVal * 0.76f
+            val mossB = baseVal * 0.44f
 
-            val r = ((stoneR + (mossR - stoneR) * m) * 255f).toInt().coerceIn(44, 218)
-            val g = ((stoneG + (mossG - stoneG) * m) * 255f).toInt().coerceIn(48, 222)
-            val b = ((stoneB + (mossB - stoneB) * m) * 255f).toInt().coerceIn(50, 226)
+            val r = ((stoneR + (mossR - stoneR) * m) * 255f).toInt().coerceIn(32, 185)
+            val g = ((stoneG + (mossG - stoneG) * m) * 255f).toInt().coerceIn(38, 195)
+            val b = ((stoneB + (mossB - stoneB) * m) * 255f).toInt().coerceIn(34, 190)
             pixels[i] = Color.argb(255, r, g, b)
         }
         albBmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
 
-        // 2. Tangent-Space Normal Map (циклический 3x3 Sobel — чёткие острые сколы и трещины породы)
-        val nStr = 3.8f
+        // 2. Tangent-Space Normal Map (циклический 3x3 Sobel — мягкий естественный рельеф слоистого склона)
+        val nStr = 2.6f
         for (y in 0 until sz) {
             val ym = (y + sz - 1) % sz
             val yp = (y + 1) % sz

@@ -155,7 +155,7 @@ void main() {
         uTime = GLES30.glGetUniformLocation(prog, "uTime")
         uHdr = GLES30.glGetUniformLocation(prog, "uHdr")
 
-        val r = 0.145f
+        val r = 0.076f
         val verts = FloatArray(3 * 6 * 5)
         var o = 0
         val angles = floatArrayOf(0f, 1.0472f, 2.0944f)
@@ -215,33 +215,34 @@ void main() {
 
         if (revPopCooldown > 0f) revPopCooldown = max(0f, revPopCooldown - dt)
 
-        if (gear != prevGear && gear > 0 && prevGear > 0 && rpm > 3700f) {
+        // Короткие реалистичные отстрелы пламени ТОЛЬКО на переключениях передач, сбросе газа и отсечке (НЕ при обычном удержании газа!)
+        if (gear != prevGear && gear > 0 && prevGear > 0 && rpm > 3900f) {
             triggerPop(
-                peak = 0.92f + nextRand() * 0.18f,
-                dur = 0.15f + nextRand() * 0.08f,
-                length = 0.62f + nextRand() * 0.30f
+                peak = 0.88f + nextRand() * 0.16f,
+                dur = 0.075f + nextRand() * 0.045f,
+                length = 0.24f + nextRand() * 0.14f
             )
             overrunPopsLeft = 1
-            overrunTimer = 0.11f
+            overrunTimer = 0.085f
         }
 
-        if (prevGas && !gasPressed && rpm > 4200f && !car.isReversing) {
+        if (prevGas && !gasPressed && rpm > 4400f && !car.isReversing) {
             triggerPop(
-                peak = 0.85f + nextRand() * 0.22f,
-                dur = 0.13f + nextRand() * 0.07f,
-                length = 0.56f + nextRand() * 0.28f
+                peak = 0.82f + nextRand() * 0.18f,
+                dur = 0.070f + nextRand() * 0.045f,
+                length = 0.22f + nextRand() * 0.13f
             )
-            overrunPopsLeft = if (rpm > 5800f) 2 else 1
-            overrunTimer = 0.13f + nextRand() * 0.08f
+            overrunPopsLeft = if (rpm > 5900f) 2 else 1
+            overrunTimer = 0.095f + nextRand() * 0.065f
         }
 
-        if (gasPressed && !car.isReversing && rpm > 6750f && revPopCooldown <= 0f) {
+        if (gasPressed && !car.isReversing && !car.isBraking && rpm > 6850f && revPopCooldown <= 0f) {
             triggerPop(
-                peak = 0.78f + nextRand() * 0.25f,
-                dur = 0.09f + nextRand() * 0.05f,
-                length = 0.50f + nextRand() * 0.28f
+                peak = 0.76f + nextRand() * 0.20f,
+                dur = 0.060f + nextRand() * 0.035f,
+                length = 0.20f + nextRand() * 0.12f
             )
-            revPopCooldown = 0.16f + nextRand() * 0.14f
+            revPopCooldown = 0.19f + nextRand() * 0.14f
         }
 
         if (overrunPopsLeft > 0) {
@@ -249,46 +250,26 @@ void main() {
             if (overrunTimer <= 0f) {
                 overrunPopsLeft--
                 triggerPop(
-                    peak = 0.65f + nextRand() * 0.25f,
-                    dur = 0.10f + nextRand() * 0.05f,
-                    length = 0.44f + nextRand() * 0.22f
+                    peak = 0.62f + nextRand() * 0.20f,
+                    dur = 0.060f + nextRand() * 0.035f,
+                    length = 0.17f + nextRand() * 0.10f
                 )
-                overrunTimer = 0.12f + nextRand() * 0.09f
+                overrunTimer = 0.095f + nextRand() * 0.070f
             }
         }
 
         prevGear = gear
         prevGas = gasPressed
+        throttleFlame = 0f
 
         var popIntensity = 0f
-        var popLength = activeFlashLen
         if (activeFlashDur > 0f && activeFlashAge < activeFlashDur) {
             activeFlashAge += dt
             val t = (activeFlashAge / activeFlashDur).coerceIn(0f, 1f)
-            val env = min(1f, t * 7.5f) * (1f - t) * (1f - t)
+            val env = min(1f, t * 9.0f) * (1f - t) * (1f - t)
             popIntensity = activeFlashPeak * env
         }
-
-        // Непрерывный синий форсажный факел из выхлопной трубы при нажатии газа (не срабатывает на тормозе и заднем ходе)
-        val canBurnGas = gasPressed && !car.isReversing && !car.isBraking
-        val rpmNorm = ((rpm - 1100f) / 6200f).coerceIn(0f, 1f)
-        val targetThrottleFlame = if (canBurnGas) (0.50f + 0.48f * rpmNorm) else 0f
-        val rate = if (targetThrottleFlame > throttleFlame) 14f else 11f
-        throttleFlame += (targetThrottleFlame - throttleFlame) * min(1f, dt * rate)
-        if (!canBurnGas && throttleFlame < 0.01f) throttleFlame = 0f
-
-        flamePhase += dt * (28f + 22f * rpmNorm)
-        val pulse = 0.86f + 0.14f * kotlin.math.sin(flamePhase)
-        val gasFlameInt = throttleFlame * pulse
-        val gasFlameLen = 0.42f + 0.36f * rpmNorm
-
-        if (popIntensity >= gasFlameInt) {
-            flameIntensity = popIntensity
-            activeFlashLen = popLength
-        } else {
-            flameIntensity = gasFlameInt
-            activeFlashLen = gasFlameLen
-        }
+        flameIntensity = popIntensity
 
         if (carWorldMatrix != null) {
             val zOff = tipLocalZ - 0.35f

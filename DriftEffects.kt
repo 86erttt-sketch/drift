@@ -65,13 +65,9 @@ class DriftEffects {
     private var shadowProg = 0
     private var uShadowVP = 0
     private var uShadowTex = 0
-    private var uShadowPos = 0
-    private var uShadowYaw = 0
     private var uShadowRide = 0
     private var uShadowWheelF = 0
     private var uShadowWheelR = 0
-    private var uShadowBodyScale = 0
-    private var uShadowPitch = 0
 
     private var smokeVao = 0
     private var smokeVbo = 0
@@ -142,6 +138,12 @@ class DriftEffects {
 
     private var shadowVao = 0
     private var shadowVbo = 0
+    private var shadowIbo = 0
+    private val shadowVertData = FloatArray(9 * 7) // 3x3 сетка: world(3) + uv(2) + localCar(2)
+    private val shadowVertBuf: FloatBuffer = ByteBuffer
+        .allocateDirect(9 * 7 * 4)
+        .order(ByteOrder.nativeOrder())
+        .asFloatBuffer()
 
     private val smokeVS = """#version 300 es
 uniform mat4 uVP;
@@ -312,31 +314,18 @@ void main() {
 
     private val shadowVS = """#version 300 es
 uniform mat4 uVP;
-uniform vec3 uPos;
-uniform float uYaw;
 uniform float uRide;
-uniform vec2 uBodyScale;
-uniform float uPitch;
-layout(location = 0) in vec2 aLocal;
+layout(location = 0) in vec3 aWorld;
 layout(location = 1) in vec2 aUv;
+layout(location = 2) in vec2 aLocalCar;
 out vec2 vUv;
 out vec2 vLocalCar;
 out float vRideAtt;
 void main() {
-    float s = sin(uYaw);
-    float c = cos(uYaw);
-    // Масштабируем контактную тень под реальную ширину и длину кузова и прижимаем к уклону дороги
-    float spread = 1.0 + clamp(uRide, -0.04, 0.10) * 0.45;
-    vec2 loc = aLocal * uBodyScale * spread;
-    vec3 w = vec3(
-        uPos.x + loc.x * c + loc.y * s + 0.05,
-        uPos.y + 0.014 - loc.y * sin(uPitch),
-        uPos.z - loc.x * s + loc.y * c - 0.09
-    );
     vUv = aUv;
-    vLocalCar = loc;
+    vLocalCar = aLocalCar;
     vRideAtt = clamp(1.0 - max(uRide, 0.0) * 1.4, 0.82, 1.04);
-    gl_Position = uVP * vec4(w, 1.0);
+    gl_Position = uVP * vec4(aWorld, 1.0);
 }
 """
 
@@ -395,6 +384,7 @@ void main() {
         skidVbo = 0
         shadowVao = 0
         shadowVbo = 0
+        shadowIbo = 0
     }
 
     fun init(linkProgram: (String, String) -> Int) {
@@ -425,13 +415,9 @@ void main() {
         shadowProg = linkProgram(shadowVS, shadowFS)
         uShadowVP = GLES30.glGetUniformLocation(shadowProg, "uVP")
         uShadowTex = GLES30.glGetUniformLocation(shadowProg, "uTex")
-        uShadowPos = GLES30.glGetUniformLocation(shadowProg, "uPos")
-        uShadowYaw = GLES30.glGetUniformLocation(shadowProg, "uYaw")
         uShadowRide = GLES30.glGetUniformLocation(shadowProg, "uRide")
         uShadowWheelF = GLES30.glGetUniformLocation(shadowProg, "uWheelF")
         uShadowWheelR = GLES30.glGetUniformLocation(shadowProg, "uWheelR")
-        uShadowBodyScale = GLES30.glGetUniformLocation(shadowProg, "uBodyScale")
-        uShadowPitch = GLES30.glGetUniformLocation(shadowProg, "uPitch")
 
         val vaos = IntArray(3)
         GLES30.glGenVertexArrays(3, vaos, 0)
@@ -469,25 +455,30 @@ void main() {
         GLES30.glEnableVertexAttribArray(4)
         GLES30.glVertexAttribPointer(4, 1, GLES30.GL_FLOAT, false, skidStride, 24)
 
-        val hw = 1.48f
-        val hl = 2.95f
-        val shVerts = floatArrayOf(
-            -hw, -hl, 0f, 0f,
-             hw, -hl, 1f, 0f,
-             hw,  hl, 1f, 1f,
-            -hw, -hl, 0f, 0f,
-             hw,  hl, 1f, 1f,
-            -hw,  hl, 0f, 1f
+        // 3x3 гибкая контактная тень под машиной (9 вершин, 8 треугольников — облегает любой уклон, крен и перегиб!)
+        val shIdx = intArrayOf(
+            0, 1, 4, 0, 4, 3,
+            1, 2, 5, 1, 5, 4,
+            3, 4, 7, 3, 7, 6,
+            4, 5, 8, 4, 8, 7
         )
-        val shBuf = ByteBuffer.allocateDirect(shVerts.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
-        shBuf.put(shVerts).position(0)
+        val ibos = IntArray(1)
+        GLES30.glGenBuffers(1, ibos, 0)
+        shadowIbo = ibos[0]
+        val shIBuf = ByteBuffer.allocateDirect(shIdx.size * 4).order(ByteOrder.nativeOrder()).asIntBuffer()
+        shIBuf.put(shIdx).position(0)
+
         GLES30.glBindVertexArray(shadowVao)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, shadowVbo)
-        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, shVerts.size * 4, shBuf, GLES30.GL_STATIC_DRAW)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, shadowVertData.size * 4, null, GLES30.GL_DYNAMIC_DRAW)
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, shadowIbo)
+        GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, shIdx.size * 4, shIBuf, GLES30.GL_STATIC_DRAW)
         GLES30.glEnableVertexAttribArray(0)
-        GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 16, 0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 28, 0)
         GLES30.glEnableVertexAttribArray(1)
-        GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, 16, 8)
+        GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, 28, 12)
+        GLES30.glEnableVertexAttribArray(2)
+        GLES30.glVertexAttribPointer(2, 2, GLES30.GL_FLOAT, false, 28, 20)
         GLES30.glBindVertexArray(0)
 
         if (skidCount > 0) {
@@ -866,7 +857,7 @@ void main() {
         bodyScaleX: Float = 1.0f,
         bodyScaleZ: Float = 1.0f,
         carGroundY: Float = 0f,
-        carPitch: Float = 0f
+        surfaceHeightAt: (Float, Float) -> Float = { _, _ -> carGroundY }
     ) {
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
@@ -901,22 +892,50 @@ void main() {
             GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
         }
 
+        // Обновляем 9 вершин 3x3 контактной тени строго по реальной высоте асфальта под каждым углом кузова
+        val ride = carY - carGroundY
+        val spread = 1.0f + ride.coerceIn(-0.04f, 0.10f) * 0.45f
+        val hw = 1.48f * bodyScaleX * spread
+        val hl = 2.95f * bodyScaleZ * spread
+        val sYaw = sin(carYaw)
+        val cYaw = cos(carYaw)
+        var vo = 0
+        for (iz in 0..2) {
+            val vFrac = iz * 0.5f
+            val ly = (iz - 1) * hl
+            for (ix in 0..2) {
+                val uFrac = ix * 0.5f
+                val lx = (ix - 1) * hw
+                val wx = carX + lx * cYaw + ly * sYaw + 0.05f
+                val wz = carZ - lx * sYaw + ly * cYaw - 0.09f
+                val wy = surfaceHeightAt(wx, wz) + 0.026f
+                shadowVertData[vo++] = wx
+                shadowVertData[vo++] = wy
+                shadowVertData[vo++] = wz
+                shadowVertData[vo++] = uFrac
+                shadowVertData[vo++] = vFrac
+                shadowVertData[vo++] = lx
+                shadowVertData[vo++] = ly
+            }
+        }
+        shadowVertBuf.position(0)
+        shadowVertBuf.put(shadowVertData, 0, 63)
+        shadowVertBuf.position(0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, shadowVbo)
+        GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, 63 * 4, shadowVertBuf)
+
         GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
-        GLES30.glPolygonOffset(-2.2f, -2.2f)
+        GLES30.glPolygonOffset(-3.2f, -3.2f)
         GLES30.glUseProgram(shadowProg)
         GLES30.glUniformMatrix4fv(uShadowVP, 1, false, vp, 0)
-        GLES30.glUniform3f(uShadowPos, carX, carGroundY, carZ)
-        GLES30.glUniform1f(uShadowYaw, carYaw)
-        GLES30.glUniform1f(uShadowRide, carY - carGroundY)
+        GLES30.glUniform1f(uShadowRide, ride)
         GLES30.glUniform2f(uShadowWheelF, wheelFrontX, wheelFrontZ)
         GLES30.glUniform2f(uShadowWheelR, wheelRearX, wheelRearZ)
-        GLES30.glUniform2f(uShadowBodyScale, bodyScaleX, bodyScaleZ)
-        GLES30.glUniform1f(uShadowPitch, carPitch)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowTexId)
         GLES30.glUniform1i(uShadowTex, 0)
         GLES30.glBindVertexArray(shadowVao)
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6)
+        GLES30.glDrawElements(GLES30.GL_TRIANGLES, 24, GLES30.GL_UNSIGNED_INT, 0)
         GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
 
         GLES30.glBindVertexArray(0)

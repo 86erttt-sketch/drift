@@ -235,6 +235,26 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
 
     @Volatile var hud: String = "ЗАГРУЗКА SHUTOKU..."
 
+    // Потокобезопасные данные для полупрозрачной мини-карты GTA 6 (0 аллокаций в кадре)
+    @Volatile var minimapTrack: MinimapTrackSnapshot = MinimapTrackSnapshot.fromTrack(track)
+        private set
+    @Volatile var mapCarX: Float = 0f
+        private set
+    @Volatile var mapCarZ: Float = 0f
+        private set
+    @Volatile var mapCarHeading: Float = 0f
+        private set
+    @Volatile var mapCamHeading: Float = 0f
+        private set
+    @Volatile var mapCarSpeed: Float = 0f
+        private set
+    @Volatile var mapRpmNorm: Float = 0f
+        private set
+    @Volatile var mapDriftNorm: Float = 0f
+        private set
+    @Volatile var mapNearestIdx: Int = 0
+        private set
+
     fun reportExternalError(msg: String) {
         if (loadError == null) loadError = msg
         hud = loadError ?: msg
@@ -2141,6 +2161,7 @@ void main() {
 
         // В новом контексте cityWorld уже обнулён без glDelete* — создаём активную карту (Город или Горный Touge)
         track.loadMap(selectedMap)
+        minimapTrack = MinimapTrackSnapshot.fromTrack(track)
         cityWorld = if (selectedMap == MapId.TOUGE_PASS) TougeBuilder.build(track) else CityBuilder.build(track)
         if (selectedMap == MapId.TOUGE_PASS) {
             tougeForest.ensureLoaded(context.assets, texManager, track, initQ.texResolutionTier)
@@ -2789,6 +2810,7 @@ void main() {
             cityWorld?.release()
             cityWorld = null
             track.loadMap(nextMapId)
+            minimapTrack = MinimapTrackSnapshot.fromTrack(track)
             cityWorld = if (nextMapId == MapId.TOUGE_PASS) TougeBuilder.build(track) else CityBuilder.build(track)
             if (nextMapId == MapId.TOUGE_PASS) {
                 tougeForest.ensureLoaded(context.assets, texManager, track, quality.texResolutionTier)
@@ -2894,6 +2916,17 @@ void main() {
         val tx = orbitalCamera.lookX
         val ty = orbitalCamera.lookY
         val tz = orbitalCamera.lookZ
+
+        // Обновляем мгновенные координаты и телеметрию для мини-карты (только примитивы, 0 аллокаций)
+        mapCarX = car.x
+        mapCarZ = car.z
+        mapCarHeading = car.h
+        mapCamHeading = atan2(tx - ex, tz - ez)
+        mapCarSpeed = car.speed
+        val pSpec = selectedCar.physicsProfile
+        mapRpmNorm = ((car.rpm - pSpec.idleRpm) / max(1000f, pSpec.redlineRpm - pSpec.idleRpm)).coerceIn(0f, 1f)
+        mapDriftNorm = (abs(car.driftAngleDeg) / 48f).coerceIn(0f, 1f)
+        mapNearestIdx = car.nearestIdx
         val fov = orbitalCamera.fovDeg
         val nearPlane = if (orbitalCamera.isFirstPerson) 0.08f else 0.35f
         val farPlane = if (selectedMap == MapId.TOUGE_PASS) 2350f else 980f
@@ -3082,7 +3115,7 @@ void main() {
                 bodyScaleX = shScaleX,
                 bodyScaleZ = shScaleZ,
                 carGroundY = car.groundY,
-                carPitch = car.physics.pitch
+                surfaceHeightAt = { wx, wz -> track.surfaceHeightNear(wx, wz, car.nearestIdx) }
             )
         }
 

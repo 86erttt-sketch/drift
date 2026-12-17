@@ -19,6 +19,7 @@ class MainActivity : Activity() {
     private lateinit var glView: GLSurfaceView
     private lateinit var renderer: GameRenderer
     private lateinit var hudView: TextView
+    private lateinit var minimapView: GtaMinimapView
     private lateinit var touchRoot: TouchControlLayer
 
     private lateinit var camBtn: TextView
@@ -80,6 +81,15 @@ class MainActivity : Activity() {
                 }
             }
             handler.postDelayed(this, 100)
+        }
+    }
+
+    private val minimapUpdater = object : Runnable {
+        override fun run() {
+            if (renderer.gameMode == GameMode.DRIVING && ::minimapView.isInitialized && minimapView.visibility == View.VISIBLE) {
+                minimapView.updateFromRenderer(renderer)
+            }
+            handler.postDelayed(this, 33)
         }
     }
 
@@ -151,6 +161,9 @@ class MainActivity : Activity() {
                     applyModeUi(GameMode.DRIVING)
                     lastUiMode = GameMode.DRIVING
                 }
+                ControlAction.MINIMAP_TOGGLE -> {
+                    minimapView.cycleMode()
+                }
                 else -> {}
             }
         }
@@ -185,6 +198,18 @@ class MainActivity : Activity() {
                 Gravity.TOP or Gravity.START
             )
         )
+
+        // Полупрозрачная мини-карта в стиле GTA 6 (слева под HUD, свободно над кнопками руля < >)
+        minimapView = GtaMinimapView(this)
+        touchRoot.addView(
+            minimapView,
+            FrameLayout.LayoutParams(
+                dp(170),
+                dp(112),
+                Gravity.TOP or Gravity.START
+            ).apply { setMargins(dp(14), dp(42), 0, 0) }
+        )
+        touchRoot.registerButton(ControlAction.MINIMAP_TOGGLE, minimapView)
 
         fun makeBtn(
             label: String,
@@ -403,6 +428,7 @@ class MainActivity : Activity() {
         leftSteerBox.visibility = driveVis
         rightPedalBox.visibility = driveVis
         hudView.visibility = driveVis
+        minimapView.visibility = driveVis
 
         garageInfoCard.visibility = garVis
         garagePrevBtn.visibility = garVis
@@ -451,6 +477,7 @@ class MainActivity : Activity() {
         glView.onResume()
         renderer.resumeSound()
         handler.post(hudUpdater)
+        handler.post(minimapUpdater)
     }
 
     override fun onPause() {
@@ -458,6 +485,7 @@ class MainActivity : Activity() {
         if (::touchRoot.isInitialized) touchRoot.resetAll()
         Input.clearAll()
         handler.removeCallbacks(hudUpdater)
+        handler.removeCallbacks(minimapUpdater)
         renderer.pauseSound()
         glView.onPause()
     }

@@ -779,6 +779,7 @@ void main() {
         }
 
         val roadGrid = TougeBuilder.RoadSpatialGrid(t)
+        val hf = TougeBuilder.activeHeightfield ?: return
 
         // Пространственный хэш (ячейка 5м x 5м) против наложения стволов друг на друга
         val cellSize = 5.0f
@@ -839,12 +840,12 @@ void main() {
             val vIdx = pickVariant(szClass, rnd)
             val v = variants[vIdx]
             val sc = scaleMin + rnd.nextFloat() * (scaleMax - scaleMin)
-            val groundY = TougeBuilder.sampleTerrainYAtWorld(t, wx, wz, i, side, roadGrid)
-            val slopeBias = abs(TougeBuilder.sideElevationBias(t, i, side))
+            val groundY = hf.sampleBilinear(wx, wz)
+            val slope = hf.sampleSlope(wx, wz)
             val sink = when (szClass) {
-                CLASS_SAPLING -> 0.14f + slopeBias * 0.20f
-                CLASS_SMALL -> 0.28f + slopeBias * 0.36f
-                else -> 0.55f + slopeBias * 0.72f
+                CLASS_SAPLING -> 0.10f + slope * 0.22f
+                CLASS_SMALL -> 0.20f + slope * 0.35f
+                else -> 0.35f + slope * 0.65f
             }
             val wy = groundY - sink
 
