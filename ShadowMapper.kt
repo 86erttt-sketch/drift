@@ -6,16 +6,18 @@ import kotlin.math.floor
 
 /**
  * Реальная карта теней OpenGL ES 3.0 (Depth FBO 512 / 1024 / 2048px):
- * - Динамически следует за Silvia S15 (зона покрытия 76м x 76м) с привязкой к текселям (texel snapping),
- *   что полностью исключает мерцание краёв теней при движении
- * - Использует GL_DEPTH_COMPONENT24 + GL_NEAREST (100% совместимость со всеми Adreno/Mali GPU),
- *   а мягкость краёв формируется 3x3 PCF-фильтрацией в фрагментных шейдерах
+ * - Плотный каскад вокруг автомобиля (32м MED / 28м HIGH / 24м ULTRA) и узкий диапазон глубины (4..92м)
+ *   дают высокую плотность текселей и исключают отрыв теней от колёс и зданий (peter-panning)
+ * - Texel snapping в пространстве света полностью убирает мерцание краёв теней в движении
+ * - GL_DEPTH_COMPONENT24 + GL_NEAREST + PCF-фильтрация (4-tap MED / 9-tap HIGH / 16-tap Vogel-disk ULTRA)
  */
 class ShadowMapper {
     private var fbo = 0
     var depthTexId = 0
         private set
     var mapSize = 0
+        private set
+    var currentExtent = 28f
         private set
     var ready = false
         private set
@@ -30,11 +32,10 @@ class ShadowMapper {
     private val identityMat = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
     private val tmpVec = FloatArray(4)
 
-    // Направление главного ночного света (высокий наклонный свет луны/городского неба — выразительные тени!)
-    private val lightDirX = -0.34f
-    private val lightDirY = 0.78f
-    private val lightDirZ = 0.52f
-    private val orthoHalfExtent = 38.0f
+    // Единое направление ночного света (синхронизировано с skyFS, worldFS и modelFS)
+    private val lightDirX = -0.36f
+    private val lightDirY = 0.72f
+    private val lightDirZ = 0.59f
 
     private val depthVS = """#version 300 es
 uniform mat4 uLightVP;
@@ -48,7 +49,7 @@ void main() {
     private val depthFS = """#version 300 es
 precision mediump float;
 void main() {
-    // Записывается только буфер глубины
+    // Записывается только глубина в Depth24 FBO
 }
 """
 
@@ -74,6 +75,7 @@ void main() {
         GLES30.glGenTextures(1, texs, 0)
         depthTexId = texs[0]
 
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, depthTexId)
         GLES30.glTexImage2D(
             GLES30.GL_TEXTURE_2D, 0, GLES30.GL_DEPTH_COMPONENT24,
@@ -106,10 +108,11 @@ void main() {
         }
     }
 
-    /** Обновляет матрицу света вокруг центра зоны перед машиной с привязкой к сетке текселей. */
-    fun updateLightMatrix(centerX: Float, centerZ: Float) {
+    /** Обновляет ортографическую матрицу света вокруг центра сцены с точной привязкой к текселям. */
+    fun updateLightMatrix(centerX: Float, centerZ: Float, orthoHalfExtent: Float) {
         if (!ready || mapSize <= 0) return
-        val dist = 62f
+        currentExtent = orthoHalfExtent
+        val dist = 48f
         val eyeX = centerX + lightDirX * dist
         val eyeY = lightDirY * dist
         val eyeZ = centerZ + lightDirZ * dist
@@ -119,11 +122,11 @@ void main() {
             lightProj, 0,
             -orthoHalfExtent, orthoHalfExtent,
             -orthoHalfExtent, orthoHalfExtent,
-            4f, 138f
+            4f, 96f
         )
         Matrix.multiplyMM(lightVP, 0, lightProj, 0, lightView, 0)
 
-        // Texel snapping в NDC-пространстве карты теней (убирает дрожание пикселей тени на асфальте)
+        // Texel snapping в NDC-пространстве (0% дрожания краёв тени при движении авто)
         tmpVec[0] = 0f; tmpVec[1] = 0f; tmpVec[2] = 0f; tmpVec[3] = 1f
         Matrix.multiplyMV(tmpVec, 0, lightVP, 0, tmpVec, 0)
         val halfTex = mapSize * 0.5f
@@ -144,8 +147,9 @@ void main() {
         GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
+        // Умеренный polygonOffset исключает и shadow acne, и отрыв теней от земли
         GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
-        GLES30.glPolygonOffset(2.0f, 4.0f)
+        GLES30.glPolygonOffset(1.1f, 2.0f)
 
         GLES30.glUseProgram(depthProg)
         GLES30.glUniformMatrix4fv(uLightVP, 1, false, lightVP, 0)

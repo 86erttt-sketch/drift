@@ -6,11 +6,12 @@ import java.nio.ByteOrder
 import kotlin.math.max
 
 /**
- * Чистый конвейер постобработки OpenGL ES 3.0 (без паразитных полос и пересветов):
- * - HIGH: 1/4-res bloom, 2 прохода размытия Гаусса
- * - ULTRA: 1/2-res bloom, 3 прохода размытия Гаусса (чистый мягкий ореол без полосатости)
- * - Строгий порог яркости (1.22 HDR / 0.90 LDR) с мягким коленом: горят только реальные лампы, фары, стопы и неон
- * - Filmic ACES Tone Mapping с сохранением читаемости в тёмных участках ночной сцены
+ * Конвейер ночной постобработки OpenGL ES 3.0:
+ * - Избирательный HDR Bloom с жёстким порогом (1.65 HIGH / 1.50 ULTRA) и подавлением вылетов:
+ *   ореол появляется только вокруг реальных источников света (фары, стопы, лампы фонарей, вывески, искры),
+ *   не размывая кузов автомобиля и асфальт
+ * - Чистый Narkowicz ACES Filmic Tone Mapping БЕЗ искусственного серого подъёма чёрного
+ * - Раздельные параметры экспозиции, ночного контраста и локальной резкости CAS-lite для HIGH и ULTRA
  */
 class PostProcessor {
     private var quadVao = 0
@@ -28,6 +29,8 @@ class PostProcessor {
     private var uCompScene = 0
     private var uCompBloom = 0
     private var uCompBloomStr = 0
+    private var uCompExposure = 0
+    private var uCompContrast = 0
     private var uCompSpeedFx = 0
     private var uCompSharpen = 0
     private var uCompTexelSize = 0
@@ -69,12 +72,16 @@ uniform float uThreshold;
 out vec4 outColor;
 void main() {
     vec3 c = texture(uScene, vUv).rgb;
-    // Защита от NaN/Inf и пересвеченных пиков (clamp до 6.0)
-    c = clamp(c, vec3(0.0), vec3(6.0));
-    float lum = max(max(c.r, c.g), c.b) * 0.40 + dot(c, vec3(0.2126, 0.7152, 0.0722)) * 0.60;
-    float excess = max(lum - uThreshold, 0.0);
-    float contrib = excess / (excess + 0.65);
-    vec3 bright = c * contrib * min(excess * 1.15, 1.85);
+    c = clamp(c, vec3(0.0), vec3(5.0));
+    float peak = max(max(c.r, c.g), c.b);
+    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float energy = peak * 0.55 + luma * 0.45;
+    // Мягкое колено строго выше uThreshold: краска кузова и асфальт (< 1.2) дают 0.0 bloom
+    float knee = 0.25;
+    float soft = clamp(energy - uThreshold + knee, 0.0, 2.0 * knee);
+    soft = (soft * soft) / (4.0 * knee + 0.0001);
+    float contrib = max(soft, energy - uThreshold) / max(energy, 0.001);
+    vec3 bright = c * clamp(contrib, 0.0, 1.45);
     outColor = vec4(bright, 1.0);
 }
 """
@@ -101,20 +108,21 @@ in vec2 vUv;
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
 uniform float uBloomStr;
+uniform float uExposure;
+uniform float uContrast;
 uniform float uSpeedFx;
 uniform float uSharpen;
 uniform vec2 uTexelSize;
 out vec4 outColor;
 
-vec3 acesFilmicBalanced(vec3 x) {
-    // Мягкий подъём глубоких теней сохраняет рельеф бетона, фасадов и колёсных арок в темноте
-    vec3 lifted = x + vec3(0.0065) * (1.0 - exp(-x * 14.0));
+vec3 acesFilmicPure(vec3 x) {
+    // Чистая плёночная кривая ACES без искусственной серой засветки теней
     const float a = 2.51;
     const float b = 0.03;
     const float c = 2.43;
     const float d = 0.59;
     const float e = 0.14;
-    return clamp((lifted * (a * lifted + b)) / (lifted * (c * lifted + d) + e), 0.0, 1.0);
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
 void main() {
@@ -123,30 +131,34 @@ void main() {
 
     vec3 sceneCol;
     if (uSpeedFx > 0.02) {
-        vec2 dir = fromCenter * (uSpeedFx * dist * 0.013);
+        vec2 dir = fromCenter * (uSpeedFx * dist * 0.011);
         vec3 s0 = texture(uScene, vUv).rgb;
         vec3 s1 = texture(uScene, vUv - dir).rgb;
         vec3 s2 = texture(uScene, vUv - dir * 2.0).rgb;
-        sceneCol = s0 * 0.62 + s1 * 0.25 + s2 * 0.13;
+        sceneCol = s0 * 0.64 + s1 * 0.24 + s2 * 0.12;
     } else {
         sceneCol = texture(uScene, vUv).rgb;
-        // Лёгкая контрастная резкость (CAS-lite) подчёркивает фактуру асфальта, трещины и грани кузова
         if (uSharpen > 0.01) {
             vec3 nN = texture(uScene, vUv + vec2(0.0, uTexelSize.y)).rgb;
             vec3 nS = texture(uScene, vUv - vec2(0.0, uTexelSize.y)).rgb;
             vec3 nE = texture(uScene, vUv + vec2(uTexelSize.x, 0.0)).rgb;
             vec3 nW = texture(uScene, vUv - vec2(uTexelSize.x, 0.0)).rgb;
             vec3 blurCross = (nN + nS + nE + nW) * 0.25;
-            vec3 highFreq = clamp(sceneCol - blurCross, vec3(-0.18), vec3(0.18));
+            vec3 highFreq = clamp(sceneCol - blurCross, vec3(-0.15), vec3(0.15));
             sceneCol = max(vec3(0.0), sceneCol + highFreq * uSharpen);
         }
     }
 
     vec3 bloomCol = texture(uBloom, vUv).rgb * uBloomStr;
-    vec3 col = sceneCol + bloomCol;
+    vec3 col = (sceneCol + bloomCol) * uExposure;
 
-    col = acesFilmicBalanced(col * 1.04);
-    float vig = 1.0 - smoothstep(0.52, 1.06, dist) * (0.18 + uSpeedFx * 0.10);
+    col = acesFilmicPure(col);
+
+    // Ночной плёночный контраст (глубже тени без провала освещённых деталей)
+    col = clamp(pow(max(col, vec3(0.0)), vec3(uContrast)), 0.0, 1.0);
+
+    // Естественная деликатная виньетка
+    float vig = 1.0 - smoothstep(0.54, 1.12, dist) * (0.20 + uSpeedFx * 0.10);
     col *= vig;
 
     col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
@@ -168,6 +180,8 @@ void main() {
         uCompScene = GLES30.glGetUniformLocation(compProg, "uScene")
         uCompBloom = GLES30.glGetUniformLocation(compProg, "uBloom")
         uCompBloomStr = GLES30.glGetUniformLocation(compProg, "uBloomStr")
+        uCompExposure = GLES30.glGetUniformLocation(compProg, "uExposure")
+        uCompContrast = GLES30.glGetUniformLocation(compProg, "uContrast")
         uCompSpeedFx = GLES30.glGetUniformLocation(compProg, "uSpeedFx")
         uCompSharpen = GLES30.glGetUniformLocation(compProg, "uSharpen")
         uCompTexelSize = GLES30.glGetUniformLocation(compProg, "uTexelSize")
@@ -219,6 +233,7 @@ void main() {
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
         val id = ids[0]
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
         val internalFmt = if (useFloat) GLES30.GL_RGBA16F else GLES30.GL_RGBA8
         val dataType = if (useFloat) GLES30.GL_HALF_FLOAT else GLES30.GL_UNSIGNED_BYTE
@@ -267,7 +282,15 @@ void main() {
         GLES30.glViewport(0, 0, width, height)
     }
 
-    fun endSceneAndPresent(bloomStrength: Float, bloomPasses: Int, speedFx: Float, sharpenStrength: Float = 0f) {
+    fun endSceneAndPresent(
+        bloomStrength: Float,
+        bloomPasses: Int,
+        bloomThreshold: Float,
+        exposure: Float,
+        contrast: Float,
+        speedFx: Float,
+        sharpenStrength: Float = 0f
+    ) {
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -279,7 +302,7 @@ void main() {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sceneColorTex)
         GLES30.glUniform1i(uBrightScene, 0)
-        GLES30.glUniform1f(uBrightThreshold, if (isHdrFbo) 1.28f else 0.92f)
+        GLES30.glUniform1f(uBrightThreshold, if (isHdrFbo) bloomThreshold else 0.94f)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
         GLES30.glUseProgram(blurProg)
@@ -290,9 +313,9 @@ void main() {
         val passes = bloomPasses.coerceIn(1, 3)
         for (iter in 0 until passes) {
             val spread = when (iter) {
-                0 -> 1.0f
-                1 -> 1.75f
-                else -> 2.65f
+                0 -> 0.85f
+                1 -> 1.45f
+                else -> 2.15f
             }
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboB)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexA)
@@ -315,6 +338,8 @@ void main() {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexA)
         GLES30.glUniform1i(uCompBloom, 1)
         GLES30.glUniform1f(uCompBloomStr, bloomStrength)
+        GLES30.glUniform1f(uCompExposure, exposure)
+        GLES30.glUniform1f(uCompContrast, contrast)
         GLES30.glUniform1f(uCompSpeedFx, speedFx)
         GLES30.glUniform1f(uCompSharpen, sharpenStrength)
         GLES30.glUniform2f(uCompTexelSize, 1f / max(1, width), 1f / max(1, height))

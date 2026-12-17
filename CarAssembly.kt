@@ -81,19 +81,19 @@ class CarAssembly private constructor(
             rig.rotorNode.emissiveBoostColor[2] = 0.04f
         }
 
-        // 3. Динамическая оптика (чёткая яркость под контролируемый bloom без пересвета)
-        val headLevel = if (headlightsOn) 2.55f else 0.0f
-        setGroupEmissive(headlightsGroup, headLevel, 0.92f, 0.96f, 1.0f)
+        // 3. Динамическая оптика (калибровано под строгий HDR bloom >= 1.50, без засветки крыльев!)
+        val headLevel = if (headlightsOn) 2.15f else 0.0f
+        setGroupEmissive(headlightsGroup, headLevel, 0.94f, 0.97f, 1.0f)
 
         if (reversing) {
-            setGroupEmissive(taillightsGroup, 1.70f, 0.96f, 0.90f, 0.84f)
+            setGroupEmissive(taillightsGroup, 1.45f, 0.96f, 0.92f, 0.85f)
         } else {
-            val tailLevel = if (headlightsOn) 1.18f else 0.0f
-            setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.045f, 0.02f)
+            val tailLevel = if (headlightsOn) 1.05f else 0.0f
+            setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.042f, 0.018f)
         }
 
-        val brakeLevel = if (braking) 3.45f else 0.44f
-        setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.028f, 0.012f)
+        val brakeLevel = if (braking) 2.85f else 0.36f
+        setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.026f, 0.010f)
 
         // 4. Обновляем мировые матрицы иерархии (без аллокаций)
         rootNode.updateWorldMatrices(null, false)
@@ -107,7 +107,7 @@ class CarAssembly private constructor(
         for (i in 0 until group.children.size) {
             val ch = group.children[i]
             // Оптические стёкла линз фар не забиваем глухим белым — даём им лишь лёгкое рассеивание
-            val lensScale = if (ch.name.uppercase().contains("HEADLIGHT_LENS")) 0.16f else 1.0f
+            val lensScale = if (ch.name.uppercase().contains("HEADLIGHT_LENS")) 0.07f else 1.0f
             ch.emissiveBoost = boost * lensScale
             ch.emissiveBoostColor[0] = r
             ch.emissiveBoostColor[1] = g
@@ -376,23 +376,23 @@ class CarAssembly private constructor(
 
             when {
                 lower.contains("mm_ext") -> {
-                    // Двухслойный металлик Active Red + зеркальный clearcoat лак
-                    mat.metallic = 0.48f
-                    mat.roughness = 0.19f
-                    mat.clearcoat = 1.0f
+                    // Реалистичное двухслойное ЛКП Active Red: глубокий базовый пигмент + тонкий лак clearcoat (без белой засветки!)
+                    mat.metallic = 0.22f
+                    mat.roughness = 0.24f
+                    mat.clearcoat = 0.85f
                     mat.ignoreTextureAlpha = true
                 }
                 lower.contains("mm_windows") -> {
-                    // Глубокие тонированные стёкла кабины с зеркальным отражением города
+                    // Тёмные тонированные стёкла с чётким зеркальным отражением (резко отличаются от краски!)
                     mat.hasTexture = false
                     mat.textureId = whiteTexId
-                    mat.baseColor[0] = 0.022f
-                    mat.baseColor[1] = 0.036f
-                    mat.baseColor[2] = 0.062f
-                    mat.opacity = 0.62f
-                    mat.metallic = 0.14f
-                    mat.roughness = 0.035f
-                    mat.clearcoat = 1.0f
+                    mat.baseColor[0] = 0.012f
+                    mat.baseColor[1] = 0.018f
+                    mat.baseColor[2] = 0.030f
+                    mat.opacity = 0.72f
+                    mat.metallic = 0.05f
+                    mat.roughness = 0.04f
+                    mat.clearcoat = 0.95f
                     mat.alphaMode = AlphaMode.BLEND
                     mat.doubleSided = true
                 }
@@ -400,42 +400,44 @@ class CarAssembly private constructor(
                     mat.alphaMode = AlphaMode.MASK
                     mat.alphaCutoff = 0.40f
                     mat.ignoreTextureAlpha = false
-                    mat.metallic = 0.85f
+                    mat.metallic = 0.88f
                     mat.roughness = 0.18f
-                    mat.clearcoat = 0.5f
+                    mat.clearcoat = 0.35f
                     mat.doubleSided = true
                 }
                 lower.contains("mm_tyre") -> {
-                    // Реалистичная матовая резина
+                    // Глубокая матовая резина шин (0% белого глянца!)
                     mat.alphaMode = AlphaMode.OPAQUE
                     mat.ignoreTextureAlpha = true
                     mat.metallic = 0.0f
-                    mat.roughness = 0.84f
+                    mat.roughness = 0.92f
                     mat.clearcoat = 0.0f
                 }
                 lower.contains("mm_wheel") -> {
-                    // Литые металлические диски Spec-R
-                    mat.metallic = 0.90f
-                    mat.roughness = 0.16f
-                    mat.clearcoat = 0.68f
+                    // Литые алюминиевые диски Spec-R
+                    mat.metallic = 0.88f
+                    mat.roughness = 0.20f
+                    mat.clearcoat = 0.35f
                     mat.ignoreTextureAlpha = true
                 }
                 lower.contains("mm_rotor") -> {
                     // Шлифованные стальные тормозные диски
-                    mat.metallic = 0.94f
-                    mat.roughness = 0.24f
-                    mat.clearcoat = 0.22f
+                    mat.metallic = 0.92f
+                    mat.roughness = 0.26f
+                    mat.clearcoat = 0.15f
                     mat.ignoreTextureAlpha = true
                 }
                 lower.contains("mm_lights") -> {
-                    mat.metallic = 0.24f
-                    mat.roughness = 0.12f
-                    mat.clearcoat = 0.95f
+                    mat.metallic = 0.18f
+                    mat.roughness = 0.14f
+                    mat.clearcoat = 0.85f
                     mat.ignoreTextureAlpha = true
                 }
                 lower.contains("mm_cab") || lower.contains("mm_chassis") || lower.contains("mm_misc") -> {
-                    mat.metallic = 0.18f
-                    mat.roughness = 0.58f
+                    // Матовый пластик, уплотнители, решётка и салон (чётко отделены от глянца кузова)
+                    mat.metallic = 0.06f
+                    mat.roughness = 0.76f
+                    mat.clearcoat = 0.0f
                     mat.ignoreTextureAlpha = true
                 }
             }

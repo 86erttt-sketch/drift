@@ -415,6 +415,17 @@ class LandmarkPropManager {
         return AssetMeshBundle("jp_street_cluster", parts, 2.0f, 1.4f)
     }
 
+    /** Обновляет ID текстурного атласа при переключении LOW / MED / HIGH / ULTRA без пересборки геометрии. */
+    fun updatePropAtlasTexture(newPropAtlasTexId: Int) {
+        for (bundle in bundles.values) {
+            for (part in bundle.parts) {
+                if (part.material.hasTexture) {
+                    part.material.textureId = newPropAtlasTexId
+                }
+            }
+        }
+    }
+
     fun selectPartsForInstance(inst: LandmarkInstance, distSq: Float, quality: QualityLevel): List<MeshPartSpec>? {
         val distScale = when (quality) {
             QualityLevel.LOW -> 0.58f

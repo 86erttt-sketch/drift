@@ -140,9 +140,9 @@ void main() {
     float d2L = dot(toL, toL);
     float lampGlow = 1.0 / (1.0 + d2L * 0.0085);
 
-    vec3 col = vCol.rgb * spr.rgb;
-    col += vec3(0.44, 0.38, 0.30) * lampGlow * spr.rgb;
-    col += vec3(0.95, 0.06, 0.03) * tailGlow * mix(0.42, 1.15, uBrake);
+    vec3 col = vCol.rgb * spr.rgb * 0.42;
+    col += vec3(0.32, 0.26, 0.19) * lampGlow * spr.rgb;
+    col += vec3(0.92, 0.06, 0.03) * tailGlow * mix(0.38, 1.10, uBrake);
 
     if (uFlameInt > 0.02) {
         vec3 toF = uFlamePos - vWorld;
@@ -151,7 +151,7 @@ void main() {
     }
 
     if (uHdr < 0.5) {
-        col = col / (col + vec3(0.8));
+        col = clamp((col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14), 0.0, 1.0);
         col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
     }
     outColor = vec4(col, a);
@@ -216,7 +216,7 @@ void main() {
     float c = cos(uYaw);
     vec3 w = vec3(
         uPos.x + aLocal.x * c + aLocal.y * s,
-        0.024,
+        0.017,
         uPos.z - aLocal.x * s + aLocal.y * c
     );
     vUv = aUv;
@@ -232,7 +232,7 @@ out vec4 outColor;
 void main() {
     float a = texture(uTex, vUv).a;
     if (a < 0.01) discard;
-    outColor = vec4(0.0, 0.0, 0.0, a * 0.84);
+    outColor = vec4(0.0, 0.0, 0.0, clamp(a * 0.95, 0.0, 0.96));
 }
 """
 

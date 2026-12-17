@@ -5,19 +5,24 @@ import kotlin.math.sqrt
 enum class QualityLevel(
     val label: String,
     val tierIndex: Int,
-    val texResolutionTier: Int,    // 0 = 512px, 1 = 1024px, 2 = 2048px road + 1024px normal/wet/props
-    val shadowTexSize: Int,        // контактная тень под шинами: 128 / 256 / 256 / 512
-    val shadowMapSize: Int,        // реальная 3D depth shadow map: 0 (LOW) / 512 / 1024 / 2048
-    val maxLodTier: Int,           // 0 = core 3D, 1 = standard detail, 2 = ULTRA 3D facade/roof/roadside details
+    val texResolutionTier: Int,     // 0 = 512px, 1 = 1024px, 2 = 2048px road + 1024px normal/wet/props
+    val shadowTexSize: Int,         // контактная тень под шинами: 128 / 256 / 256 / 512
+    val shadowMapSize: Int,         // реальная 3D depth shadow map: 0 (LOW) / 512 / 1024 / 2048
+    val shadowExtent: Float,        // радиус зоны теней вокруг авто (меньше = плотнее тексели!)
+    val shadowPcfMode: Int,         // 0 = off, 1 = 4-tap, 2 = 9-tap 3x3 PCF, 3 = 16-tap Vogel-disk PCF
+    val maxLodTier: Int,            // 0 = core 3D, 1 = standard detail, 2 = ULTRA 3D facade/roof/roadside details
     val bloomEnabled: Boolean,
-    val bloomHalfRes: Boolean,     // false = 1/4 res (HIGH), true = 1/2 res (ULTRA)
+    val bloomHalfRes: Boolean,      // false = 1/4 res (HIGH), true = 1/2 res (ULTRA)
     val bloomPasses: Int,
     val bloomStrength: Float,
-    val sharpenStrength: Float,    // лёгкая контрастная резкость на HIGH / ULTRA
+    val bloomThreshold: Float,      // строгий порог HDR bloom (загораются только лампы, фары, стопы и вывески)
+    val exposure: Float,            // экспозиция ночного кадра
+    val contrast: Float,            // глубина ночного контраста (сохраняет глубокий чёрный и детали в свете)
+    val sharpenStrength: Float,     // локальная резкость CAS-lite (0 / 0 / 0.14 / 0.24)
     val wetReflections: Boolean,
     val microSurfaceDetail: Boolean,
-    val activeLamps: Int,          // 4 / 4 / 6 / 8
-    val activeNeons: Int,          // 0 / 2 / 2 / 4
+    val activeLamps: Int,           // 4 / 4 / 6 / 8
+    val activeNeons: Int,           // 0 / 2 / 2 / 4
     val driftParticles: Boolean,
     val skidMarks: Boolean,
     val speedFx: Boolean,
@@ -30,11 +35,16 @@ enum class QualityLevel(
         texResolutionTier = 0,
         shadowTexSize = 128,
         shadowMapSize = 0,
+        shadowExtent = 34f,
+        shadowPcfMode = 0,
         maxLodTier = 0,
         bloomEnabled = false,
         bloomHalfRes = false,
         bloomPasses = 0,
         bloomStrength = 0f,
+        bloomThreshold = 1.80f,
+        exposure = 0.96f,
+        contrast = 1.04f,
         sharpenStrength = 0f,
         wetReflections = false,
         microSurfaceDetail = false,
@@ -52,11 +62,16 @@ enum class QualityLevel(
         texResolutionTier = 0,
         shadowTexSize = 256,
         shadowMapSize = 512,
+        shadowExtent = 32f,
+        shadowPcfMode = 1,
         maxLodTier = 1,
         bloomEnabled = false,
         bloomHalfRes = false,
         bloomPasses = 0,
         bloomStrength = 0f,
+        bloomThreshold = 1.75f,
+        exposure = 0.98f,
+        contrast = 1.06f,
         sharpenStrength = 0f,
         wetReflections = true,
         microSurfaceDetail = false,
@@ -74,12 +89,17 @@ enum class QualityLevel(
         texResolutionTier = 1,
         shadowTexSize = 256,
         shadowMapSize = 1024,
+        shadowExtent = 28f,
+        shadowPcfMode = 2,
         maxLodTier = 1,
         bloomEnabled = true,
         bloomHalfRes = false,
         bloomPasses = 2,
-        bloomStrength = 0.24f,
-        sharpenStrength = 0.18f,
+        bloomStrength = 0.16f,
+        bloomThreshold = 1.65f,
+        exposure = 0.98f,
+        contrast = 1.07f,
+        sharpenStrength = 0.14f,
         wetReflections = true,
         microSurfaceDetail = true,
         activeLamps = 6,
@@ -96,11 +116,16 @@ enum class QualityLevel(
         texResolutionTier = 2,
         shadowTexSize = 512,
         shadowMapSize = 2048,
+        shadowExtent = 24f,
+        shadowPcfMode = 3,
         maxLodTier = 2,
         bloomEnabled = true,
         bloomHalfRes = true,
         bloomPasses = 3,
-        bloomStrength = 0.30f,
+        bloomStrength = 0.21f,
+        bloomThreshold = 1.50f,
+        exposure = 1.02f,
+        contrast = 1.11f,
         sharpenStrength = 0.24f,
         wetReflections = true,
         microSurfaceDetail = true,
