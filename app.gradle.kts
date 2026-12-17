@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 21
-        versionName = "1.1-night-lighting"
+        versionCode = 22
+        versionName = "1.2-lighting-rework"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

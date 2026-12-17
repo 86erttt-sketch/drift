@@ -77,11 +77,11 @@ void main() {
     float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
     float energy = peak * 0.55 + luma * 0.45;
     // Мягкое колено строго выше uThreshold: краска кузова и асфальт (< 1.2) дают 0.0 bloom
-    float knee = 0.25;
+    float knee = 0.18;
     float soft = clamp(energy - uThreshold + knee, 0.0, 2.0 * knee);
     soft = (soft * soft) / (4.0 * knee + 0.0001);
     float contrib = max(soft, energy - uThreshold) / max(energy, 0.001);
-    vec3 bright = c * clamp(contrib, 0.0, 1.45);
+    vec3 bright = c * clamp(contrib, 0.0, 1.15);
     outColor = vec4(bright, 1.0);
 }
 """

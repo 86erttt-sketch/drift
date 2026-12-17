@@ -81,19 +81,19 @@ class CarAssembly private constructor(
             rig.rotorNode.emissiveBoostColor[2] = 0.04f
         }
 
-        // 3. Динамическая оптика (калибровано под строгий HDR bloom >= 1.50, без засветки крыльев!)
-        val headLevel = if (headlightsOn) 2.15f else 0.0f
+        // 3. Динамическая оптика (чёткие фары и стоп-сигналы без белой засветки крыльев)
+        val headLevel = if (headlightsOn) 2.40f else 0.0f
         setGroupEmissive(headlightsGroup, headLevel, 0.94f, 0.97f, 1.0f)
 
         if (reversing) {
-            setGroupEmissive(taillightsGroup, 1.45f, 0.96f, 0.92f, 0.85f)
+            setGroupEmissive(taillightsGroup, 1.50f, 0.96f, 0.92f, 0.85f)
         } else {
-            val tailLevel = if (headlightsOn) 1.05f else 0.0f
-            setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.042f, 0.018f)
+            val tailLevel = if (headlightsOn) 1.15f else 0.0f
+            setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.038f, 0.016f)
         }
 
-        val brakeLevel = if (braking) 2.85f else 0.36f
-        setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.026f, 0.010f)
+        val brakeLevel = if (braking) 2.95f else 0.34f
+        setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.024f, 0.009f)
 
         // 4. Обновляем мировые матрицы иерархии (без аллокаций)
         rootNode.updateWorldMatrices(null, false)
@@ -376,21 +376,21 @@ class CarAssembly private constructor(
 
             when {
                 lower.contains("mm_ext") -> {
-                    // Реалистичное двухслойное ЛКП Active Red: глубокий базовый пигмент + тонкий лак clearcoat (без белой засветки!)
-                    mat.metallic = 0.22f
-                    mat.roughness = 0.24f
-                    mat.clearcoat = 0.85f
+                    // Глубокий автомобильный Active Red: чистый пигмент + умеренный лак (0% белой пелены под углом камеры)
+                    mat.metallic = 0.16f
+                    mat.roughness = 0.22f
+                    mat.clearcoat = 0.78f
                     mat.ignoreTextureAlpha = true
                 }
                 lower.contains("mm_windows") -> {
-                    // Тёмные тонированные стёкла с чётким зеркальным отражением (резко отличаются от краски!)
+                    // Глубокая тёмная тонировка стёкол (чётко отделяется от лакокрасочного покрытия)
                     mat.hasTexture = false
                     mat.textureId = whiteTexId
-                    mat.baseColor[0] = 0.012f
-                    mat.baseColor[1] = 0.018f
-                    mat.baseColor[2] = 0.030f
-                    mat.opacity = 0.72f
-                    mat.metallic = 0.05f
+                    mat.baseColor[0] = 0.008f
+                    mat.baseColor[1] = 0.012f
+                    mat.baseColor[2] = 0.020f
+                    mat.opacity = 0.78f
+                    mat.metallic = 0.04f
                     mat.roughness = 0.04f
                     mat.clearcoat = 0.95f
                     mat.alphaMode = AlphaMode.BLEND
@@ -410,7 +410,7 @@ class CarAssembly private constructor(
                     mat.alphaMode = AlphaMode.OPAQUE
                     mat.ignoreTextureAlpha = true
                     mat.metallic = 0.0f
-                    mat.roughness = 0.92f
+                    mat.roughness = 0.94f
                     mat.clearcoat = 0.0f
                 }
                 lower.contains("mm_wheel") -> {
@@ -435,8 +435,8 @@ class CarAssembly private constructor(
                 }
                 lower.contains("mm_cab") || lower.contains("mm_chassis") || lower.contains("mm_misc") -> {
                     // Матовый пластик, уплотнители, решётка и салон (чётко отделены от глянца кузова)
-                    mat.metallic = 0.06f
-                    mat.roughness = 0.76f
+                    mat.metallic = 0.04f
+                    mat.roughness = 0.80f
                     mat.clearcoat = 0.0f
                     mat.ignoreTextureAlpha = true
                 }
