@@ -22,6 +22,9 @@ class MainActivity : Activity() {
     private lateinit var glView: GLSurfaceView
     private lateinit var renderer: GameRenderer
     private lateinit var hudView: TextView
+    private lateinit var gearHudView: TextView
+    private lateinit var rpmHudView: TextView
+    private lateinit var driftHudView: TextView
     private lateinit var touchRoot: TouchControlLayer
 
     private lateinit var camBtn: TextView
@@ -69,10 +72,13 @@ class MainActivity : Activity() {
                 updateGarageMapButton(mapId)
                 lastUiMapId = mapId
             }
-            val curHud = renderer.hud
-            if (curHud != lastHudText) {
-                hudView.text = curHud
-                lastHudText = curHud
+            if (gMode == GameMode.DRIVING) {
+                hudView.text = String.format(java.util.Locale.US, "%03d\nКМ/Ч", renderer.hudSpeedKmh)
+                gearHudView.text = renderer.hudGear
+                val rpm = renderer.hudRpm.coerceIn(0, 9000)
+                val bars = (rpm / 9000f * 12f).toInt().coerceIn(0, 12)
+                rpmHudView.text = "RPM  ${rpm}\n" + "▰".repeat(bars) + "▱".repeat(12 - bars)
+                driftHudView.text = "УГОЛ ЗАНОСА   ${renderer.hudDriftAngle}°"
             }
             if (gMode == GameMode.DRIVING) {
                 val cMode = renderer.orbitalCamera.mode
@@ -183,21 +189,74 @@ class MainActivity : Activity() {
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
 
-        hudView = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            typeface = Typeface.MONOSPACE
-            setShadowLayer(4f, 1f, 1f, Color.BLACK)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
+        val hudPanelBg = GradientDrawable().apply {
+            setColor(Color.argb(150, 5, 15, 29))
+            cornerRadius = dp(13).toFloat()
+            setStroke(dp(1), Color.argb(125, 74, 184, 224))
         }
-        touchRoot.addView(
-            hudView,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.START
-            )
-        )
+        hudView = TextView(this).apply {
+            text = "000\nКМ/Ч"
+            setTextColor(Color.WHITE)
+            textSize = 25f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setLineSpacing(-dp(2).toFloat(), 1f)
+            background = hudPanelBg
+            setPadding(dp(15), dp(7), dp(15), dp(7))
+        }
+
+        gearHudView = TextView(this).apply {
+            text = "1"
+            setTextColor(Color.WHITE)
+            textSize = 27f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(Color.argb(145, 5, 15, 29)); cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.argb(125, 74, 184, 224))
+            }
+        }
+
+        rpmHudView = TextView(this).apply {
+            text = "RPM  950\n▱▱▱▱▱▱▱▱▱▱▱▱"
+            setTextColor(Color.rgb(125, 211, 245))
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                setColor(Color.argb(138, 5, 15, 29)); cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.argb(105, 74, 184, 224))
+            }
+            setPadding(dp(10), 0, dp(10), 0)
+        }
+
+        val hudTopRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(hudView, LinearLayout.LayoutParams(dp(112), dp(68)).apply { rightMargin = dp(7) })
+            addView(gearHudView, LinearLayout.LayoutParams(dp(52), dp(60)).apply { rightMargin = dp(7) })
+            addView(rpmHudView, LinearLayout.LayoutParams(dp(178), dp(52)))
+        }
+        touchRoot.addView(hudTopRow, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        ).apply { topMargin = dp(12) })
+
+        driftHudView = TextView(this).apply {
+            text = "УГОЛ ЗАНОСА   0°"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(Color.argb(135, 5, 15, 29)); cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.argb(120, 74, 184, 224))
+            }
+            setPadding(dp(18), dp(7), dp(18), dp(7))
+        }
+        touchRoot.addView(driftHudView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, dp(38), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(108)
+        })
 
         fun makeBtn(
             label: String,
@@ -251,13 +310,13 @@ class MainActivity : Activity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.END
-            ).apply { setMargins(0, dp(8), dp(10), 0) }
+            ).apply { setMargins(0, dp(82), dp(10), 0) }
         )
 
         leftSteerBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(makeBtn("<", 82, 74, Color.argb(120, 20, 24, 38), ControlAction.LEFT))
-            addView(makeBtn(">", 82, 74, Color.argb(120, 20, 24, 38), ControlAction.RIGHT))
+            addView(makeBtn("‹", 76, 72, Color.argb(150, 5, 18, 32), ControlAction.LEFT, Color.argb(165, 83, 184, 224), txtSize = 34f))
+            addView(makeBtn("›", 76, 72, Color.argb(150, 5, 18, 32), ControlAction.RIGHT, Color.argb(165, 83, 184, 224), txtSize = 34f))
         }
         touchRoot.addView(
             leftSteerBox,
@@ -270,9 +329,9 @@ class MainActivity : Activity() {
 
         rightPedalBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(makeBtn("DRIFT", 78, 74, Color.argb(130, 120, 40, 140), ControlAction.DRIFT))
-            addView(makeBtn("BRK", 74, 74, Color.argb(130, 140, 30, 30), ControlAction.BRAKE))
-            addView(makeBtn("GAS", 86, 86, Color.argb(130, 30, 120, 60), ControlAction.GAS))
+            addView(makeBtn("РУЧНИК", 76, 72, Color.argb(150, 5, 18, 32), ControlAction.DRIFT, Color.argb(165, 83, 184, 224), txtSize = 12f))
+            addView(makeBtn("ТОРМОЗ", 72, 72, Color.argb(150, 5, 18, 32), ControlAction.BRAKE, Color.argb(165, 83, 184, 224), txtSize = 11f))
+            addView(makeBtn("ГАЗ", 82, 82, Color.argb(160, 5, 25, 42), ControlAction.GAS, Color.argb(195, 75, 202, 239), txtSize = 15f))
         }
         touchRoot.addView(
             rightPedalBox,
@@ -416,6 +475,9 @@ class MainActivity : Activity() {
         leftSteerBox.visibility = driveVis
         rightPedalBox.visibility = driveVis
         hudView.visibility = driveVis
+        gearHudView.visibility = driveVis
+        rpmHudView.visibility = driveVis
+        driftHudView.visibility = driveVis
 
         garageInfoCard.visibility = garVis
         garagePrevBtn.visibility = garVis

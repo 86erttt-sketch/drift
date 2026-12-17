@@ -229,6 +229,14 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private var nextFrameDeadlineNs = 0L
 
     @Volatile var hud: String = "ЗАГРУЗКА SHUTOKU..."
+    @Volatile var hudSpeedKmh: Int = 0
+        private set
+    @Volatile var hudGear: String = "1"
+        private set
+    @Volatile var hudRpm: Int = 950
+        private set
+    @Volatile var hudDriftAngle: Int = 0
+        private set
 
     fun reportExternalError(msg: String) {
         if (loadError == null) loadError = msg
@@ -3181,14 +3189,11 @@ void main() {
             if (hud.isNotEmpty()) hud = ""
         } else if (elapsed - lastHudBuildSec >= 0.09f || lastHudBuildSec < 0f) {
             lastHudBuildSec = elapsed
-            val driftDeg = abs(car.driftAngleDeg).toInt()
-            val driftTag = if (driftDeg >= 10) "  ${driftDeg}°" else ""
-            val gearStr = if (car.isReversing || car.gear == 0) "R" else "G${car.gear}"
-            hud = String.format(
-                Locale.US, "%3d km/h  %s%s  [СЕК %s]  КРУГ %d  %s  ЛУЧШИЙ %s",
-                (car.speed * 3.6f).toInt(), gearStr, driftTag, car.sectionCode, car.lap,
-                fmt(car.lapTime), if (car.best > 0f) fmt(car.best) else "--"
-            )
+            hudSpeedKmh = (car.speed * 3.6f).toInt().coerceAtLeast(0)
+            hudGear = if (car.isReversing || car.gear == 0) "R" else car.gear.toString()
+            hudRpm = car.engineRpm.toInt().coerceIn(0, 9000)
+            hudDriftAngle = abs(car.driftAngleDeg).toInt().coerceIn(0, 90)
+            // Старую текстовую строку больше не используем: телеметрия выводится отдельными HUD-элементами.
         }
 
         // ЖЁСТКИЙ СТАБИЛЬНЫЙ ЛОК НА 60 FPS (16.667 мс на кадр, монотонный таймер — никогда не разгоняется выше 60 FPS!)
