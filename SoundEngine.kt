@@ -251,9 +251,9 @@ object EngineAudioProfiles {
      */
     val CHALLENGER_V8 = EngineAudioProfile(
         carId = CarId.DODGE_CHALLENGER,
-        idleRpm = 760.0,
-        maxRpm = 7000.0,
-        limiterRpm = 6740.0,
+        idleRpm = 740.0,
+        maxRpm = 6800.0,
+        limiterRpm = 6540.0,
         limiterRateHz = 12.0,
         limiterCutDepth = 0.22,
         subHalfGain = 0.44,

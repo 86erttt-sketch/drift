@@ -127,13 +127,13 @@ object CarCatalog {
     val DODGE_CHALLENGER = CarSpec(
         id = CarId.DODGE_CHALLENGER,
         displayName = "DODGE CHALLENGER LB★PERFORMANCE",
-        subtitle = "PRO DRIFT SPEC • 2-Way LSD • Angle Kit 64°",
-        engineSpec = "6.2L HEMI V8 Supercharged Drift",
+        subtitle = "LB★Widebody • 2-Way LSD • Drift Tune",
+        engineSpec = "6.2L HEMI V8 Supercharged",
         year = 2015,
-        driveLabel = "RWD PRO DRIFT",
-        powerHp = 850,
-        torqueNm = 950,
-        weightKg = 1590,
+        driveLabel = "RWD DRIFT",
+        powerHp = 740,
+        torqueNm = 890,
+        weightKg = 1680,
         assetPaths = arrayOf(
             "2015_dodge_challenger_lbperformance.glb",
             "models/2015_dodge_challenger_lbperformance.glb"

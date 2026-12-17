@@ -201,8 +201,8 @@ class CarAssembly private constructor(
         private const val CHALLENGER_SCALE = 100.0f
         private const val CHALLENGER_SHIFT_Y = 0.04381f
         private const val CHALLENGER_SHIFT_Z = 0.0740f
-        // Соревновательный дрифт-развал Dodge Challenger Drift Spec: -5.5° спереди (держак в вывороте), -2.0° сзади (ровное пятно контакта)
-        private const val CHALLENGER_FRONT_CAMBER_DEG = 5.5f
+        // Спортивный дрифт-развал Dodge Challenger: -4.2° спереди (держак в вывороте), -2.0° сзади (ровное пятно контакта)
+        private const val CHALLENGER_FRONT_CAMBER_DEG = 4.2f
         private const val CHALLENGER_REAR_CAMBER_DEG = 2.0f
 
         fun load(

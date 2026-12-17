@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 53
-        versionName = "2.21-challenger-drift-fpv"
+        versionCode = 54
+        versionName = "2.22-challenger-balanced-drift"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
