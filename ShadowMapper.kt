@@ -38,6 +38,7 @@ class ShadowMapper {
     private val lightProj = FloatArray(16)
     private val identityMat = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
     private val tmpVec = FloatArray(4)
+    private val invDepthOnly = intArrayOf(GLES30.GL_DEPTH_ATTACHMENT)
 
     // Единое направление ночного света (синхронизировано с skyFS, worldFS и modelFS)
     private val lightDirX = -0.36f
@@ -161,15 +162,15 @@ void main() {
     }
 
     /** Обновляет ортографическую матрицу света вокруг центра сцены с точной привязкой к текселям. */
-    fun updateLightMatrix(centerX: Float, centerZ: Float, orthoHalfExtent: Float) {
+    fun updateLightMatrix(centerX: Float, centerZ: Float, orthoHalfExtent: Float, centerY: Float = 0f) {
         if (!ready || mapSize <= 0 || orthoHalfExtent <= 0f) return
         currentExtent = orthoHalfExtent
         val dist = 48f
         val eyeX = centerX + lightDirX * dist
-        val eyeY = lightDirY * dist
+        val eyeY = centerY + lightDirY * dist
         val eyeZ = centerZ + lightDirZ * dist
 
-        Matrix.setLookAtM(lightView, 0, eyeX, eyeY, eyeZ, centerX, 0f, centerZ, 0f, 1f, 0f)
+        Matrix.setLookAtM(lightView, 0, eyeX, eyeY, eyeZ, centerX, centerY, centerZ, 0f, 1f, 0f)
         Matrix.orthoM(
             lightProj, 0,
             -orthoHalfExtent, orthoHalfExtent,
@@ -192,6 +193,7 @@ void main() {
 
     fun beginShadowPass() {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo)
+        GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, invDepthOnly, 0)
         GLES30.glViewport(0, 0, mapSize, mapSize)
         GLES30.glColorMask(false, false, false, false)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)

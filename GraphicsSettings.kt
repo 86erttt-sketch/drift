@@ -134,7 +134,7 @@ enum class QualityLevel(
         detailDrawDist = 340f,
         postProcessEnabled = true,
         bloomEnabled = true,
-        bloomHalfRes = true,
+        bloomHalfRes = false,
         bloomPasses = 4,
         bloomStrength = 0.21f,
         bloomThreshold = 1.26f,
@@ -206,6 +206,15 @@ class FrustumCuller {
             if (a * px + b * py + c * pz + d < 0f) {
                 return false
             }
+        }
+        return true
+    }
+
+    fun isSphereVisible(cx: Float, cy: Float, cz: Float, radius: Float): Boolean {
+        for (i in 0 until 6) {
+            val off = i * 4
+            val dist = planes[off] * cx + planes[off + 1] * cy + planes[off + 2] * cz + planes[off + 3]
+            if (dist < -radius) return false
         }
         return true
     }

@@ -2,6 +2,28 @@ package com.example.shutoku
 
 import kotlin.math.*
 
+enum class MapId(
+    val index: Int,
+    val displayName: String,
+    val shortLabel: String,
+    val subtitle: String
+) {
+    SHUTOKU_CITY(
+        index = 0,
+        displayName = "SHUTOKU C1 NIGHT",
+        shortLabel = "ГОРОД",
+        subtitle = "Ночная магистраль Токио • 3.6 км"
+    ),
+    TOUGE_PASS(
+        index = 1,
+        displayName = "HAKONE TOUGE PASS",
+        shortLabel = "ГОРЫ TOUGE",
+        subtitle = "Японский горный перевал • Серпантин и туман"
+    );
+
+    fun next(): MapId = values()[(index + 1) % values().size]
+}
+
 object Input {
     @Volatile var left = false
     @Volatile var right = false
@@ -29,7 +51,13 @@ class Track {
     val n = 960
     val half = 11.5f
 
+    var mapId: MapId = MapId.SHUTOKU_CITY
+        private set
+    var hasElevation: Boolean = false
+        private set
+
     val cx = FloatArray(n)
+    val cy = FloatArray(n)
     val cz = FloatArray(n)
     val tx = FloatArray(n)
     val tz = FloatArray(n)
@@ -41,56 +69,116 @@ class Track {
     var totalLength: Float = 0f
         private set
 
+    private val elevTmp = FloatArray(n)
+
     init {
-        val ctrl = arrayOf(
-            // СЕКЦИЯ A: Скоростная магистраль
-            floatArrayOf(   0f,    0f, 11.5f),
-            floatArrayOf(   0f,  140f, 11.5f),
-            floatArrayOf(   0f,  290f, 11.5f),
-            floatArrayOf(  28f,  405f, 11.5f),
-            floatArrayOf( 110f,  495f, 11.5f),
-            floatArrayOf( 235f,  530f, 11.5f),
-            floatArrayOf( 385f,  535f, 11.5f),
-            floatArrayOf( 525f,  520f, 11.5f),
-            floatArrayOf( 630f,  455f, 11.0f),
-            floatArrayOf( 675f,  345f, 10.4f),
-            // СЕКЦИЯ B: Технический дрифт
-            floatArrayOf( 675f,  245f,  9.2f),
-            floatArrayOf( 655f,  198f,  8.8f),
-            floatArrayOf( 600f,  188f,  8.8f),
-            floatArrayOf( 500f,  188f,  8.8f),
-            floatArrayOf( 454f,  166f,  8.6f),
-            floatArrayOf( 454f,  118f,  8.6f),
-            floatArrayOf( 502f,   98f,  8.8f),
-            floatArrayOf( 585f,   96f,  8.8f),
-            floatArrayOf( 632f,   72f,  8.6f),
-            floatArrayOf( 630f,   22f,  8.6f),
-            floatArrayOf( 582f,    0f,  8.8f),
-            floatArrayOf( 500f,   -2f,  9.0f),
-            floatArrayOf( 450f,  -36f,  8.8f),
-            floatArrayOf( 442f,  -95f,  8.8f),
-            floatArrayOf( 392f, -135f,  8.8f),
-            floatArrayOf( 330f, -132f,  9.0f),
-            floatArrayOf( 290f, -178f,  9.0f),
-            floatArrayOf( 290f, -252f,  9.2f),
-            floatArrayOf( 266f, -300f,  9.4f),
-            // СЕКЦИЯ C: Сложная городская секция + 2 тоннеля
-            floatArrayOf( 195f, -312f, 10.2f),
-            floatArrayOf( 110f, -316f,  9.4f),
-            floatArrayOf(  30f, -334f,  9.2f),
-            floatArrayOf( -38f, -382f,  9.8f),
-            floatArrayOf(-118f, -395f,  9.6f),
-            floatArrayOf(-180f, -342f,  9.4f),
-            floatArrayOf(-205f, -268f,  9.6f),
-            floatArrayOf(-262f, -212f, 10.6f),
-            floatArrayOf(-285f, -135f, 10.8f),
-            floatArrayOf(-242f,  -68f,  9.8f),
-            floatArrayOf(-175f,  -55f,  9.2f),
-            floatArrayOf(-112f,  -82f,  9.2f),
-            floatArrayOf( -55f, -132f,  9.5f),
-            floatArrayOf(  -8f, -108f, 10.6f),
-            floatArrayOf(   0f,  -56f, 11.5f)
-        )
+        loadMap(MapId.SHUTOKU_CITY)
+    }
+
+    fun loadMap(id: MapId) {
+        mapId = id
+        val ctrl: Array<FloatArray>
+        val minW: Float
+        val maxW: Float
+
+        if (id == MapId.SHUTOKU_CITY) {
+            hasElevation = false
+            minW = 8.4f
+            maxW = 11.5f
+            ctrl = arrayOf(
+                // СЕКЦИЯ A: Скоростная магистраль (оригинал без изменений)
+                floatArrayOf(   0f,    0f, 11.5f, 0f),
+                floatArrayOf(   0f,  140f, 11.5f, 0f),
+                floatArrayOf(   0f,  290f, 11.5f, 0f),
+                floatArrayOf(  28f,  405f, 11.5f, 0f),
+                floatArrayOf( 110f,  495f, 11.5f, 0f),
+                floatArrayOf( 235f,  530f, 11.5f, 0f),
+                floatArrayOf( 385f,  535f, 11.5f, 0f),
+                floatArrayOf( 525f,  520f, 11.5f, 0f),
+                floatArrayOf( 630f,  455f, 11.0f, 0f),
+                floatArrayOf( 675f,  345f, 10.4f, 0f),
+                // СЕКЦИЯ B: Технический дрифт
+                floatArrayOf( 675f,  245f,  9.2f, 0f),
+                floatArrayOf( 655f,  198f,  8.8f, 0f),
+                floatArrayOf( 600f,  188f,  8.8f, 0f),
+                floatArrayOf( 500f,  188f,  8.8f, 0f),
+                floatArrayOf( 454f,  166f,  8.6f, 0f),
+                floatArrayOf( 454f,  118f,  8.6f, 0f),
+                floatArrayOf( 502f,   98f,  8.8f, 0f),
+                floatArrayOf( 585f,   96f,  8.8f, 0f),
+                floatArrayOf( 632f,   72f,  8.6f, 0f),
+                floatArrayOf( 630f,   22f,  8.6f, 0f),
+                floatArrayOf( 582f,    0f,  8.8f, 0f),
+                floatArrayOf( 500f,   -2f,  9.0f, 0f),
+                floatArrayOf( 450f,  -36f,  8.8f, 0f),
+                floatArrayOf( 442f,  -95f,  8.8f, 0f),
+                floatArrayOf( 392f, -135f,  8.8f, 0f),
+                floatArrayOf( 330f, -132f,  9.0f, 0f),
+                floatArrayOf( 290f, -178f,  9.0f, 0f),
+                floatArrayOf( 290f, -252f,  9.2f, 0f),
+                floatArrayOf( 266f, -300f,  9.4f, 0f),
+                // СЕКЦИЯ C: Сложная городская секция + 2 тоннеля
+                floatArrayOf( 195f, -312f, 10.2f, 0f),
+                floatArrayOf( 110f, -316f,  9.4f, 0f),
+                floatArrayOf(  30f, -334f,  9.2f, 0f),
+                floatArrayOf( -38f, -382f,  9.8f, 0f),
+                floatArrayOf(-118f, -395f,  9.6f, 0f),
+                floatArrayOf(-180f, -342f,  9.4f, 0f),
+                floatArrayOf(-205f, -268f,  9.6f, 0f),
+                floatArrayOf(-262f, -212f, 10.6f, 0f),
+                floatArrayOf(-285f, -135f, 10.8f, 0f),
+                floatArrayOf(-242f,  -68f,  9.8f, 0f),
+                floatArrayOf(-175f,  -55f,  9.2f, 0f),
+                floatArrayOf(-112f,  -82f,  9.2f, 0f),
+                floatArrayOf( -55f, -132f,  9.5f, 0f),
+                floatArrayOf(  -8f, -108f, 10.6f, 0f),
+                floatArrayOf(   0f,  -56f, 11.5f, 0f)
+            )
+        } else {
+            // HAKONE TOUGE PASS: узкий японский горный серпантин (2.74 км, 5 шпилек, S-связки, мост через ущелье, скальный тоннель, перепад высот 0.7..35 м)
+            hasElevation = true
+            minW = 6.2f
+            maxW = 7.4f
+            ctrl = arrayOf(
+                // Секция A: старт на горном перевале -> подъём в S-связках -> мост через туманное ущелье
+                floatArrayOf(   0f,    0f, 7.2f,  3.3f),
+                floatArrayOf(   0f,   95f, 7.0f,  5.5f),
+                floatArrayOf(  42f,  185f, 6.8f,  9.8f),
+                floatArrayOf( 125f,  220f, 6.7f, 14.2f),
+                floatArrayOf( 200f,  268f, 6.6f, 17.8f),
+                floatArrayOf( 245f,  345f, 6.8f, 20.0f),
+                floatArrayOf( 310f,  410f, 7.0f, 21.4f),
+                floatArrayOf( 390f,  445f, 7.0f, 21.4f),
+                // Секция B: 4 крутые горные шпильки, вершина перевала (35 м) и техничный спуск
+                floatArrayOf( 475f,  435f, 6.8f, 23.6f),
+                floatArrayOf( 512f,  380f, 6.6f, 26.2f),
+                floatArrayOf( 465f,  330f, 6.5f, 28.7f),
+                floatArrayOf( 375f,  308f, 6.4f, 31.1f),
+                floatArrayOf( 305f,  255f, 6.4f, 33.5f),
+                floatArrayOf( 295f,  185f, 6.6f, 34.9f),
+                floatArrayOf( 352f,  145f, 6.6f, 34.6f),
+                floatArrayOf( 435f,  155f, 6.5f, 32.9f),
+                floatArrayOf( 515f,  132f, 6.6f, 30.0f),
+                floatArrayOf( 535f,   68f, 6.6f, 26.8f),
+                floatArrayOf( 472f,   32f, 6.5f, 24.3f),
+                floatArrayOf( 385f,   35f, 6.4f, 21.4f),
+                floatArrayOf( 315f,  -15f, 6.4f, 18.5f),
+                floatArrayOf( 265f,  -88f, 6.4f, 15.2f),
+                floatArrayOf( 285f, -162f, 6.6f, 12.3f),
+                floatArrayOf( 235f, -212f, 6.6f, 10.3f),
+                floatArrayOf( 162f, -188f, 6.5f,  8.5f),
+                // Секция C: лесные S-связки, нижняя шпилька в долине, скальный тоннель и выход на финиш
+                floatArrayOf( 105f, -125f, 6.4f,  6.5f),
+                floatArrayOf(  35f, -130f, 6.4f,  4.5f),
+                floatArrayOf( -40f, -175f, 6.5f,  2.7f),
+                floatArrayOf(-125f, -198f, 6.7f,  1.3f),
+                floatArrayOf(-188f, -155f, 6.7f,  0.7f),
+                floatArrayOf(-175f,  -85f, 6.6f,  1.1f),
+                floatArrayOf(-112f,  -42f, 6.8f,  1.9f),
+                floatArrayOf( -48f,  -55f, 7.0f,  2.4f),
+                floatArrayOf(  -4f,  -52f, 7.2f,  3.0f)
+            )
+        }
 
         val m = ctrl.size
         val samplesPerSeg = 24
@@ -98,6 +186,7 @@ class Track {
         val dxArr = FloatArray(denseCount)
         val dzArr = FloatArray(denseCount)
         val dwArr = FloatArray(denseCount)
+        val dyArr = FloatArray(denseCount)
 
         var dIdx = 0
         for (i in 0 until m) {
@@ -111,7 +200,8 @@ class Track {
                 val t3 = t2 * t
                 dxArr[dIdx] = cr(p0[0], p1[0], p2[0], p3[0], t, t2, t3)
                 dzArr[dIdx] = cr(p0[1], p1[1], p2[1], p3[1], t, t2, t3)
-                dwArr[dIdx] = cr(p0[2], p1[2], p2[2], p3[2], t, t2, t3).coerceIn(8.4f, 11.5f)
+                dwArr[dIdx] = cr(p0[2], p1[2], p2[2], p3[2], t, t2, t3).coerceIn(minW, maxW)
+                dyArr[dIdx] = if (hasElevation) cr(p0[3], p1[3], p2[3], p3[3], t, t2, t3) else 0f
                 dIdx++
             }
         }
@@ -135,8 +225,21 @@ class Track {
             cx[k] = dxArr[src] + (dxArr[nxt] - dxArr[src]) * f
             cz[k] = dzArr[src] + (dzArr[nxt] - dzArr[src]) * f
             halfWidth[k] = dwArr[src] + (dwArr[nxt] - dwArr[src]) * f
+            cy[k] = if (hasElevation) dyArr[src] + (dyArr[nxt] - dyArr[src]) * f else 0f
         }
 
+        if (hasElevation) {
+            for (pass in 0 until 3) {
+                for (k in 0 until n) {
+                    val prev = if (k > 0) k - 1 else n - 1
+                    val next = if (k + 1 < n) k + 1 else 0
+                    elevTmp[k] = cy[prev] * 0.25f + cy[k] * 0.50f + cy[next] * 0.25f
+                }
+                System.arraycopy(elevTmp, 0, cy, 0, n)
+            }
+        }
+
+        cumDist[0] = 0f
         for (i in 0 until n) {
             val p = (i + n - 1) % n
             val q = (i + 1) % n
@@ -150,14 +253,26 @@ class Track {
         }
         totalLength = cumDist[n]
 
-        for (i in 0 until n) {
-            section[i] = when {
-                i < 344 -> 0
-                i < 664 -> 1
-                else -> 2
+        if (id == MapId.SHUTOKU_CITY) {
+            for (i in 0 until n) {
+                section[i] = when {
+                    i < 344 -> 0
+                    i < 664 -> 1
+                    else -> 2
+                }
+                isBridge[i] = i in 12..62
+                isTunnel[i] = (i in 678..712) || (i in 870..896)
             }
-            isBridge[i] = i in 12..62
-            isTunnel[i] = (i in 678..712) || (i in 870..896)
+        } else {
+            for (i in 0 until n) {
+                section[i] = when {
+                    i < 250 -> 0
+                    i < 670 -> 1
+                    else -> 2
+                }
+                isBridge[i] = i in 196..227
+                isTunnel[i] = i in 875..902
+            }
         }
     }
 
@@ -173,7 +288,37 @@ class Track {
     fun lx(i: Int) = tz[i]
     fun lz(i: Int) = -tx[i]
 
-    fun surfaceHeight(x: Float, z: Float): Float = 0f
+    fun surfaceHeight(x: Float, z: Float): Float {
+        if (!hasElevation) return 0f
+        return surfaceHeightNear(x, z, nearest(x, z))
+    }
+
+    /** Быстрый расчёт точной высоты дорожного полотна (x, z) возле сегмента hintIdx (0 на плоской городской карте). */
+    fun surfaceHeightNear(x: Float, z: Float, hintIdx: Int): Float {
+        if (!hasElevation) return 0f
+        var bestIdx = hintIdx
+        var bestT = 0f
+        var bestDist2 = Float.MAX_VALUE
+        for (off in -5..5) {
+            var idx = hintIdx + off
+            if (idx < 0) idx += n else if (idx >= n) idx -= n
+            val j = if (idx + 1 < n) idx + 1 else 0
+            val ax = cx[idx]; val az = cz[idx]
+            val abx = cx[j] - ax; val abz = cz[j] - az
+            val len2 = abx * abx + abz * abz
+            val t = if (len2 > 1e-6f) (((x - ax) * abx + (z - az) * abz) / len2).coerceIn(0f, 1f) else 0f
+            val dx = x - (ax + abx * t)
+            val dz = z - (az + abz * t)
+            val d2 = dx * dx + dz * dz
+            if (d2 < bestDist2) {
+                bestDist2 = d2
+                bestIdx = idx
+                bestT = t
+            }
+        }
+        val j = if (bestIdx + 1 < n) bestIdx + 1 else 0
+        return cy[bestIdx] + (cy[j] - cy[bestIdx]) * bestT
+    }
 
     fun tunnelBlend(idx: Int): Float {
         if (isTunnel[idx]) {
@@ -209,13 +354,13 @@ class Track {
         return best
     }
 
-    fun projectOnTrack(x: Float, z: Float, hintIdx: Int, outResult: FloatArray) {
+    fun projectOnTrack(x: Float, z: Float, hintIdx: Int, outResult: FloatArray, searchRadius: Int = 32) {
         var bestIdx = hintIdx
         var bestT = 0f
         var bestDist2 = Float.MAX_VALUE
 
         fun evalSegment(i: Int) {
-            val j = (i + 1) % n
+            val j = if (i + 1 < n) i + 1 else 0
             val ax = cx[i]; val az = cz[i]
             val abx = cx[j] - ax; val abz = cz[j] - az
             val len2 = abx * abx + abz * abz
@@ -232,8 +377,17 @@ class Track {
             }
         }
 
-        for (off in -32..32) {
-            evalSegment(((hintIdx + off) % n + n) % n)
+        for (off in -searchRadius..searchRadius) {
+            var idx = hintIdx + off
+            if (idx < 0) idx += n else if (idx >= n) idx -= n
+            evalSegment(idx)
+        }
+        if (searchRadius < 32 && bestDist2 > 160f) {
+            for (off in -32..32) {
+                var idx = hintIdx + off
+                if (idx < 0) idx += n else if (idx >= n) idx -= n
+                evalSegment(idx)
+            }
         }
         if (bestDist2 > 450f) {
             for (i in 0 until n) evalSegment(i)
@@ -288,6 +442,7 @@ class Car(private val track: Track) {
     val reverseThrottle: Float get() = physics.reverseThrottle
     val sectionCode: String get() = track.sectionName(nearestIdx)
     val tunnelFactor: Float get() = track.tunnelBlend(nearestIdx)
+    val groundY: Float get() = track.surfaceHeightNear(x, z, nearestIdx)
 
     init { reset() }
 
@@ -304,7 +459,10 @@ class Car(private val track: Track) {
 
     fun reset() {
         val startHeading = atan2(track.tx[0], track.tz[0])
-        physics.resetAt(track.cx[0], track.cz[0], startHeading)
+        val startY = track.cy[0]
+        val segSpan = max(0.5f, track.cumDist[2] - track.cumDist[0])
+        val startPitch = if (track.hasElevation) -atan2(track.cy[2] - track.cy[0], segSpan) else 0f
+        physics.resetAt(track.cx[0], track.cz[0], startHeading, startY, startPitch)
         lap = 1
         lapTime = 0f
         lastIdx = 0
@@ -323,46 +481,50 @@ class Car(private val track: Track) {
             drift = Input.drift,
             left = Input.left,
             right = Input.right,
-            surfaceHeightAt = track::surfaceHeight
+            surfaceHeightAt = { wx, wz -> track.surfaceHeightNear(wx, wz, nearestIdx) }
         )
 
-        track.projectOnTrack(physics.x, physics.z, nearestIdx, projBuf)
+        track.projectOnTrack(physics.x, physics.z, nearestIdx, projBuf, searchRadius = 5)
         val i = projBuf[0].toInt()
         nearestIdx = i
+        val centerLatAbs = abs(projBuf[1])
+        val centerHalfW = projBuf[2]
 
-        // Проверка столкновений ориентированного контура кузова с обоими отбойниками трассы
-        val fx = sin(physics.yaw)
-        val fz = cos(physics.yaw)
-        val lx = fz
-        val lz = -fx
+        // Быстрый ранний выход: если центр авто дальше 3.2 м от обоих отбойников, ни один из 6 углов кузова их не касается
+        if (centerLatAbs + 3.2f >= centerHalfW) {
+            val fx = sin(physics.yaw)
+            val fz = cos(physics.yaw)
+            val lx = fz
+            val lz = -fx
 
-        var worstPen = 0f
-        var worstNx = 0f
-        var worstNz = 0f
-        var worstCpX = physics.x
-        var worstCpZ = physics.z
+            var worstPen = 0f
+            var worstNx = 0f
+            var worstNz = 0f
+            var worstCpX = physics.x
+            var worstCpZ = physics.z
 
-        for (cIdx in 0 until 6) {
-            val lhx = hullLocalX[cIdx]
-            val lhz = hullLocalZ[cIdx]
-            val wx = physics.x + fx * lhz + lx * lhx
-            val wz = physics.z + fz * lhz + lz * lhx
-            track.projectOnTrack(wx, wz, nearestIdx, projBuf)
-            val dCorner = projBuf[1]
-            val hwCorner = projBuf[2] - 0.08f
-            val pen = abs(dCorner) - hwCorner
-            if (pen > worstPen) {
-                val s = if (dCorner > 0f) 1f else -1f
-                worstPen = pen
-                worstNx = projBuf[3] * s
-                worstNz = projBuf[4] * s
-                worstCpX = wx - worstNx * pen
-                worstCpZ = wz - worstNz * pen
+            for (cIdx in 0 until 6) {
+                val lhx = hullLocalX[cIdx]
+                val lhz = hullLocalZ[cIdx]
+                val wx = physics.x + fx * lhz + lx * lhx
+                val wz = physics.z + fz * lhz + lz * lhx
+                track.projectOnTrack(wx, wz, nearestIdx, projBuf, searchRadius = 3)
+                val dCorner = projBuf[1]
+                val hwCorner = projBuf[2] - 0.08f
+                val pen = abs(dCorner) - hwCorner
+                if (pen > worstPen) {
+                    val s = if (dCorner > 0f) 1f else -1f
+                    worstPen = pen
+                    worstNx = projBuf[3] * s
+                    worstNz = projBuf[4] * s
+                    worstCpX = wx - worstNx * pen
+                    worstCpZ = wz - worstNz * pen
+                }
             }
-        }
 
-        if (worstPen > 0f) {
-            physics.resolveBarrierContact(worstNx, worstNz, worstPen, worstCpX, worstCpZ, dt)
+            if (worstPen > 0f) {
+                physics.resolveBarrierContact(worstNx, worstNz, worstPen, worstCpX, worstCpZ, dt)
+            }
         }
 
         lapTime += dt

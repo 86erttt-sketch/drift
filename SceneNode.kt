@@ -17,6 +17,7 @@ class IndexedMesh(vertices: FloatArray, indices: IntArray) {
     val centerX: Float
     val centerY: Float
     val centerZ: Float
+    val boundRadius: Float
 
     init {
         var mnX = Float.POSITIVE_INFINITY
@@ -39,8 +40,13 @@ class IndexedMesh(vertices: FloatArray, indices: IntArray) {
             centerX = 0.5f * (mnX + mxX)
             centerY = 0.5f * (mnY + mxY)
             centerZ = 0.5f * (mnZ + mxZ)
+            val hx = 0.5f * (mxX - mnX)
+            val hy = 0.5f * (mxY - mnY)
+            val hz = 0.5f * (mxZ - mnZ)
+            boundRadius = kotlin.math.sqrt(hx * hx + hy * hy + hz * hz)
         } else {
             centerX = 0f; centerY = 0f; centerZ = 0f
+            boundRadius = 0f
         }
         val vaoArr = IntArray(1)
         GLES30.glGenVertexArrays(1, vaoArr, 0)
@@ -174,6 +180,15 @@ class SceneNode(val name: String) {
     var visible: Boolean = true
     var emissiveBoost: Float = 0f
     val emissiveBoostColor = floatArrayOf(0f, 0f, 0f)
+    // Кэшированный множитель свечения для оптики (без аллокаций String.uppercase() каждый кадр)
+    val emissiveLensScale: Float = run {
+        val u = name.uppercase()
+        when {
+            u.contains("GLASSLIGHT") || u.contains("HEADLIGHT_LENS") -> 0.14f
+            u.contains("PLATE_LAMP") -> 0.38f
+            else -> 1.0f
+        }
+    }
 
     private val localMatrix = FloatArray(16)
     val worldMatrix = FloatArray(16)

@@ -31,7 +31,8 @@ enum class WorldMaterialType(val id: Int) {
     PROP_ATLAS(18),
     FOLIAGE(19),
     CURVE_CHEVRON(20),
-    ROAD_MARKING(21)
+    ROAD_MARKING(21),
+    MOUNTAIN_ROCK(22)
 }
 
 class WorldPointLight(
@@ -913,7 +914,7 @@ object CityBuilder {
         return CityWorld(chunks, groundMesh, streetLamps, neonLights)
     }
 
-    private fun addRoadSignFace(
+    internal fun addRoadSignFace(
         builder: WorldBatchBuilder,
         cx: Float, cy: Float, cz: Float,
         rightX: Float, rightZ: Float,

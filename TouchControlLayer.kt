@@ -22,6 +22,7 @@ enum class ControlAction(val isSteeringGroup: Boolean, val isPedalGroup: Boolean
     GARAGE_OPEN(false, false, false),
     GARAGE_PREV(false, false, false),
     GARAGE_NEXT(false, false, false),
+    GARAGE_MAP(false, false, false),
     GARAGE_DRIVE(false, false, false)
 }
 

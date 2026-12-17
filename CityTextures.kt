@@ -76,6 +76,7 @@ class CityTextures(
     val foliageAlbedo: Int
     val curveChevronAlbedo: Int
     val roadMarkingAlbedo: Int
+    val mountainRockAlbedo: Int
 
     val neonSignAtlas: Int
     val gantrySignAtlas: Int
@@ -84,6 +85,7 @@ class CityTextures(
     val carShadowTex: Int
     val carEnvCube: Int
     val carEnvMaxMip: Float
+    val tougeEnvCube: Int
 
     private val ownedIds = ArrayList<Int>(32)
     private var scratchPixels = IntArray(0)
@@ -189,6 +191,7 @@ class CityTextures(
         foliageAlbedo = up(buildFoliageTexture(256))
         curveChevronAlbedo = up(buildCurveChevronTexture(256))
         roadMarkingAlbedo = up(buildRoadMarkingTexture(256))
+        mountainRockAlbedo = up(buildMountainRockTexture(concSz))
 
         neonSignAtlas = up(buildNeonSignAtlas(signSz), repeat = false)
         gantrySignAtlas = up(buildGantrySignAtlas(signSz), repeat = false)
@@ -208,6 +211,13 @@ class CityTextures(
             ownedIds.add(envId)
         }
         carEnvCube = envId
+
+        val (tougeMips, _) = buildTougeMountainEnvCubemapMipChain(envCubeSz)
+        val tougeId = tex.uploadCubemapMipChain(tougeMips, recycleAfter = true)
+        if (tougeId != 0 && tougeId != tex.fallbackCubeTexId) {
+            ownedIds.add(tougeId)
+        }
+        tougeEnvCube = tougeId
     }
 
     fun release() {
@@ -1675,6 +1685,32 @@ class CityTextures(
         return bmp
     }
 
+    /** Текстура влажных базальтовых/гранитных скал японского горного перевала с трещинами и мхом. */
+    private fun buildMountainRockTexture(sz: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        val pixels = obtainScratch(sz * sz)
+        val rnd = Random(907)
+        for (y in 0 until sz) {
+            val v = y.toFloat() / sz
+            for (x in 0 until sz) {
+                val u = x.toFloat() / sz
+                val strata = tileableNoise(u, v * 2.2f, 4, 8, 911)
+                val crag = tileableNoise(u, v, 10, 10, 929)
+                val grain = tileableNoise(u, v, 28, 28, 947)
+                val fissure = abs(tileableNoise(u * 1.4f, v, 6, 12, 967) - 0.5f)
+                val crackMask = (1f - (fissure / 0.14f).coerceIn(0f, 1f)) * 0.45f
+                val rockVal = (0.20f + strata * 0.34f + crag * 0.28f + grain * 0.18f - crackMask + (rnd.nextFloat() - 0.5f) * 0.04f).coerceIn(0.05f, 0.72f)
+                val moss = ((tileableNoise(u, v, 6, 6, 983) - 0.58f) * 2.6f).coerceIn(0f, 0.45f)
+                val r = ((rockVal * 0.84f * (1f - moss * 0.42f)) * 255f).toInt().coerceIn(0, 255)
+                val g = ((rockVal * 0.90f * (1f + moss * 0.22f)) * 255f).toInt().coerceIn(0, 255)
+                val b = ((rockVal * 0.98f * (1f - moss * 0.30f)) * 255f).toInt().coerceIn(0, 255)
+                pixels[y * sz + x] = Color.argb(255, r, g, b)
+            }
+        }
+        bmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
+        return bmp
+    }
+
     /** Потёртая жёлто-чёрная диагональная разметка крутых поворотов (как в видеореференсах!). */
     private fun buildCurveChevronTexture(sz: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
@@ -2110,6 +2146,97 @@ class CityTextures(
             }
         }
 
+        return convolveEnvCubemapMipChain(baseFaces, baseSz, hdrRange)
+    }
+
+    /**
+     * Кубическая HDR-карта отражений для горного перевала HAKONE TOUGE PASS:
+     * тёплое золотисто-оранжевое зарево у горизонта, холодный сине-серый сумеречный туман,
+     * тёмные силуэты кедровых лесов и мягкие янтарные блики горных фонарей на кузове авто.
+     */
+    private fun buildTougeMountainEnvCubemapMipChain(baseSz: Int): Pair<List<Array<Bitmap>>, Float> {
+        val hdrRange = 4.0f
+        val baseFaces = Array(6) { FloatArray(baseSz * baseSz * 3) }
+        val dirBuf = FloatArray(3)
+        val sunDirX = -0.58f
+        val sunDirZ = 0.81f
+
+        for (face in 0 until 6) {
+            val dst = baseFaces[face]
+            var p = 0
+            for (py in 0 until baseSz) {
+                val v = (py + 0.5f) / baseSz * 2f - 1f
+                for (px in 0 until baseSz) {
+                    val u = (px + 0.5f) / baseSz * 2f - 1f
+                    faceUvToDir(face, u, v, dirBuf)
+                    val nx = dirBuf[0]; val ny = dirBuf[1]; val nz = dirBuf[2]
+
+                    var r: Float
+                    var g: Float
+                    var b: Float
+
+                    if (ny >= 0f) {
+                        // Холодное сумеречное небо перевала (без звёзд) + тёплое закатное золото у горизонта
+                        val skyT = ny.toDouble().pow(0.45).toFloat()
+                        r = 0.055f + (0.008f - 0.055f) * skyT
+                        g = 0.115f + (0.020f - 0.115f) * skyT
+                        b = 0.175f + (0.042f - 0.175f) * skyT
+
+                        val sunAlign = ((nx * sunDirX + nz * sunDirZ) * 0.5f + 0.5f).coerceIn(0f, 1f)
+                        val warmBand = exp(-ny * 7.2f) * (0.28f + 0.72f * sunAlign * sunAlign)
+                        r += 0.56f * warmBand
+                        g += 0.25f * warmBand
+                        b += 0.07f * warmBand
+
+                        // Силуэты горных хребтов и верхушек кедров по бокам от дороги
+                        val az = atan2(nx.toDouble(), nz.toDouble()).toFloat()
+                        val ridgeH = 0.07f + 0.12f * (0.5f + 0.35f * sin(az * 4f + 0.8f) + 0.15f * cos(az * 11f)) * (0.35f + 0.65f * abs(nx))
+                        if (ny < ridgeH) {
+                            val mistT = (ny / max(ridgeH, 0.01f)).coerceIn(0f, 1f)
+                            r = 0.012f + 0.025f * mistT
+                            g = 0.026f + 0.048f * mistT
+                            b = 0.042f + 0.068f * mistT
+                        }
+
+                        // Тёплые янтарные блики горных дорожных фонарей вдоль полотна (формируют живые блики на лаке!)
+                        val sideBand = exp(-((abs(nx) - 0.42f) / 0.20f).let { it * it })
+                        val elevBand = exp(-((ny - 0.36f) / 0.20f).let { it * it })
+                        val zWave = 0.35f + 0.65f * max(0f, cos(nz * 5.0f))
+                        val lampRibbon = sideBand * elevBand * zWave
+                        r += 1.45f * lampRibbon
+                        g += 0.82f * lampRibbon
+                        b += 0.30f * lampRibbon
+                    } else {
+                        // Тёмный мокрый горный асфальт и сине-серый туман у обочины
+                        val downT = (-ny).coerceIn(0f, 1f)
+                        val horizMist = exp(-downT * 7.5f)
+                        r = 0.006f + 0.032f * horizMist
+                        g = 0.011f + 0.056f * horizMist
+                        b = 0.018f + 0.082f * horizMist
+
+                        val wetSide = exp(-((abs(nx) - 0.42f) / 0.24f).let { it * it })
+                        val wetElev = exp(-((downT - 0.22f) / 0.22f).let { it * it })
+                        val roadAmber = wetSide * wetElev * (0.45f + 0.55f * cos(nz * 4.5f)) * 0.22f
+                        r += 1.05f * roadAmber
+                        g += 0.58f * roadAmber
+                        b += 0.22f * roadAmber
+                    }
+
+                    dst[p++] = r
+                    dst[p++] = g
+                    dst[p++] = b
+                }
+            }
+        }
+        return convolveEnvCubemapMipChain(baseFaces, baseSz, hdrRange)
+    }
+
+    private fun convolveEnvCubemapMipChain(
+        baseFaces: Array<FloatArray>,
+        baseSz: Int,
+        hdrRange: Float
+    ): Pair<List<Array<Bitmap>>, Float> {
+        val dirBuf = FloatArray(3)
         // Считаем число mip-уровней до 1x1 (полная mip-цепочка OpenGL ES 3.0)
         val mipSizes = ArrayList<Int>(9)
         var s = baseSz

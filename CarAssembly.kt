@@ -45,6 +45,30 @@ class CarAssembly private constructor(
 ) {
     val wheelMounts: List<WheelMountSpec> = wheelRigs.map { it.mountSpec }
 
+    /**
+     * Оптимизированный список мешей для карты теней: исключает скрытые внутри кузова детали салона,
+     * двигателя и плоские наклейки/эмблемы (на Supra это -80 тыс. скрытых треугольников в shadow pass без изменения тени!).
+     */
+    val shadowCasterList: List<DrawItem> = opaqueDrawList.filter { item ->
+        val nLower = item.node.name.lowercase()
+        val mLower = item.part.material.name.lowercase()
+        val isHiddenInternal =
+            mLower == "inerior" ||
+                mLower.startsWith("interior") ||
+                mLower == "engine" ||
+                mLower.startsWith("enginea") ||
+                mLower == "badges" ||
+                mLower == "badged" ||
+                mLower == "rimb" ||
+                mLower.contains("calliperscalliperba") ||
+                nLower.contains("interior") ||
+                nLower.contains("shifter") ||
+                nLower.contains("steer") ||
+                nLower.contains("seat") ||
+                nLower.contains("plate_lamp")
+        !isHiddenInternal
+    }.ifEmpty { opaqueDrawList }
+
     fun syncFromPhysics(
         vehicle: VehiclePhysics,
         braking: Boolean,
@@ -141,13 +165,7 @@ class CarAssembly private constructor(
         group.emissiveBoostColor[2] = b
         for (i in 0 until group.children.size) {
             val ch = group.children[i]
-            val upper = ch.name.uppercase()
-            val lensScale = when {
-                upper.contains("GLASSLIGHT") || upper.contains("HEADLIGHT_LENS") -> 0.14f
-                upper.contains("PLATE_LAMP") -> 0.38f
-                else -> 1.0f
-            }
-            ch.emissiveBoost = boost * lensScale
+            ch.emissiveBoost = boost * ch.emissiveLensScale
             ch.emissiveBoostColor[0] = r
             ch.emissiveBoostColor[1] = g
             ch.emissiveBoostColor[2] = b

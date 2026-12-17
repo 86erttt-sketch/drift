@@ -48,6 +48,7 @@ class OrbitalCamera {
 
     private var chaseHeading: Float = 0f
     private var chaseLatOffset: Float = 0f
+    private var smoothChaseY: Float = 0f
     private var initialized: Boolean = false
     @Volatile private var baseChaseDist: Float = 6.55f
     @Volatile private var garageBaseDist: Float = 5.45f
@@ -242,6 +243,7 @@ class OrbitalCamera {
     fun update(dt: Float, elapsed: Float, car: Car, track: Track, quality: QualityLevel) {
         if (!initialized) {
             chaseHeading = car.h
+            smoothChaseY = car.y
             initialized = true
         }
 
@@ -267,12 +269,20 @@ class OrbitalCamera {
             val clx = cfz
             val clz = -cfx
 
+            if (kotlin.math.abs(car.y - smoothChaseY) > 4.0f) {
+                smoothChaseY = car.y
+            } else {
+                smoothChaseY += (car.y - smoothChaseY) * min(1f, dt * 10.0f)
+            }
+            val camBaseY = if (track.hasElevation) smoothChaseY else 0f
+            val slopeLookBias = if (track.hasElevation) (-car.physics.pitch * 4.5f).coerceIn(-0.45f, 0.45f) else 0f
+
             val camDist = baseChaseDist + speedNorm * 0.65f
             eyeX = car.x - cfx * camDist + clx * chaseLatOffset
-            eyeY = 2.15f - speedNorm * 0.14f + speedShake
+            eyeY = camBaseY + 2.15f - speedNorm * 0.14f + speedShake
             eyeZ = car.z - cfz * camDist + clz * chaseLatOffset
             lookX = car.x + cfx * 5.8f
-            lookY = 0.96f + speedShake * 0.5f
+            lookY = camBaseY + 0.96f + slopeLookBias + speedShake * 0.5f
             lookZ = car.z + cfz * 5.8f
             fovDeg = 56f + min(car.speed * 0.28f, 18f)
         } else if (mode == CameraMode.FIRST_PERSON) {
@@ -368,11 +378,12 @@ class OrbitalCamera {
 
             val dist = max(3.25f, smoothDist)
             var px = lookX + dirX * dist
-            var py = max(0.36f, lookY + dirY * dist)
+            var py = max(car.y + 0.36f, lookY + dirY * dist)
             var pz = lookZ + dirZ * dist
 
             track.projectOnTrack(px, pz, car.nearestIdx, projBuf)
             val segIdx = projBuf[0].toInt()
+            val segY = track.cy[segIdx]
             val latD = projBuf[1]
             val hw = projBuf[2]
             val nlx = projBuf[3]
@@ -384,8 +395,9 @@ class OrbitalCamera {
                 px -= nlx * signD * push
                 pz -= nlz * signD * push
             }
+            py = max(segY + 0.36f, py)
             if (track.isTunnel[segIdx]) {
-                py = min(py, 6.75f)
+                py = min(py, segY + 6.75f)
             }
 
             val vx = px - car.x
@@ -395,7 +407,7 @@ class OrbitalCamera {
             if (distToCar < 3.05f && distToCar > 0.01f) {
                 val sc = 3.05f / distToCar
                 px = car.x + vx * sc
-                py = max(0.38f, (car.y + 0.72f) + vy * sc)
+                py = max(segY + 0.38f, (car.y + 0.72f) + vy * sc)
                 pz = car.z + vz * sc
             }
 

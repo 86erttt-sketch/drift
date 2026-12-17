@@ -66,6 +66,10 @@ class PostProcessor {
     private val bloomHeights = IntArray(MAX_BLOOM_MIPS)
     private var allocatedBloomLevels = 0
 
+    private val invDepthOnly = intArrayOf(GLES30.GL_DEPTH_ATTACHMENT)
+    private val invColorOnly = intArrayOf(GLES30.GL_COLOR_ATTACHMENT0)
+    private val invColorDepth = intArrayOf(GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_DEPTH_ATTACHMENT)
+
     private var width = 0
     private var height = 0
     private var currentNeedBloom = false
@@ -516,6 +520,7 @@ void main() {
 
     fun beginScene() {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sceneFbo)
+        GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 2, invColorDepth, 0)
         GLES30.glViewport(0, 0, width, height)
     }
 
@@ -534,10 +539,15 @@ void main() {
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glBindVertexArray(quadVao)
 
+        // TBDR (Adreno/Mali): отбрасываем 24-битный буфер глубины сцены, чтобы GPU не сбрасывал ~14 МБ глубины в DRAM каждый кадр
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sceneFbo)
+        GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, invDepthOnly, 0)
+
         val runBloom = bloomEnabled && bloomStrength > 0.001f && allocatedBloomLevels >= 2 && bloomTexs[0] != 0
         if (runBloom) {
             // 1. Prefilter + 4-tap bilinear box + Karis-average downsample -> mip 0
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFbos[0])
+            GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, invColorOnly, 0)
             GLES30.glViewport(0, 0, bloomWidths[0], bloomHeights[0])
             GLES30.glUseProgram(brightDownProg)
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -556,6 +566,7 @@ void main() {
             GLES30.glUniform1i(uDownTex, 0)
             for (i in 1 until allocatedBloomLevels) {
                 GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFbos[i])
+                GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, invColorOnly, 0)
                 GLES30.glViewport(0, 0, bloomWidths[i], bloomHeights[i])
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexs[i - 1])
                 GLES30.glUniform2f(uDownSrcTexel, 1f / max(1, bloomWidths[i - 1]), 1f / max(1, bloomHeights[i - 1]))

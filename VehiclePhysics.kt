@@ -835,6 +835,7 @@ class VehiclePhysics(
     }
 
     private val newComps = FloatArray(4)
+    private val wheelGroundY = FloatArray(4)
     private val prevOmegas = FloatArray(4)
     private val tireOut = FloatArray(2)
 
@@ -870,15 +871,15 @@ class VehiclePhysics(
         }
     }
 
-    fun resetAt(startX: Float, startZ: Float, startYaw: Float) {
+    fun resetAt(startX: Float, startZ: Float, startYaw: Float, startY: Float = 0f, startPitch: Float = 0f) {
         x = startX
-        y = 0f
+        y = startY
         z = startZ
         vx = 0f
         vy = 0f
         vz = 0f
         yaw = startYaw
-        pitch = 0f
+        pitch = startPitch
         roll = 0f
         yawRate = 0f
         pitchRate = 0f
@@ -1235,10 +1236,17 @@ class VehiclePhysics(
             val wx = x + fx * cfg.mountZ + lx * cfg.mountX
             val wz = z + fz * cfg.mountZ + lz * cfg.mountX
             val groundY = surfaceHeightAt(wx, wz)
+            wheelGroundY[i] = groundY
             val mountWorldY = y + (cfg.mountX * sinRoll + cfg.mountY * cosRoll) * cosPitch - relZ * sinPitch
             val hubRideDelta = (mountWorldY - cfg.mountY) - groundY
             newComps[i] = (staticCompression - hubRideDelta).coerceIn(0f, cfg.maxTravel)
         }
+        val centerGroundY = 0.25f * (wheelGroundY[0] + wheelGroundY[1] + wheelGroundY[2] + wheelGroundY[3])
+        val frontGroundY = 0.5f * (wheelGroundY[0] + wheelGroundY[1])
+        val rearGroundY = 0.5f * (wheelGroundY[2] + wheelGroundY[3])
+        val roadPitch = if (abs(frontGroundY - rearGroundY) > 0.0005f) {
+            -atan2(frontGroundY - rearGroundY, max(activeProfile.wheelbaseM, 1.5f))
+        } else 0f
 
         var totalVerticalForce = -mass * gravity
         var torquePitch = 0f
@@ -1509,16 +1517,19 @@ class VehiclePhysics(
 
         // === 9. АЭРОДИНАМИКА, ПЕРЕНОС ВЕСА И ИНТЕГРИРОВАНИЕ 6-DOF ===
         sumForceCarZ += -p.aeroDragCoeff * vf * abs(vf) - p.rollingDragCoeff * vf
+        if (abs(roadPitch) > 0.002f) {
+            sumForceCarZ += mass * gravity * sin(roadPitch)
+        }
         sumForceCarX += -0.30f * vl * abs(vl)
 
         torquePitch += -cgHeight * sumForceCarZ - pitchRate * 720f
         torqueRoll += cgHeight * sumForceCarX - rollRate * 280f
 
         vy += (totalVerticalForce / mass) * dt
-        y = (y + vy * dt).coerceIn(-0.055f, 0.12f)
+        y = (y + vy * dt).coerceIn(centerGroundY - 0.055f, centerGroundY + 0.24f)
 
         pitchRate += (torquePitch / inertiaPitch) * dt
-        pitch = (pitch + pitchRate * dt).coerceIn(-0.072f, 0.085f)
+        pitch = (pitch + pitchRate * dt).coerceIn(roadPitch - 0.072f, roadPitch + 0.085f)
 
         rollRate += (torqueRoll / inertiaRoll) * dt
         roll = (roll + rollRate * dt).coerceIn(-0.12f, 0.12f)
@@ -1551,7 +1562,7 @@ class VehiclePhysics(
         if (maxUnderbodyPen > 0f) {
             y += maxUnderbodyPen
             if (vy < 0f) vy = 0f
-            pitch = pitch.coerceIn(-0.068f, 0.080f)
+            pitch = pitch.coerceIn(roadPitch - 0.068f, roadPitch + 0.080f)
             roll = roll.coerceIn(-0.11f, 0.11f)
         }
 
@@ -1637,7 +1648,7 @@ class VehiclePhysics(
             collisionImpulse = contactEnergy.coerceIn(0.85f, 26f)
             collisionScrape = vt
             collisionContactX = cpX
-            collisionContactY = (0.34f + y + min(0.28f, vn * 0.02f)).coerceIn(0.24f, 0.72f)
+            collisionContactY = y + (0.34f + min(0.28f, vn * 0.02f)).coerceIn(0.24f, 0.72f)
             collisionContactZ = cpZ
             collisionNormalX = -outwardNx
             collisionNormalZ = -outwardNz

@@ -16,6 +16,7 @@ class ExhaustFlameEffect {
     private var uCarModel = 0
     private var uIntensity = 0
     private var uLength = 0
+    private var uRadiusScale = 0
     private var uTipLocal = 0
     private var uTime = 0
     private var uHdr = 0
@@ -49,15 +50,31 @@ class ExhaustFlameEffect {
     private var tipLocalX = 0.409f
     private var tipLocalY = 0.303f
     private var tipLocalZ = -2.223f
+    private var tipLocalXs = floatArrayOf(0.409f)
+    private var flameRadiusScale = 1.0f
 
     fun setExhaustTip(x: Float, y: Float, z: Float) {
         tipLocalX = x; tipLocalY = y; tipLocalZ = z
+        tipLocalXs = floatArrayOf(x)
+        flameRadiusScale = 1.0f
+    }
+
+    fun setExhaustTips(xs: FloatArray, y: Float, z: Float, radiusScale: Float = 1.0f) {
+        val validXs = if (xs.isNotEmpty()) xs.copyOf() else floatArrayOf(0f)
+        tipLocalXs = validXs
+        var sumX = 0f
+        for (v in validXs) sumX += v
+        tipLocalX = sumX / validXs.size
+        tipLocalY = y
+        tipLocalZ = z
+        flameRadiusScale = radiusScale
     }
 
     private val vs = """#version 300 es
 uniform mat4 uVP;
 uniform mat4 uCarModel;
 uniform float uLength;
+uniform float uRadiusScale;
 uniform float uTime;
 uniform vec3 uTipLocal;
 layout(location = 0) in vec3 aLocalPos;
@@ -65,10 +82,10 @@ layout(location = 1) in vec2 aUv;
 out vec2 vUv;
 void main() {
     vUv = aUv;
-    float flutter = sin(uTime * 85.0 + aLocalPos.z * 14.0) * 0.018 * aLocalPos.z;
+    float flutter = sin(uTime * 85.0 + aLocalPos.z * 14.0) * 0.018 * uRadiusScale * aLocalPos.z;
     vec3 p = vec3(
-        uTipLocal.x + aLocalPos.x + flutter,
-        uTipLocal.y + aLocalPos.y + flutter * 0.6,
+        uTipLocal.x + aLocalPos.x * uRadiusScale + flutter,
+        uTipLocal.y + aLocalPos.y * uRadiusScale + flutter * 0.6,
         uTipLocal.z - aLocalPos.z * uLength
     );
     gl_Position = uVP * (uCarModel * vec4(p, 1.0));
@@ -133,6 +150,7 @@ void main() {
         uCarModel = GLES30.glGetUniformLocation(prog, "uCarModel")
         uIntensity = GLES30.glGetUniformLocation(prog, "uIntensity")
         uLength = GLES30.glGetUniformLocation(prog, "uLength")
+        uRadiusScale = GLES30.glGetUniformLocation(prog, "uRadiusScale")
         uTipLocal = GLES30.glGetUniformLocation(prog, "uTipLocal")
         uTime = GLES30.glGetUniformLocation(prog, "uTime")
         uHdr = GLES30.glGetUniformLocation(prog, "uHdr")
@@ -291,14 +309,20 @@ void main() {
         GLES30.glUseProgram(prog)
         GLES30.glUniformMatrix4fv(uVP, 1, false, vp, 0)
         GLES30.glUniformMatrix4fv(uCarModel, 1, false, carWorldMatrix, 0)
+        val baseLen = activeFlashLen * (0.65f + 0.45f * flameIntensity)
         GLES30.glUniform1f(uIntensity, flameIntensity)
-        GLES30.glUniform1f(uLength, activeFlashLen * (0.65f + 0.45f * flameIntensity))
-        GLES30.glUniform1f(uTime, elapsed)
-        GLES30.glUniform3f(uTipLocal, tipLocalX, tipLocalY, tipLocalZ)
+        GLES30.glUniform1f(uRadiusScale, flameRadiusScale)
         GLES30.glUniform1f(uHdr, if (hdrOutput) 1f else 0f)
 
         GLES30.glBindVertexArray(vao)
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 18)
+        val tips = tipLocalXs
+        for (i in 0 until tips.size) {
+            val lenScale = if (tips.size > 1) (0.94f + 0.08f * (i and 1)) else 1.0f
+            GLES30.glUniform1f(uLength, baseLen * lenScale)
+            GLES30.glUniform1f(uTime, elapsed + i * 0.37f)
+            GLES30.glUniform3f(uTipLocal, tips[i], tipLocalY, tipLocalZ)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 18)
+        }
         GLES30.glBindVertexArray(0)
 
         GLES30.glDepthMask(true)

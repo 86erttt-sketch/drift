@@ -38,11 +38,15 @@ class MainActivity : Activity() {
     private lateinit var garageNextBtn: TextView
     private lateinit var garageBottomBox: LinearLayout
     private lateinit var garageIndexView: TextView
+    private lateinit var garageMapBtn: TextView
     private lateinit var garageDriveBtn: TextView
 
     private val handler = Handler(Looper.getMainLooper())
     private var lastUiMode: GameMode? = null
     private var lastUiCarId: CarId? = null
+    private var lastUiMapId: MapId? = null
+    private var lastUiCamMode: CameraMode? = null
+    private var lastHudText: String? = null
 
     private val hudUpdater = object : Runnable {
         override fun run() {
@@ -50,19 +54,32 @@ class MainActivity : Activity() {
             if (gMode != lastUiMode) {
                 applyModeUi(gMode)
                 lastUiMode = gMode
+                lastUiCamMode = null
             }
             val spec = renderer.selectedCar
             if (spec.id != lastUiCarId) {
                 updateGarageCard(spec)
                 lastUiCarId = spec.id
             }
-            hudView.text = renderer.hud
+            val mapId = renderer.selectedMap
+            if (mapId != lastUiMapId) {
+                updateGarageMapButton(mapId)
+                lastUiMapId = mapId
+            }
+            val curHud = renderer.hud
+            if (curHud != lastHudText) {
+                hudView.text = curHud
+                lastHudText = curHud
+            }
             if (gMode == GameMode.DRIVING) {
                 val cMode = renderer.orbitalCamera.mode
-                camBtn.text = if (cMode == CameraMode.CHASE) "CAM" else cMode.label
-                drvBtn.visibility = if (cMode == CameraMode.CHASE) View.GONE else View.VISIBLE
+                if (cMode != lastUiCamMode) {
+                    camBtn.text = if (cMode == CameraMode.CHASE) "CAM" else cMode.label
+                    drvBtn.visibility = if (cMode == CameraMode.CHASE) View.GONE else View.VISIBLE
+                    lastUiCamMode = cMode
+                }
             }
-            handler.postDelayed(this, 80)
+            handler.postDelayed(this, 100)
         }
     }
 
@@ -122,6 +139,11 @@ class MainActivity : Activity() {
                     val spec = renderer.selectNextCar()
                     updateGarageCard(spec)
                     lastUiCarId = spec.id
+                }
+                ControlAction.GARAGE_MAP -> {
+                    val nextMap = renderer.cycleMap()
+                    updateGarageMapButton(nextMap)
+                    lastUiMapId = nextMap
                 }
                 ControlAction.GARAGE_DRIVE -> {
                     touchRoot.resetAll()
@@ -325,10 +347,20 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setShadowLayer(4f, 1f, 1f, Color.BLACK)
         }
+        garageMapBtn = makeBtn(
+            "ТРАССА: ГОРОД",
+            224,
+            40,
+            Color.argb(195, 26, 48, 72),
+            ControlAction.GARAGE_MAP,
+            strokeColor = Color.argb(175, 130, 195, 245),
+            alphaVal = 0.92f,
+            txtSize = 12.5f
+        )
         garageDriveBtn = makeBtn(
             "ВЫЕХАТЬ",
-            190,
-            52,
+            224,
+            50,
             Color.argb(215, 28, 138, 82),
             ControlAction.GARAGE_DRIVE,
             strokeColor = Color.argb(190, 150, 255, 195),
@@ -340,6 +372,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             addView(garageIndexView)
+            addView(garageMapBtn)
             addView(garageDriveBtn)
         }
         touchRoot.addView(
@@ -352,9 +385,11 @@ class MainActivity : Activity() {
         )
 
         updateGarageCard(renderer.selectedCar)
+        updateGarageMapButton(renderer.selectedMap)
         applyModeUi(renderer.gameMode)
         lastUiMode = renderer.gameMode
         lastUiCarId = renderer.selectedCar.id
+        lastUiMapId = renderer.selectedMap
 
         setContentView(touchRoot)
     }
@@ -381,6 +416,10 @@ class MainActivity : Activity() {
         garageSpecView.text = "${spec.engineSpec} • ${spec.driveLabel}"
         garageStatsView.text = "${spec.powerHp} л.с.  |  ${spec.torqueNm} Нм  |  ${spec.weightKg} кг"
         garageIndexView.text = "АВТО ${spec.id.index + 1} / ${CarCatalog.ALL.size}"
+    }
+
+    private fun updateGarageMapButton(mapId: MapId) {
+        garageMapBtn.text = "ТРАССА: ${mapId.shortLabel} ▸"
     }
 
     private fun hideSystemUI() {
