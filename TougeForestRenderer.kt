@@ -278,14 +278,13 @@ void main() {
 
     vec3 n = normalize(vNrm);
     if (!gl_FrontFacing) n = -n;
-    if (uHasNormal > 0.5 && uQualityTier >= 1 && camDist < 120.0) {
+    // Нормаль-маппинг (с dFdx/dFdy) только на ближних 3D-деревьях (< 48м) — экономит огромный объём ALU и памяти!
+    if (uHasNormal > 0.5 && uIsBillboard < 0.5 && uQualityTier >= 2 && camDist < 48.0) {
         n = applyPineNormal(n, vWorld, vUv);
     }
 
-    // Линеаризация исходных текстур коры и хвои GLB + адаптация под глубокую сумеречную палитру перевала
     vec3 albLin = pow(max(tex.rgb, vec3(0.0)), vec3(2.2));
     if (uIsFoliage > 0.5) {
-        // Богатая натуральная хвоя японской горной сосны (сохраняет детализацию ветвей и иголок)
         albLin *= vec3(0.66, 0.88, 0.86) * vTint;
     } else {
         albLin *= vec3(0.90, 0.84, 0.80) * vTint;
@@ -293,7 +292,7 @@ void main() {
 
     float ao = 1.0;
     float rough = (uIsFoliage > 0.5) ? 0.82 : 0.88;
-    if (uHasMr > 0.5) {
+    if (uHasMr > 0.5 && uIsBillboard < 0.5 && camDist < 50.0) {
         vec3 mr = texture(uMrTex, vUv).rgb;
         ao = mix(0.62, 1.0, mr.r);
         rough = clamp(mr.g * 0.95, 0.48, 0.96);
@@ -316,25 +315,30 @@ void main() {
         + vec3(0.95, 0.52, 0.22) * (sunWrap * (0.10 + 0.12 * vHeightFrac) * openSky * shadowFac)
         + vec3(0.56, 0.76, 0.94) * (skyWrap * 0.14 * openSky * shadowFac);
 
-    // Ближайшие дорожные янтарные фонари подсвечивают стволы и ветви вдоль дороги
-    for (int i = 0; i < 8; i++) {
-        if (i >= uLampCount) break;
-        vec3 toL = uLamps[i] - vWorld;
-        float d2 = dot(toL, toL);
-        if (d2 >= 2304.0) continue;
-        float dist = sqrt(max(d2, 0.01));
-        float fade = smoothstep(48.0, 8.0, dist);
-        vec3 lDir = toL / dist;
-        float att = fade / (1.0 + d2 * 0.015);
-        float ndl = foliage ? (0.35 + 0.65 * abs(dot(n, lDir))) : max(dot(n, lDir), 0.0);
-        light += uLampCols[i] * ndl * att * 1.55;
+    // Дорожные фонари (до 4 ближайших и только до 95м — экономит цикл на сотнях дальних билбордов!)
+    if (camDist < 95.0) {
+        int maxLamps = min(uLampCount, 4);
+        for (int i = 0; i < 4; i++) {
+            if (i >= maxLamps) break;
+            vec3 toL = uLamps[i] - vWorld;
+            float d2 = dot(toL, toL);
+            if (d2 >= 2304.0) continue;
+            float dist = sqrt(max(d2, 0.01));
+            float fade = smoothstep(48.0, 8.0, dist);
+            vec3 lDir = toL / dist;
+            float att = fade / (1.0 + d2 * 0.015);
+            float ndl = foliage ? (0.35 + 0.65 * abs(dot(n, lDir))) : max(dot(n, lDir), 0.0);
+            light += uLampCols[i] * ndl * att * 1.55;
+        }
     }
 
-    // Свет фар автомобиля реально выхватывает хвою и стволы при дрифте в шпильках!
-    float hRaw = pineHeadlight(vWorld, n, uHeadL, uHeadDir, uHeadLeft, foliage)
-               + pineHeadlight(vWorld, n, uHeadR, uHeadDir, uHeadLeft, foliage);
-    float hSum = hRaw / (1.0 + hRaw * 0.22);
-    light += vec3(0.95, 0.98, 1.0) * (hSum * 2.35);
+    // Свет фар автомобиля только до 68м (ранний выход спасает GPU на дальнем лесе!)
+    if (camDist < 68.0) {
+        float hRaw = pineHeadlight(vWorld, n, uHeadL, uHeadDir, uHeadLeft, foliage)
+                   + pineHeadlight(vWorld, n, uHeadR, uHeadDir, uHeadLeft, foliage);
+        float hSum = hRaw / (1.0 + hRaw * 0.22);
+        light += vec3(0.95, 0.98, 1.0) * (hSum * 2.35);
+    }
 
     // Лёгкий влажный блеск хвои и мокрой коры после дождя (без пластикового пересвета)
     vec3 hSky = normalize(SUN_DIR + viewDir);
@@ -913,50 +917,46 @@ void main() {
                     }
                 }
 
-                // Ярус 2: Густой средне-горный лес по склонам (2 попытки: medium + big + large)
-                for (a in 0 until 2) {
-                    if (rnd.nextFloat() < 0.84f) {
-                        val r = rnd.nextFloat()
-                        val szClass = when {
-                            r < 0.22f -> CLASS_MEDIUM
-                            r < 0.62f -> CLASS_BIG
-                            else -> CLASS_LARGE
-                        }
-                        tryPlaceOnSide(
-                            segIdx = i, side = side,
-                            latMin = 16.5f, latMax = 42.0f, alongSpread = 3.6f,
-                            szClass = szClass,
-                            scaleMin = if (szClass == CLASS_LARGE) 0.78f else 0.88f,
-                            scaleMax = if (szClass == CLASS_LARGE) 1.18f else 1.30f,
-                            minSpacing = 4.7f,
-                            roadClearance = 6.2f
-                        )
+                // Ярус 2: Густой средне-горный лес по склонам (оптимизирован против лишнего overdraw в глубине)
+                if (rnd.nextFloat() < 0.86f) {
+                    val r = rnd.nextFloat()
+                    val szClass = when {
+                        r < 0.25f -> CLASS_MEDIUM
+                        r < 0.65f -> CLASS_BIG
+                        else -> CLASS_LARGE
                     }
-                }
-
-                // Ярус 3: Глубокий склон и лесистая долина (2 попытки: big + large сосны до 82 м)
-                for (a in 0 until 2) {
-                    if (rnd.nextFloat() < 0.74f) {
-                        val isLarge = rnd.nextFloat() < 0.58f
-                        tryPlaceOnSide(
-                            segIdx = i, side = side,
-                            latMin = 38.0f, latMax = 82.0f, alongSpread = 4.5f,
-                            szClass = if (isLarge) CLASS_LARGE else CLASS_BIG,
-                            scaleMin = 0.86f, scaleMax = 1.28f,
-                            minSpacing = 6.8f,
-                            roadClearance = 8.0f
-                        )
-                    }
-                }
-
-                // Ярус 4: Дальняя линия леса на склонах гор (рендерится лёгкими Billboard_LOD3, 78..132 м)
-                if (i % 2 == 0 && rnd.nextFloat() < 0.78f) {
                     tryPlaceOnSide(
                         segIdx = i, side = side,
-                        latMin = 78.0f, latMax = 132.0f, alongSpread = 6.0f,
-                        szClass = if (rnd.nextFloat() < 0.72f) CLASS_LARGE else CLASS_BIG,
-                        scaleMin = 0.95f, scaleMax = 1.38f,
-                        minSpacing = 9.5f,
+                        latMin = 16.5f, latMax = 42.0f, alongSpread = 3.8f,
+                        szClass = szClass,
+                        scaleMin = if (szClass == CLASS_LARGE) 0.82f else 0.90f,
+                        scaleMax = if (szClass == CLASS_LARGE) 1.20f else 1.32f,
+                        minSpacing = 5.6f,
+                        roadClearance = 6.2f
+                    )
+                }
+
+                // Ярус 3: Глубокий склон и лесистая долина (крупные сосны в тумане до 82 м)
+                if (i % 2 == 0 && rnd.nextFloat() < 0.82f) {
+                    val isLarge = rnd.nextFloat() < 0.62f
+                    tryPlaceOnSide(
+                        segIdx = i, side = side,
+                        latMin = 38.0f, latMax = 82.0f, alongSpread = 5.0f,
+                        szClass = if (isLarge) CLASS_LARGE else CLASS_BIG,
+                        scaleMin = 0.90f, scaleMax = 1.32f,
+                        minSpacing = 8.4f,
+                        roadClearance = 8.0f
+                    )
+                }
+
+                // Ярус 4: Дальняя линия леса на склонах гор (лёгкие Billboard_LOD3, 78..126 м)
+                if (i % 3 == 0 && rnd.nextFloat() < 0.72f) {
+                    tryPlaceOnSide(
+                        segIdx = i, side = side,
+                        latMin = 78.0f, latMax = 126.0f, alongSpread = 6.5f,
+                        szClass = if (rnd.nextFloat() < 0.75f) CLASS_LARGE else CLASS_BIG,
+                        scaleMin = 1.00f, scaleMax = 1.40f,
+                        minSpacing = 11.5f,
                         roadClearance = 10.0f
                     )
                 }
@@ -977,18 +977,19 @@ void main() {
         val d1: Float
         val d2: Float
         val dMax: Float
+        // Сбалансированные дистанции LOD для стабильных 60 FPS без перегрева GPU на Android!
         when (quality) {
-            QualityLevel.LOW -> { d0 = 22f; d1 = 44f; d2 = 76f; dMax = 235f }
-            QualityLevel.MEDIUM -> { d0 = 28f; d1 = 58f; d2 = 98f; dMax = 310f }
-            QualityLevel.HIGH -> { d0 = 36f; d1 = 72f; d2 = 120f; dMax = 390f }
-            QualityLevel.ULTRA -> { d0 = 48f; d1 = 92f; d2 = 150f; dMax = 470f }
+            QualityLevel.LOW -> { d0 = 15f; d1 = 30f; d2 = 54f; dMax = 185f }
+            QualityLevel.MEDIUM -> { d0 = 19f; d1 = 38f; d2 = 68f; dMax = 235f }
+            QualityLevel.HIGH -> { d0 = 24f; d1 = 48f; d2 = 84f; dMax = 290f }
+            QualityLevel.ULTRA -> { d0 = 30f; d1 = 60f; d2 = 104f; dMax = 345f }
         }
         val d0Sq = d0 * d0
         val d1Sq = d1 * d1
         val d2Sq = d2 * d2
         val dMaxSq = dMax * dMax
-        val sapMaxSq = 110f * 110f
-        val smallMaxSq = 195f * 195f
+        val sapMaxSq = 76f * 76f
+        val smallMaxSq = 150f * 150f
 
         var visCount = 0
         for (i in 0 until placements.size) {
@@ -1005,12 +1006,17 @@ void main() {
             if (distSq > limitSq) continue
             if (!frustum.isSphereVisible(tr.x, tr.cullCenterY, tr.z, tr.cullRadius)) continue
 
-            // Строго один уровень LOD для каждого дерева (никогда не рисуются два LOD одновременно!)
+            // Строго один уровень LOD; гигантские Pine_large (>16м от дороги) стартуют с LOD1 (вдвое меньше полигонов!)
             val lod = when {
                 tr.sizeClass == CLASS_SAPLING -> when {
-                    distSq < d0Sq * 0.50f -> 0
-                    distSq < d1Sq * 0.55f -> 1
-                    distSq < d2Sq * 0.60f -> 2
+                    distSq < d0Sq * 0.40f -> 0
+                    distSq < d1Sq * 0.45f -> 1
+                    distSq < d2Sq * 0.50f -> 2
+                    else -> 3
+                }
+                tr.sizeClass == CLASS_LARGE -> when {
+                    distSq < d1Sq -> 1
+                    distSq < d2Sq -> 2
                     else -> 3
                 }
                 distSq < d0Sq -> 0
@@ -1045,19 +1051,23 @@ void main() {
         if (!loaded || shadowProg == 0 || variants.isEmpty()) return
         for (k in 0 until shadowBucketCounts.size) shadowBucketCounts[k] = 0
 
-        val rMax = extent + 14f
+        // Ограничиваем проход теней леса только ближайшими к дороге деревьями (макс. 28 деревьев) — экономит ~100k alpha-test треугольников!
+        val rMax = extent + 2f
         val rMaxSq = rMax * rMax
         var any = false
+        var totalCast = 0
 
         for (i in 0 until placements.size) {
+            if (totalCast >= 28) break
             val tr = placements[i]
-            if (tr.sizeClass == CLASS_SAPLING) continue
+            if (tr.sizeClass == CLASS_SAPLING || tr.sizeClass == CLASS_SMALL) continue
             val dx = tr.x - centerX
             val dz = tr.z - centerZ
             if (dx * dx + dz * dz > rMaxSq) continue
             val vIdx = tr.variantIdx
             val cnt = shadowBucketCounts[vIdx]
             if (cnt >= MAX_BATCH_INSTANCES) continue
+            totalCast++
             val arr = shadowBucketData[vIdx]
             val o = cnt * FLOATS_PER_INST
             arr[o] = tr.x

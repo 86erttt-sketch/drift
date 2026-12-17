@@ -12,7 +12,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = 61
-        versionName = "2.28-gta6-minimap"
+        versionName = "2.28-touge-60fps-thermal-tunnel-fix"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

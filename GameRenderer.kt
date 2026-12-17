@@ -225,35 +225,10 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     // Кэш текста HUD (обновляем ~10 раз/сек вместо 60 аллокаций String.format/сек на GL-потоке)
     private var lastHudBuildSec = -1f
 
-    // Мягкое управление нагрузкой и нагревом (без фоновых потоков!):
-    // ограничивает экраны 120/144 Гц до плавных 60 FPS (45 FPS в гараже) и плавно снижает при нагреве SoC
-    private val powerManager: PowerManager? = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-    private var lastThermalPollSec = -10f
-    private var cachedThermalLevel = 0
-    private var smoothTargetFps = 60f
-    private var avgFrameMs = 16.0f
+    // Жёсткий стабильный лок на 60 FPS (16.667 мс на кадр, без рывков и паразитных 120/144 Гц!)
+    private var nextFrameDeadlineNs = 0L
 
     @Volatile var hud: String = "ЗАГРУЗКА SHUTOKU..."
-
-    // Потокобезопасные данные для полупрозрачной мини-карты GTA 6 (0 аллокаций в кадре)
-    @Volatile var minimapTrack: MinimapTrackSnapshot = MinimapTrackSnapshot.fromTrack(track)
-        private set
-    @Volatile var mapCarX: Float = 0f
-        private set
-    @Volatile var mapCarZ: Float = 0f
-        private set
-    @Volatile var mapCarHeading: Float = 0f
-        private set
-    @Volatile var mapCamHeading: Float = 0f
-        private set
-    @Volatile var mapCarSpeed: Float = 0f
-        private set
-    @Volatile var mapRpmNorm: Float = 0f
-        private set
-    @Volatile var mapDriftNorm: Float = 0f
-        private set
-    @Volatile var mapNearestIdx: Int = 0
-        private set
 
     fun reportExternalError(msg: String) {
         if (loadError == null) loadError = msg
@@ -954,59 +929,50 @@ void main() {
         specStr = mix(0.22, 0.85, mWet);
 
     } else if (uMatType == 22) {
-        // Двухмасштабное трипланарное наложение колотых горных скал, мха и лесной подстилки (0% растяжений и повторений!)
-        vec3 triW = pow(abs(n), vec3(4.0));
-        triW /= max(triW.x + triW.y + triW.z, 0.0001);
+        // Оптимизированное трипланарное наложение горных скал и мха (вдали > 85м — 1 быстрый сэмпл вместо 12!)
         float macroScale = 0.068;
-        vec2 uvX = vWorld.zy * macroScale;
-        vec2 uvY = vWorld.xz * macroScale;
-        vec2 uvZ = vWorld.xy * macroScale;
-        vec3 rockMac = texture(uAlbedo, uvX).rgb * triW.x
+        vec3 rockSrgb;
+        if (camDist > 85.0) {
+            rockSrgb = texture(uAlbedo, vWorld.xz * macroScale).rgb;
+        } else {
+            vec3 triW = pow(abs(n), vec3(4.0));
+            triW /= max(triW.x + triW.y + triW.z, 0.0001);
+            vec2 uvX = vWorld.zy * macroScale;
+            vec2 uvY = vWorld.xz * macroScale;
+            vec2 uvZ = vWorld.xy * macroScale;
+            rockSrgb = texture(uAlbedo, uvX).rgb * triW.x
                      + texture(uAlbedo, uvY).rgb * triW.y
                      + texture(uAlbedo, uvZ).rgb * triW.z;
 
-        // Мелкий второй слой фактуры камня вблизи (убирает видимый тайлинг и даёт чёткий микро-рельеф в свете фар!)
-        float detailFade = clamp(1.0 - camDist / 110.0, 0.0, 1.0);
-        vec3 rockSrgb = rockMac;
-        if (detailFade > 0.02 && uQualityTier >= 1) {
-            float detScale = 0.23;
-            vec3 rockDet = texture(uAlbedo, vWorld.zy * detScale + vec2(0.37, 0.19)).rgb * triW.x
-                         + texture(uAlbedo, vWorld.xz * detScale + vec2(0.37, 0.19)).rgb * triW.y
-                         + texture(uAlbedo, vWorld.xy * detScale + vec2(0.37, 0.19)).rgb * triW.z;
-            rockSrgb = mix(rockMac, rockMac * (0.62 + 0.86 * rockDet), detailFade * 0.72);
+            float detailFade = clamp(1.0 - camDist / 52.0, 0.0, 1.0);
+            if (detailFade > 0.03 && uQualityTier >= 2) {
+                float detScale = 0.23;
+                vec2 detUv = (abs(n.y) > 0.65) ? vWorld.xz : ((abs(n.x) > abs(n.z)) ? vWorld.zy : vWorld.xy);
+                vec3 rockDet = texture(uAlbedo, detUv * detScale + vec2(0.37, 0.19)).rgb;
+                rockSrgb = mix(rockSrgb, rockSrgb * (0.64 + 0.82 * rockDet), detailFade * 0.68);
+            }
+
+            if (uMicroDetail > 0.5 && uQualityTier >= 1 && camDist < 62.0) {
+                float nStr = ((uQualityTier >= 3) ? 0.55 : ((uQualityTier == 2) ? 0.42 : 0.30)) * (1.0 - camDist / 62.0);
+                vec2 nxT = texture(uAux, uvX).rg * 2.0 - 1.0;
+                vec2 nyT = texture(uAux, uvY).rg * 2.0 - 1.0;
+                vec2 nzT = texture(uAux, uvZ).rg * 2.0 - 1.0;
+                vec3 pert = vec3(0.0, nxT.y, nxT.x) * triW.x
+                          + vec3(nyT.x, 0.0, nyT.y) * triW.y
+                          + vec3(nzT.x, nzT.y, 0.0) * triW.z;
+                n = normalize(n + pert * nStr);
+            }
         }
         vec3 rockLin = pow(max(rockSrgb, vec3(0.0)), vec3(2.05));
-
-        // Плавная природная макро-вариация горной породы (без чёрных пятен и искусственных полос)
         float macroVar = 0.88 + 0.24 * sin(vWorld.x * 0.029 + vWorld.z * 0.023) * cos(vWorld.y * 0.09);
         rockLin *= macroVar * vec3(0.86, 0.90, 0.96);
 
-        // На пологих склонах камень естественно переходит в тёмную хвойную подстилку и влажный мох
         float mossSlope = smoothstep(0.58, 0.86, n.y);
-        float mossPatch = 0.52 + 0.48 * sin(vWorld.x * 0.065 - vWorld.z * 0.058 + sin(vWorld.z * 0.021));
+        float mossPatch = 0.52 + 0.48 * sin(vWorld.x * 0.065 - vWorld.z * 0.058);
         vec3 pineFloor = rockLin * vec3(0.46, 0.84, 0.50);
         baseCol = mix(rockLin, pineFloor, mossSlope * (0.45 + 0.42 * mossPatch));
-
-        // Трипланарная карта нормалей колотых скал (uAux = mountainRockNormal) + мелкий рельеф вблизи
-        if (uMicroDetail > 0.5 && uQualityTier >= 1 && camDist < 105.0) {
-            float nFade = 1.0 - camDist / 105.0;
-            float nStr = ((uQualityTier >= 3) ? 0.62 : ((uQualityTier == 2) ? 0.48 : 0.34)) * nFade;
-            vec2 nxT = texture(uAux, uvX).rg * 2.0 - 1.0;
-            vec2 nyT = texture(uAux, uvY).rg * 2.0 - 1.0;
-            vec2 nzT = texture(uAux, uvZ).rg * 2.0 - 1.0;
-            if (uQualityTier >= 2 && detailFade > 0.05) {
-                float dS = 0.23;
-                nxT = mix(nxT, nxT * 0.65 + (texture(uAux, vWorld.zy * dS + vec2(0.37, 0.19)).rg * 2.0 - 1.0) * 0.55, detailFade);
-                nyT = mix(nyT, nyT * 0.65 + (texture(uAux, vWorld.xz * dS + vec2(0.37, 0.19)).rg * 2.0 - 1.0) * 0.55, detailFade);
-                nzT = mix(nzT, nzT * 0.65 + (texture(uAux, vWorld.xy * dS + vec2(0.37, 0.19)).rg * 2.0 - 1.0) * 0.55, detailFade);
-            }
-            vec3 pert = vec3(0.0, nxT.y, nxT.x) * triW.x
-                      + vec3(nyT.x, 0.0, nyT.y) * triW.y
-                      + vec3(nzT.x, nzT.y, 0.0) * triW.z;
-            n = normalize(n + pert * nStr);
-        }
-        rough = mix(0.72, 0.88, mossSlope);
-        specStr = mix(0.30, 0.14, mossSlope);
+        rough = mix(0.74, 0.88, mossSlope);
+        specStr = mix(0.26, 0.14, mossSlope);
     }
 
     // === ГЛУБОКАЯ НОЧЬ БЕЗ СЕРОЙ ЗАСВЕТКИ + ЕСТЕСТВЕННЫЕ ГЛУБОКИЕ ТЕНИ ===
@@ -1049,9 +1015,9 @@ void main() {
     float ndv = max(dot(n, viewDir), 0.001);
     float roadFres = 0.03 + 0.97 * pow(1.0 - ndv, 4.2);
 
-    // 1. Уличные фонари: реальные световые пятна на дороге, тротуарах, барьерах и нижних этажах зданий
-    // На горизонтальной земле тень от кузова/зданий чётко приглушает фонарный свет, а на освещённых стенах свет живой!
+    // 1. Уличные фонари (пропускаем цикл за 130м для снижения нагрузки на GPU на дальних горах)
     float groundShadowMod = (uMatType == 0 || uMatType == 17 || uMatType == 20 || uMatType == 21) ? mix(0.45, 1.0, shadowFac) : mix(0.82, 1.0, shadowFac);
+    if (camDist < 130.0) {
     for (int i = 0; i < 8; i++) {
         if (i >= uLampCount) break;
         vec3 toL = uLamps[i] - vWorld;
@@ -1082,6 +1048,7 @@ void main() {
                 specTotal += lCol * pow(ndh, 18.0) * att * sparkle * 0.85;
             }
         }
+    }
     }
 
     // 2. До 6 ближайших вывесок, витрин Konbini/раменных и автоматов: освещают фасады, балконы, тротуары и отражаются в мокром асфальте!
@@ -1131,19 +1098,19 @@ void main() {
         specTotal += streetRefl * openSky * wetness * (0.16 + 0.84 * roadFres) * wetReflScale;
     }
 
-    // 4. СБАЛАНСИРОВАННЫЕ ПЕРЕДНИЕ ФАРЫ (чистый белый свет, мягкое пятно без пересвета вблизи и реалистичная дальность)
-    bool isRoadLike = (uMatType == 0 || uMatType == 17 || uMatType == 20 || uMatType == 21);
-    float headRaw = headlightBeam(vWorld, n, uHeadL, uHeadDir, uHeadLeft, isRoadLike)
-                  + headlightBeam(vWorld, n, uHeadR, uHeadDir, uHeadLeft, isRoadLike);
-    // Мягкая компрессия пика в ближней зоне перекрытия двух фар убирает резкое белое пятно, сохраняя дальность
-    float headSum = headRaw / (1.0 + headRaw * 0.14);
-    float retroBoost = (uMatType == 0 || uMatType == 21) ? (1.0 + paintMask * 0.55) : ((uMatType == 14) ? 1.32 : 1.0);
-    vec3 headCol = vec3(0.95, 0.98, 1.0);
-    light += headSum * headCol * 3.65 * retroBoost;
-    if (uMatType == 0 && headSum > 0.005) {
-        // Деликатный отблеск пучка фар на мокром асфальте без выбеливания дороги
-        float wetBeamSheen = (0.04 + wetness * 0.24) * (0.35 + 0.65 * roadFres) + sparkle * 0.45;
-        specTotal += headCol * headSum * wetBeamSheen;
+    // 4. СБАЛАНСИРОВАННЫЕ ПЕРЕДНИЕ ФАРЫ (ранний выход за 84м экономит расчёт на далёких горах)
+    if (camDist < 84.0) {
+        bool isRoadLike = (uMatType == 0 || uMatType == 17 || uMatType == 20 || uMatType == 21);
+        float headRaw = headlightBeam(vWorld, n, uHeadL, uHeadDir, uHeadLeft, isRoadLike)
+                      + headlightBeam(vWorld, n, uHeadR, uHeadDir, uHeadLeft, isRoadLike);
+        float headSum = headRaw / (1.0 + headRaw * 0.14);
+        float retroBoost = (uMatType == 0 || uMatType == 21) ? (1.0 + paintMask * 0.55) : ((uMatType == 14) ? 1.32 : 1.0);
+        vec3 headCol = vec3(0.95, 0.98, 1.0);
+        light += headSum * headCol * 3.65 * retroBoost;
+        if (uMatType == 0 && headSum > 0.005) {
+            float wetBeamSheen = (0.04 + wetness * 0.24) * (0.35 + 0.65 * roadFres) + sparkle * 0.45;
+            specTotal += headCol * headSum * wetBeamSheen;
+        }
     }
 
     // 5. Задние фонари и стоп-сигналы (ранний выход за 20 м экономит расчёты по всему городу)
@@ -2155,13 +2122,13 @@ void main() {
                 surfaceW, surfaceH,
                 needBloom = initQ.bloomEnabled,
                 halfResBloom = initQ.bloomHalfRes,
-                bloomLevels = initQ.bloomPasses
+                bloomLevels = initQ.bloomPasses,
+                maxShortSide = renderCapFor(initQ)
             )
         }
 
         // В новом контексте cityWorld уже обнулён без glDelete* — создаём активную карту (Город или Горный Touge)
         track.loadMap(selectedMap)
-        minimapTrack = MinimapTrackSnapshot.fromTrack(track)
         cityWorld = if (selectedMap == MapId.TOUGE_PASS) TougeBuilder.build(track) else CityBuilder.build(track)
         if (selectedMap == MapId.TOUGE_PASS) {
             tougeForest.ensureLoaded(context.assets, texManager, track, initQ.texResolutionTier)
@@ -2204,11 +2171,19 @@ void main() {
                 surfaceW, surfaceH,
                 needBloom = q.bloomEnabled,
                 halfResBloom = q.bloomHalfRes,
-                bloomLevels = q.bloomPasses
+                bloomLevels = q.bloomPasses,
+                maxShortSide = renderCapFor(q)
             )
         } else {
             postProcessor.releaseTargets()
         }
+    }
+
+    private fun renderCapFor(q: QualityLevel): Int = when (q) {
+        QualityLevel.LOW -> 720
+        QualityLevel.MEDIUM -> 768
+        QualityLevel.HIGH -> 864
+        QualityLevel.ULTRA -> 1000
     }
 
     private fun fmt(t: Float): String {
@@ -2798,7 +2773,8 @@ void main() {
                 surfaceW, surfaceH,
                 needBloom = quality.bloomEnabled,
                 halfResBloom = quality.bloomHalfRes,
-                bloomLevels = quality.bloomPasses
+                bloomLevels = quality.bloomPasses,
+                maxShortSide = renderCapFor(quality)
             )
         } else if (postProcessor.ready) {
             postProcessor.releaseTargets()
@@ -2810,7 +2786,6 @@ void main() {
             cityWorld?.release()
             cityWorld = null
             track.loadMap(nextMapId)
-            minimapTrack = MinimapTrackSnapshot.fromTrack(track)
             cityWorld = if (nextMapId == MapId.TOUGE_PASS) TougeBuilder.build(track) else CityBuilder.build(track)
             if (nextMapId == MapId.TOUGE_PASS) {
                 tougeForest.ensureLoaded(context.assets, texManager, track, quality.texResolutionTier)
@@ -2916,17 +2891,6 @@ void main() {
         val tx = orbitalCamera.lookX
         val ty = orbitalCamera.lookY
         val tz = orbitalCamera.lookZ
-
-        // Обновляем мгновенные координаты и телеметрию для мини-карты (только примитивы, 0 аллокаций)
-        mapCarX = car.x
-        mapCarZ = car.z
-        mapCarHeading = car.h
-        mapCamHeading = atan2(tx - ex, tz - ez)
-        mapCarSpeed = car.speed
-        val pSpec = selectedCar.physicsProfile
-        mapRpmNorm = ((car.rpm - pSpec.idleRpm) / max(1000f, pSpec.redlineRpm - pSpec.idleRpm)).coerceIn(0f, 1f)
-        mapDriftNorm = (abs(car.driftAngleDeg) / 48f).coerceIn(0f, 1f)
-        mapNearestIdx = car.nearestIdx
         val fov = orbitalCamera.fovDeg
         val nearPlane = if (orbitalCamera.isFirstPerson) 0.08f else 0.35f
         val farPlane = if (selectedMap == MapId.TOUGE_PASS) 2350f else 980f
@@ -3224,45 +3188,22 @@ void main() {
             )
         }
 
-        // Мягкое управление нагрузкой и нагревом без фоновых потоков:
-        // 1) Опрос PowerManager.currentThermalStatus раз в 2 секунды (Android 10+)
-        // 2) Ограничение 120/144 Гц экранов до 60 FPS в заезде и 45 FPS в гараже
-        // 3) Плавный спуск целевого FPS (60 -> 50 -> 45 -> 40) при нагреве без резких рывков
-        if (elapsed - lastThermalPollSec >= 2.0f) {
-            lastThermalPollSec = elapsed
-            cachedThermalLevel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
+        // ЖЁСТКИЙ СТАБИЛЬНЫЙ ЛОК НА 60 FPS (16.667 мс на кадр, монотонный таймер — никогда не разгоняется выше 60 FPS!)
+        val frameBudgetNs = 16_666_667L
+        val afterDrawNs = System.nanoTime()
+        if (nextFrameDeadlineNs == 0L || afterDrawNs - nextFrameDeadlineNs > frameBudgetNs * 2L) {
+            nextFrameDeadlineNs = now + frameBudgetNs
+        } else {
+            nextFrameDeadlineNs += frameBudgetNs
+        }
+        val remainNs = nextFrameDeadlineNs - afterDrawNs
+        if (remainNs > 1_200_000L) {
+            val sleepMs = (remainNs - 500_000L) / 1_000_000L
+            if (sleepMs > 0L) {
                 try {
-                    powerManager.currentThermalStatus
-                } catch (_: Throwable) {
-                    0
+                    Thread.sleep(sleepMs)
+                } catch (_: InterruptedException) {
                 }
-            } else {
-                0
-            }
-        }
-        val frameWorkMs = (System.nanoTime() - now) / 1_000_000f
-        avgFrameMs += (frameWorkMs - avgFrameMs) * 0.08f
-        val desiredFps = when {
-            cachedThermalLevel >= 4 -> 40f // CRITICAL / EMERGENCY
-            cachedThermalLevel == 3 -> 45f // SEVERE
-            cachedThermalLevel == 2 -> 50f // MODERATE
-            gameMode == GameMode.GARAGE -> 45f
-            elapsed > 900f && avgFrameMs > 17.5f -> 48f // Длительная сессия (>15 мин) под тяжёлой нагрузкой
-            else -> 60f
-        }
-        val maxStep = dt * 3.5f
-        smoothTargetFps = when {
-            desiredFps < smoothTargetFps -> max(desiredFps, smoothTargetFps - maxStep)
-            desiredFps > smoothTargetFps -> min(desiredFps, smoothTargetFps + maxStep)
-            else -> desiredFps
-        }
-        val targetFrameNs = (1_000_000_000.0 / smoothTargetFps.toDouble()).toLong()
-        val elapsedFrameNs = System.nanoTime() - now
-        val remainNs = targetFrameNs - elapsedFrameNs
-        if (remainNs > 1_800_000L) {
-            try {
-                Thread.sleep((remainNs - 600_000L) / 1_000_000L)
-            } catch (_: InterruptedException) {
             }
         }
         } catch (t: Throwable) {

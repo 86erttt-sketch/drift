@@ -76,7 +76,7 @@ object TougeBuilder {
         val heights: FloatArray,
         val roadDist: FloatArray,
         val roadHalfW: FloatArray,
-        val overTunnel: BooleanArray
+        val inTunnelZone: BooleanArray
     ) {
         fun sampleBilinear(wx: Float, wz: Float): Float {
             val fx = ((wx - HF_X_MIN) / HF_STEP).coerceIn(0f, (HF_NX - 1.001f))
@@ -132,7 +132,7 @@ object TougeBuilder {
         val heights = FloatArray(total)
         val roadDist = FloatArray(total)
         val roadHalfW = FloatArray(total)
-        val overTunnel = BooleanArray(total)
+        val inTunnelZone = BooleanArray(total)
 
         val n = t.n
         val abx = FloatArray(n)
@@ -209,7 +209,9 @@ object TougeBuilder {
                 val roadY = t.cy[bestSeg] + (t.cy[segNext] - t.cy[bestSeg]) * bestT
                 val hw = t.halfWidth[bestSeg] + (t.halfWidth[segNext] - t.halfWidth[bestSeg]) * bestT
 
-                val dClear = dist - (hw + 4.2f)
+                // Для тоннеля держим увеличенный коридор (+6.2м) и строго НИЖЕ пола тоннеля — 0% гор внутри тоннеля и порталов!
+                val isTun = t.isTunnel[bestSeg]
+                val dClear = dist - (hw + if (isTun) 6.2f else 4.2f)
                 val tMtnRaw = (dClear / 40.0f).coerceIn(0f, 1f)
                 val tMtn = tMtnRaw * tMtnRaw * (3f - 2f * tMtnRaw)
 
@@ -219,7 +221,7 @@ object TougeBuilder {
 
                 val maxRise = max(0f, dClear) * 0.58f
                 val maxDrop = max(0f, dClear) * 0.48f
-                val baseFloor = roadY - 0.35f
+                val baseFloor = roadY - 0.40f
                 val nearBlend = (dClear / 22.0f).coerceIn(0f, 1f)
                 val desired = (baseFloor + localHill * nearBlend) * (1f - tMtn) + mtnTarget * tMtn
                 var h = desired.coerceIn(baseFloor - maxDrop, baseFloor + maxRise)
@@ -231,26 +233,14 @@ object TougeBuilder {
                     h = h * (1f - gorgeMask) + (roadY - 16.0f) * gorgeMask
                 }
 
-                var isOverTun = false
-                if (t.isTunnel[bestSeg]) {
-                    val distEnds = min(abs(bestSeg - 875), abs(bestSeg - 902)).toFloat()
-                    val tunOver = ((distEnds - 3.5f) / 4.5f).coerceIn(0f, 1f) *
-                        (1f - dist / 26.0f).coerceIn(0f, 1f)
-                    if (tunOver > 0.05f) {
-                        val roofH = roadY + 9.4f * tunOver + (1f - tunOver) * (roadY - 0.35f)
-                        if (roofH > h) h = roofH
-                        isOverTun = true
-                    }
-                }
-
                 val idx = rowOff + iz
                 heights[idx] = h
                 roadDist[idx] = dist
                 roadHalfW[idx] = hw
-                overTunnel[idx] = isOverTun
+                inTunnelZone[idx] = isTun
             }
         }
-        return HeightfieldData(heights, roadDist, roadHalfW, overTunnel)
+        return HeightfieldData(heights, roadDist, roadHalfW, inTunnelZone)
     }
 
     fun build(t: Track): CityWorld {
@@ -624,10 +614,12 @@ object TougeBuilder {
                 val h11 = hf.heights[i11]
                 val h01 = hf.heights[i01]
 
-                val skipT1 = !hf.overTunnel[i00] && !hf.overTunnel[i10] && !hf.overTunnel[i11] &&
-                    hf.roadDist[i00] < hf.roadHalfW[i00] - 0.5f &&
-                    hf.roadDist[i10] < hf.roadHalfW[i10] - 0.5f &&
-                    hf.roadDist[i11] < hf.roadHalfW[i11] - 0.5f
+                val cut00 = hf.roadDist[i00] < hf.roadHalfW[i00] + (if (hf.inTunnelZone[i00]) 1.4f else -0.5f)
+                val cut10 = hf.roadDist[i10] < hf.roadHalfW[i10] + (if (hf.inTunnelZone[i10]) 1.4f else -0.5f)
+                val cut11 = hf.roadDist[i11] < hf.roadHalfW[i11] + (if (hf.inTunnelZone[i11]) 1.4f else -0.5f)
+                val cut01 = hf.roadDist[i01] < hf.roadHalfW[i01] + (if (hf.inTunnelZone[i01]) 1.4f else -0.5f)
+
+                val skipT1 = cut00 && cut10 && cut11
                 if (!skipT1) {
                     val nx = (h00 - h10) / HF_STEP
                     val nz = (h10 - h11) / HF_STEP
@@ -640,10 +632,7 @@ object TougeBuilder {
                     )
                 }
 
-                val skipT2 = !hf.overTunnel[i00] && !hf.overTunnel[i11] && !hf.overTunnel[i01] &&
-                    hf.roadDist[i00] < hf.roadHalfW[i00] - 0.5f &&
-                    hf.roadDist[i11] < hf.roadHalfW[i11] - 0.5f &&
-                    hf.roadDist[i01] < hf.roadHalfW[i01] - 0.5f
+                val skipT2 = cut00 && cut11 && cut01
                 if (!skipT2) {
                     val nx = (h01 - h11) / HF_STEP
                     val nz = (h00 - h01) / HF_STEP

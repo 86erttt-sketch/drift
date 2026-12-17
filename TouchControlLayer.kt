@@ -23,8 +23,7 @@ enum class ControlAction(val isSteeringGroup: Boolean, val isPedalGroup: Boolean
     GARAGE_PREV(false, false, false),
     GARAGE_NEXT(false, false, false),
     GARAGE_MAP(false, false, false),
-    GARAGE_DRIVE(false, false, false),
-    MINIMAP_TOGGLE(false, false, false)
+    GARAGE_DRIVE(false, false, false)
 }
 
 /**
@@ -189,11 +188,7 @@ class TouchControlLayer(
                     break
                 }
             }
-            b.view.alpha = if (b.action == ControlAction.MINIMAP_TOGGLE) {
-                if (pressed) 0.86f else 1.0f
-            } else {
-                if (pressed) 1.0f else 0.74f
-            }
+            b.view.alpha = if (pressed) 1.0f else 0.74f
         }
     }
 

@@ -4,6 +4,7 @@ import android.opengl.GLES30
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Конвейер ночной постобработки OpenGL ES 3.0:
@@ -72,6 +73,9 @@ class PostProcessor {
 
     private var width = 0
     private var height = 0
+    private var displayWidth = 0
+    private var displayHeight = 0
+    private var currentMaxShortSide = 0
     private var currentNeedBloom = false
     private var currentHalfRes = false
     private var currentBloomLevels = 0
@@ -291,6 +295,9 @@ void main() {
         allocatedBloomLevels = 0
         width = 0
         height = 0
+        displayWidth = 0
+        displayHeight = 0
+        currentMaxShortSide = 0
         currentNeedBloom = false
         currentHalfRes = false
         currentBloomLevels = 0
@@ -351,7 +358,8 @@ void main() {
         h: Int,
         needBloom: Boolean = currentNeedBloom,
         halfResBloom: Boolean = currentHalfRes,
-        bloomLevels: Int = currentBloomLevels
+        bloomLevels: Int = currentBloomLevels,
+        maxShortSide: Int = 0
     ) {
         if (w <= 0 || h <= 0) return
         if (quadVao == 0 || brightDownProg == 0 || downProg == 0 || upProg == 0 || compProg == 0) {
@@ -359,9 +367,17 @@ void main() {
             return
         }
         val clampedLevels = if (needBloom) bloomLevels.coerceIn(2, MAX_BLOOM_MIPS) else 0
+        val shortSide = min(w, h)
+        val scale = if (maxShortSide > 0 && shortSide > maxShortSide) maxShortSide.toFloat() / shortSide.toFloat() else 1f
+        val rw = max(320, ((w * scale).toInt() and 0x7FFFFFFE))
+        val rh = max(240, ((h * scale).toInt() and 0x7FFFFFFE))
+
         if (
-            w == width &&
-            h == height &&
+            rw == width &&
+            rh == height &&
+            w == displayWidth &&
+            h == displayHeight &&
+            maxShortSide == currentMaxShortSide &&
             needBloom == currentNeedBloom &&
             halfResBloom == currentHalfRes &&
             clampedLevels == currentBloomLevels &&
@@ -373,8 +389,11 @@ void main() {
         }
 
         releaseTargets()
-        width = w
-        height = h
+        width = rw
+        height = rh
+        displayWidth = w
+        displayHeight = h
+        currentMaxShortSide = maxShortSide
         currentNeedBloom = needBloom
         currentHalfRes = halfResBloom
         currentBloomLevels = clampedLevels
@@ -389,7 +408,8 @@ void main() {
                 createdHdr = true
             } else {
                 releaseTargets()
-                width = w; height = h; currentNeedBloom = needBloom
+                width = rw; height = rh; displayWidth = w; displayHeight = h
+                currentMaxShortSide = maxShortSide; currentNeedBloom = needBloom
                 currentHalfRes = halfResBloom; currentBloomLevels = clampedLevels
             }
         }
@@ -398,7 +418,8 @@ void main() {
                 createdHdr = true
             } else {
                 releaseTargets()
-                width = w; height = h; currentNeedBloom = needBloom
+                width = rw; height = rh; displayWidth = w; displayHeight = h
+                currentMaxShortSide = maxShortSide; currentNeedBloom = needBloom
                 currentHalfRes = halfResBloom; currentBloomLevels = clampedLevels
             }
         }
@@ -589,9 +610,9 @@ void main() {
             GLES30.glDisable(GLES30.GL_BLEND)
         }
 
-        // 4. Финальный композитинг, экспозиция, ACES, контраст, виньетка и единственная гамма-коррекция
+        // 4. Финальный композитинг, экспозиция, ACES, контраст, виньетка и единственная гамма-коррекция в нативное разрешение экрана
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        GLES30.glViewport(0, 0, width, height)
+        GLES30.glViewport(0, 0, max(1, displayWidth), max(1, displayHeight))
         GLES30.glUseProgram(compProg)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sceneColorTex)
@@ -644,6 +665,9 @@ void main() {
         allocatedBloomLevels = 0
         width = 0
         height = 0
+        displayWidth = 0
+        displayHeight = 0
+        currentMaxShortSide = 0
         currentNeedBloom = false
         currentHalfRes = false
         currentBloomLevels = 0

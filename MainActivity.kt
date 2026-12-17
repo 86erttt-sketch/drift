@@ -5,10 +5,13 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.opengl.GLSurfaceView
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.Surface
+import android.view.SurfaceHolder
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -19,7 +22,6 @@ class MainActivity : Activity() {
     private lateinit var glView: GLSurfaceView
     private lateinit var renderer: GameRenderer
     private lateinit var hudView: TextView
-    private lateinit var minimapView: GtaMinimapView
     private lateinit var touchRoot: TouchControlLayer
 
     private lateinit var camBtn: TextView
@@ -84,18 +86,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private val minimapUpdater = object : Runnable {
-        override fun run() {
-            if (renderer.gameMode == GameMode.DRIVING && ::minimapView.isInitialized && minimapView.visibility == View.VISIBLE) {
-                minimapView.updateFromRenderer(renderer)
-            }
-            handler.postDelayed(this, 33)
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        lockDisplayTo60Hz()
         hideSystemUI()
 
         val prefs = getSharedPreferences("shutoku_diag", MODE_PRIVATE)
@@ -161,9 +155,6 @@ class MainActivity : Activity() {
                     applyModeUi(GameMode.DRIVING)
                     lastUiMode = GameMode.DRIVING
                 }
-                ControlAction.MINIMAP_TOGGLE -> {
-                    minimapView.cycleMode()
-                }
                 else -> {}
             }
         }
@@ -172,6 +163,15 @@ class MainActivity : Activity() {
         glView.setEGLContextClientVersion(3)
         glView.setRenderer(renderer)
         glView.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        glView.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                applySurface60FpsLock(holder.surface)
+            }
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                applySurface60FpsLock(holder.surface)
+            }
+            override fun surfaceDestroyed(holder: SurfaceHolder) {}
+        })
         touchRoot.addView(
             glView,
             FrameLayout.LayoutParams(
@@ -198,18 +198,6 @@ class MainActivity : Activity() {
                 Gravity.TOP or Gravity.START
             )
         )
-
-        // Полупрозрачная мини-карта в стиле GTA 6 (слева под HUD, свободно над кнопками руля < >)
-        minimapView = GtaMinimapView(this)
-        touchRoot.addView(
-            minimapView,
-            FrameLayout.LayoutParams(
-                dp(170),
-                dp(112),
-                Gravity.TOP or Gravity.START
-            ).apply { setMargins(dp(14), dp(42), 0, 0) }
-        )
-        touchRoot.registerButton(ControlAction.MINIMAP_TOGGLE, minimapView)
 
         fun makeBtn(
             label: String,
@@ -428,7 +416,6 @@ class MainActivity : Activity() {
         leftSteerBox.visibility = driveVis
         rightPedalBox.visibility = driveVis
         hudView.visibility = driveVis
-        minimapView.visibility = driveVis
 
         garageInfoCard.visibility = garVis
         garagePrevBtn.visibility = garVis
@@ -446,6 +433,51 @@ class MainActivity : Activity() {
 
     private fun updateGarageMapButton(mapId: MapId) {
         garageMapBtn.text = "ТРАССА: ${mapId.shortLabel} ▸"
+    }
+
+    /** Жёсткая фиксация экрана и SurfaceFlinger на 60 Гц (снимает паразитную работу 120/144 Гц и снижает нагрев!). */
+    @Suppress("DEPRECATION")
+    private fun lockDisplayTo60Hz() {
+        try {
+            val lp = window.attributes
+            lp.preferredRefreshRate = 60f
+            val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
+            if (disp != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val curMode = disp.mode
+                var bestModeId = 0
+                var bestDiff = Float.MAX_VALUE
+                for (m in disp.supportedModes) {
+                    if (m.physicalWidth == curMode.physicalWidth && m.physicalHeight == curMode.physicalHeight) {
+                        val diff = kotlin.math.abs(m.refreshRate - 60f)
+                        if (diff < bestDiff && m.refreshRate <= 61.5f) {
+                            bestDiff = diff
+                            bestModeId = m.modeId
+                        }
+                    }
+                }
+                if (bestModeId != 0) {
+                    lp.preferredDisplayModeId = bestModeId
+                }
+            }
+            window.attributes = lp
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun applySurface60FpsLock(surface: Surface?) {
+        if (surface == null || !surface.isValid) return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                surface.setFrameRate(
+                    60f,
+                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                    Surface.CHANGE_FRAME_RATE_ALWAYS
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                surface.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     private fun hideSystemUI() {
@@ -473,11 +505,11 @@ class MainActivity : Activity() {
         super.onResume()
         if (::touchRoot.isInitialized) touchRoot.resetAll()
         Input.clearAll()
+        lockDisplayTo60Hz()
         hideSystemUI()
         glView.onResume()
         renderer.resumeSound()
         handler.post(hudUpdater)
-        handler.post(minimapUpdater)
     }
 
     override fun onPause() {
@@ -485,7 +517,6 @@ class MainActivity : Activity() {
         if (::touchRoot.isInitialized) touchRoot.resetAll()
         Input.clearAll()
         handler.removeCallbacks(hudUpdater)
-        handler.removeCallbacks(minimapUpdater)
         renderer.pauseSound()
         glView.onPause()
     }
