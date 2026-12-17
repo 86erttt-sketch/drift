@@ -6,20 +6,78 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Построитель второй игровой локации — японского горного перевала HAKONE TOUGE PASS:
- * - Использует ровно ту же технологию дорожного полотна (WorldMaterialType.ROAD), разметки и PBR-текстур
- *   мокрого асфальта, что и городская карта Shutoku C1, адаптированную под 3D-подъёмы, спуски и шпильки
- * - Металлические двухволновые отбойники W-beam со стойками и катафотами, каменные подпорные стены и водостоки
- * - Органичные горные скалы (MOUNTAIN_ROCK), обрывистые туманные склоны и многоярусные хвойные леса (японский кедр/сосна)
- * - Горный мост через туманное ущелье, короткий скальный тоннель, японские знаки и тёплые янтарные фонари на шпильках
- * - 360°-силуэты дальних горных хребтов, мягко растворяющихся в сумеречном сине-сером тумане
+ * Построитель японского горного перевала HAKONE TOUGE PASS (v2.25 Terrain & Rock Overhaul):
+ * - Дорожное полотно 100% повторяет технологию, UV, разметку и PBR мокрого асфальта первой карты (WorldMaterialType.ROAD)
+ * - Непрерывный 6-полосный скульптурный горный рельеф с ОБЕИХ сторон дороги без резких перебросов и дыр:
+ *   обочина -> поросший мхом откос -> каменистые уступы/склоны -> лесистые склоны -> дальние горные массивы
+ * - Единая математическая функция рельефа sampleTerrainY(), по которой одновременно строятся
+ *   меши горных склонов, 3D-валуны и точная посадка тысяч сосен из GLB (0% висящих в воздухе деревьев!)
+ * - Все примитивные треугольные деревья удалены — лес целиком строится из реальной 3D GLB-модели в TougeForestRenderer
  */
 object TougeBuilder {
     private const val NUM_CHUNKS = 32
+
+    // 6 поперечных поясов рельефа от внешней кромки обочины (от 1.05м до 76м от края дороги)
+    private val TERRAIN_OFFSETS = floatArrayOf(1.05f, 2.85f, 7.6f, 16.8f, 31.5f, 52.0f, 76.0f)
+
+    /**
+     * Плавный профиль горного склона для стороны `side` (+1 = левая, -1 = правая) в точке сегмента `segIdx`:
+     * возвращает значение в диапазоне [-0.75..+1.0]:
+     *  > 0  — горный склон поднимается вверх (скальный срез + лесистый склон)
+     *  < 0  — склон плавно опускается в туманную долину/ущелье
+     * Никаких скачков знака — переход между сторонами растянут на десятки метров!
+     */
+    fun sideElevationBias(t: Track, segIdx: Int, side: Float): Float {
+        val phase = (segIdx.toFloat() / t.n.toFloat()) * (2.0 * PI)
+        // Плавная синусоида перевала: одна сторона поднимается в гору, противоположная уходит в ущелье,
+        // а в некоторых местах (ущелье/каньон) обе стороны приподняты, убирая ощущение «пустоты»
+        val primary = sin(phase + 0.65).toFloat() * side
+        val canyonBoost = (0.28f + 0.22f * cos(phase * 3.0 - 0.5).toFloat())
+        return (primary * 0.85f + canyonBoost).coerceIn(-0.72f, 1.05f)
+    }
+
+    /**
+     * Единая детерминированная функция высоты горного рельефа на расстоянии `latFromRoadEdge` (>= 1.05м)
+     * от края асфальта `w = t.halfWidth[segIdx]` в сторону `side` (+1 / -1).
+     * Используется и для построения вершин склонов, и для точной посадки сосен/камней на землю.
+     */
+    fun sampleTerrainY(t: Track, segIdx: Int, side: Float, latFromRoadEdge: Float): Float {
+        val i = ((segIdx % t.n) + t.n) % t.n
+        val baseY = t.cy[i]
+        val d = max(0f, latFromRoadEdge - 1.05f)
+        if (d <= 0.001f) return baseY + 0.02f
+
+        val bias = sideElevationBias(t, i, side)
+        val wx = t.cx[i] + t.lx(i) * side * (t.halfWidth[i] + latFromRoadEdge)
+        val wz = t.cz[i] + t.lz(i) * side * (t.halfWidth[i] + latFromRoadEdge)
+
+        // Многочастотный природный горный шум (органичные выступы, уступы и лощины без плоских стен!)
+        val macroNoise = sin(wx * 0.021f + wz * 0.017f) * 0.55f + cos(wx * 0.013f - wz * 0.027f) * 0.45f
+        val cragNoise = sin(wx * 0.075f - wz * 0.062f) * 0.55f + cos(wx * 0.115f + wz * 0.088f) * 0.45f
+        val ledgeStep = sin(d * 0.34f + macroNoise * 1.4f) * 0.42f
+
+        // Плавная обочина у самой дороги (d = 0..1.8м) чтобы не было щели между асфальтом и землёй
+        val vergeBlend = min(1f, d / 2.2f)
+        val slopeDelta = if (bias >= 0f) {
+            // Подъём горного склона: сначала крутой каменистый срез, затем лесистый склон и хребет
+            val climbRate = 0.24f + bias * 0.44f
+            val baseClimb = d * climbRate + sqrt(d) * (0.45f + bias * 0.95f)
+            val relief = (macroNoise * (0.14f * d) + cragNoise * min(2.4f, d * 0.16f) + ledgeStep) * vergeBlend
+            baseClimb + relief
+        } else {
+            // Спуск в туманную долину/овраг: сначала небольшая грунтовая полка, затем лесистый откос вниз
+            val dropRate = 0.14f + (-bias) * 0.34f
+            val baseDrop = -(d * dropRate + max(0f, d - 2.0f) * 0.08f)
+            val relief = (macroNoise * (0.10f * d) + cragNoise * min(1.8f, d * 0.11f)) * vergeBlend
+            baseDrop + relief
+        }
+        return baseY + 0.02f + slopeDelta
+    }
 
     fun build(t: Track): CityWorld {
         val matCount = WorldMaterialType.values().size
@@ -32,17 +90,34 @@ object TougeBuilder {
             builders[tier][((ch % NUM_CHUNKS) + NUM_CHUNKS) % NUM_CHUNKS][mat.id]
 
         val segsPerChunk = t.n / NUM_CHUNKS
-        val rnd = Random(202607)
-
-        val cliffSide = FloatArray(t.n)
-        for (i in 0 until t.n) {
-            val phase = i.toFloat() / t.n.toFloat()
-            val raw = sin(phase * 2.0 * PI + 0.65).toFloat()
-            cliffSide[i] = if (raw >= 0f) 1f else -1f
-        }
-
+        val rnd = Random(202612)
         val speedSignSet = setOf(18, 150, 265, 420, 560, 725, 860)
 
+        // Предвычисляем сетку вершин горных склонов (2 стороны x N сегментов x 7 поперечных полос)
+        // для абсолютно гладких нормалей без швов между соседними квадратами!
+        val bandCount = TERRAIN_OFFSETS.size
+        val terrX = Array(2) { Array(t.n) { FloatArray(bandCount) } }
+        val terrY = Array(2) { Array(t.n) { FloatArray(bandCount) } }
+        val terrZ = Array(2) { Array(t.n) { FloatArray(bandCount) } }
+
+        for (sIdx in 0..1) {
+            val side = if (sIdx == 0) 1f else -1f
+            for (i in 0 until t.n) {
+                val li = t.lx(i); val lzi = t.lz(i)
+                val w0 = t.halfWidth[i]
+                for (b in 0 until bandCount) {
+                    val off = TERRAIN_OFFSETS[b]
+                    // Органичное смещение краёв полос, чтобы скальный склон не выглядел идеально прямой линейкой
+                    val edgeJitter = if (b >= 2 && b <= 4) sin(i * 0.23f + b * 1.7f + side) * (0.45f + b * 0.35f) else 0f
+                    val lat = off + edgeJitter
+                    terrX[sIdx][i][b] = t.cx[i] + li * side * (w0 + lat)
+                    terrZ[sIdx][i][b] = t.cz[i] + lzi * side * (w0 + lat)
+                    terrY[sIdx][i][b] = sampleTerrainY(t, i, side, lat)
+                }
+            }
+        }
+
+        // === 1. ГЕОМЕТРИЯ ДОРОГИ (ТА ЖЕ СИСТЕМА ROAD + PBR МОКРЫЙ АСФАЛЬТ), ОТБОЙНИКИ, МОСТ, ТОННЕЛЬ, СКАЛЫ ===
         for (i in 0 until t.n) {
             val ch = (i / segsPerChunk).coerceIn(0, NUM_CHUNKS - 1)
             val j = (i + 1) % t.n
@@ -72,11 +147,8 @@ object TougeBuilder {
             val chevronB = lodB(0, ch, WorldMaterialType.CURVE_CHEVRON)
             val rockB = lodB(0, ch, WorldMaterialType.MOUNTAIN_ROCK)
             val rockDet = lodB(1, ch, WorldMaterialType.MOUNTAIN_ROCK)
-            val foliageB = lodB(0, ch, WorldMaterialType.FOLIAGE)
-            val foliageDet = lodB(1, ch, WorldMaterialType.FOLIAGE)
-            val foliageUltra = lodB(2, ch, WorldMaterialType.FOLIAGE)
 
-            // 1A. Основное полотно мокрого асфальта — та же система ROAD, UV и PBR-материал, что на первой карте!
+            // 1A. Основное полотно мокрого асфальта — 100% преемственность технологии и UV первой карты!
             val v0 = t.cumDist[i] / 24.0f
             val v1 = t.cumDist[i + 1] / 24.0f
             roadB.quadUv(
@@ -126,12 +198,12 @@ object TougeBuilder {
             for (side in floatArrayOf(-1f, 1f)) {
                 val nInX = -li * side; val nInZ = -lzi * side
                 val shIn0 = side * w0; val shIn1 = side * w1
-                val shOut0 = side * (w0 + 1.05f); val shOut1 = side * (w1 + 1.05f)
+                val shOut0 = side * (w0 + 1.08f); val shOut1 = side * (w1 + 1.08f)
                 val swU0 = t.cumDist[i] / 4.5f; val swU1 = t.cumDist[i + 1] / 4.5f
 
                 shoulderB.quadUv(
-                    t.cx[i] + li * shIn0, y0 - 0.02f, t.cz[i] + lzi * shIn0, swU0, 0.0f,
-                    t.cx[j] + lj * shIn1, y1 - 0.02f, t.cz[j] + lzj * shIn1, swU1, 0.0f,
+                    t.cx[i] + li * shIn0, y0 - 0.01f, t.cz[i] + lzi * shIn0, swU0, 0.0f,
+                    t.cx[j] + lj * shIn1, y1 - 0.01f, t.cz[j] + lzj * shIn1, swU1, 0.0f,
                     t.cx[j] + lj * shOut1, y1 + 0.04f, t.cz[j] + lzj * shOut1, swU1, 0.45f,
                     t.cx[i] + li * shOut0, y0 + 0.04f, t.cz[i] + lzi * shOut0, swU0, 0.45f,
                     rnx, rny, rnz
@@ -180,7 +252,7 @@ object TougeBuilder {
                 emiB.emissiveBox(cLeftX, y0 + 0.72f, cLeftZ, 0.09f, 0.11f, 0.18f, uCodeL, yawSeg)
             }
 
-            // 1C. Шевроны и предупреждающие знаки крутых поворотов
+            // 1C. Шевроны и предупреждающие японские знаки крутых поворотов
             if (!t.isTunnel[i] && !t.isBridge[i] && absCurv > 0.085f) {
                 val chIn0 = outerSide * (w0 - 1.05f); val chIn1 = outerSide * (w1 - 1.05f)
                 val chOut0 = outerSide * (w0 - 0.10f); val chOut1 = outerSide * (w1 - 0.10f)
@@ -236,13 +308,13 @@ object TougeBuilder {
                         t.cx[i] + li * topO0, ceilY0, t.cz[i] + lzi * topO0, bU0, 0.0f,
                         nInX * 0.7f, -0.7f, nInZ * 0.7f
                     )
-                    val mOut0 = side * (w0 + 18.0f); val mOut1 = side * (w1 + 18.0f)
+                    val mOut0 = side * (w0 + 22.0f); val mOut1 = side * (w1 + 22.0f)
                     rockB.quadUv(
-                        t.cx[i] + li * wallO0, ceilY0 + 1.8f, t.cz[i] + lzi * wallO0, bU0 * 0.35f, 0f,
-                        t.cx[j] + lj * wallO1, ceilY1 + 1.8f, t.cz[j] + lzj * wallO1, bU1 * 0.35f, 0f,
-                        t.cx[j] + lj * mOut1, y1 - 2.0f, t.cz[j] + lzj * mOut1, bU1 * 0.35f, 1.2f,
-                        t.cx[i] + li * mOut0, y0 - 2.0f, t.cz[i] + lzi * mOut0, bU0 * 0.35f, 1.2f,
-                        -nInX * 0.72f, 0.69f, -nInZ * 0.72f
+                        t.cx[i] + li * wallO0, ceilY0 + 2.2f, t.cz[i] + lzi * wallO0, 0f, 0f,
+                        t.cx[j] + lj * wallO1, ceilY1 + 2.2f, t.cz[j] + lzj * wallO1, 1f, 0f,
+                        t.cx[j] + lj * mOut1, y1 - 2.0f, t.cz[j] + lzj * mOut1, 1f, 1f,
+                        t.cx[i] + li * mOut0, y0 - 2.0f, t.cz[i] + lzi * mOut0, 0f, 1f,
+                        -nInX * 0.68f, 0.73f, -nInZ * 0.68f
                     )
                 }
                 tunB.quadUv(
@@ -251,6 +323,14 @@ object TougeBuilder {
                     t.cx[j] + lj * (w1 - 1.15f), ceilY1, t.cz[j] + lzj * (w1 - 1.15f), bU1, 0.4f,
                     t.cx[j] - lj * (w1 - 1.15f), ceilY1, t.cz[j] - lzj * (w1 - 1.15f), bU1, 0.0f,
                     0f, -1f, 0f
+                )
+                // Скальный свод сверху над тоннелем
+                rockB.quadUv(
+                    t.cx[i] - li * (w0 + 0.75f), ceilY0 + 2.2f, t.cz[i] - lzi * (w0 + 0.75f), 0f, 0f,
+                    t.cx[i] + li * (w0 + 0.75f), ceilY0 + 2.2f, t.cz[i] + lzi * (w0 + 0.75f), 1f, 0f,
+                    t.cx[j] + lj * (w1 + 0.75f), ceilY1 + 2.2f, t.cz[j] + lzj * (w1 + 0.75f), 1f, 1f,
+                    t.cx[j] - lj * (w1 + 0.75f), ceilY1 + 2.2f, t.cz[j] - lzj * (w1 + 0.75f), 0f, 1f,
+                    0f, 1f, 0f
                 )
                 if (i % 4 == 0) {
                     emiB.emissiveBox(t.cx[i], ceilY0 - 0.14f, t.cz[i], 0.46f, 0.10f, 1.8f, 0.45f, yawSeg)
@@ -294,7 +374,7 @@ object TougeBuilder {
                     }
                 }
                 if (i == 203 || i == 212 || i == 221) {
-                    val pierH = max(14f, y0 + 12f)
+                    val pierH = max(16f, y0 + 14f)
                     for (side in floatArrayOf(-1f, 1f)) {
                         val px = t.cx[i] + li * side * (w0 - 1.4f)
                         val pz = t.cz[i] + lzi * side * (w0 - 1.4f)
@@ -304,115 +384,68 @@ object TougeBuilder {
                 }
             }
 
-            // 1F. ОРГАНИЧНЫЙ ГОРНЫЙ РЕЛЬЕФ: СКАЛЫ, СКЛОНЫ И ХВОЙНЫЕ ЛЕСА (без одинаковых коробок)
+            // 1F. НЕПРЕРЫВНЫЙ 6-ПОЛОСНЫЙ СКУЛЬПТУРНЫЙ ГОРНЫЙ РЕЛЬЕФ ПО ОБЕИМ СТОРОНАМ ДОРОГИ (трипланарный камень + лесной мох)
             if (!t.isBridge[i] && !t.isTunnel[i]) {
-                val cSide = cliffSide[i]
-                val vSide = -cSide
+                for (sIdx in 0..1) {
+                    val side = if (sIdx == 0) 1f else -1f
+                    for (b in 0 until bandCount - 1) {
+                        val x00 = terrX[sIdx][i][b];     val y00 = terrY[sIdx][i][b];     val z00 = terrZ[sIdx][i][b]
+                        val x10 = terrX[sIdx][j][b];     val y10 = terrY[sIdx][j][b];     val z10 = terrZ[sIdx][j][b]
+                        val x11 = terrX[sIdx][j][b + 1]; val y11 = terrY[sIdx][j][b + 1]; val z11 = terrZ[sIdx][j][b + 1]
+                        val x01 = terrX[sIdx][i][b + 1]; val y01 = terrY[sIdx][i][b + 1]; val z01 = terrZ[sIdx][i][b + 1]
 
-                val nWave0 = sin(i * 0.17f) * 2.8f + cos(i * 0.43f) * 1.4f
-                val nWave1 = sin(j * 0.17f) * 2.8f + cos(j * 0.43f) * 1.4f
-                val hWave0 = 13.5f + sin(i * 0.11f) * 5.0f + cos(i * 0.29f) * 2.6f
-                val hWave1 = 13.5f + sin(j * 0.11f) * 5.0f + cos(j * 0.29f) * 2.6f
+                        // Вычисляем реальную геометрическую нормаль каждого склона (всегда направлена вверх-внутрь к небу!)
+                        val e1x = x10 - x00; val e1y = y10 - y00; val e1z = z10 - z00
+                        val e2x = x01 - x00; val e2y = y01 - y00; val e2z = z01 - z00
+                        var nx = e1y * e2z - e1z * e2y
+                        var ny = e1z * e2x - e1x * e2z
+                        var nz = e1x * e2y - e1y * e2x
+                        if (ny < 0f) {
+                            nx = -nx; ny = -ny; nz = -nz
+                        }
+                        val nl = max(1e-5f, sqrt(nx * nx + ny * ny + nz * nz))
+                        nx /= nl; ny /= nl; nz /= nl
 
-                val cBase0 = cSide * (w0 + 1.05f); val cBase1 = cSide * (w1 + 1.05f)
-                val cMid0  = cSide * (w0 + 5.8f + nWave0 * 0.45f)
-                val cMid1  = cSide * (w1 + 5.8f + nWave1 * 0.45f)
-                val cTop0  = cSide * (w0 + 21.0f + nWave0)
-                val cTop1  = cSide * (w1 + 21.0f + nWave1)
-                val cFar0  = cSide * (w0 + 48.0f + nWave0 * 1.4f)
-                val cFar1  = cSide * (w1 + 48.0f + nWave1 * 1.4f)
+                        val targetB = if (b < 4) rockB else rockDet
+                        targetB.quadUv(
+                            x00, y00, z00, 0f, 0f,
+                            x10, y10, z10, 1f, 0f,
+                            x11, y11, z11, 1f, 1f,
+                            x01, y01, z01, 0f, 1f,
+                            nx, ny, nz
+                        )
+                    }
 
-                val nCliffX = -li * cSide * 0.78f; val nCliffZ = -lzi * cSide * 0.78f
-                val rU0 = t.cumDist[i] / 14.0f; val rU1 = t.cumDist[i + 1] / 14.0f
-
-                rockB.quadUv(
-                    t.cx[i] + li * cBase0, y0 - 0.15f, t.cz[i] + lzi * cBase0, rU0, 1.0f,
-                    t.cx[j] + lj * cBase1, y1 - 0.15f, t.cz[j] + lzj * cBase1, rU1, 1.0f,
-                    t.cx[j] + lj * cMid1, y1 + 6.2f + hWave1 * 0.18f, t.cz[j] + lzj * cMid1, rU1, 0.35f,
-                    t.cx[i] + li * cMid0, y0 + 6.2f + hWave0 * 0.18f, t.cz[i] + lzi * cMid0, rU0, 0.35f,
-                    nCliffX, 0.62f, nCliffZ
-                )
-                rockB.quadUv(
-                    t.cx[i] + li * cMid0, y0 + 6.2f + hWave0 * 0.18f, t.cz[i] + lzi * cMid0, rU0, 0.35f,
-                    t.cx[j] + lj * cMid1, y1 + 6.2f + hWave1 * 0.18f, t.cz[j] + lzj * cMid1, rU1, 0.35f,
-                    t.cx[j] + lj * cTop1, y1 + hWave1 + 7.5f, t.cz[j] + lzj * cTop1, rU1, -0.8f,
-                    t.cx[i] + li * cTop0, y0 + hWave0 + 7.5f, t.cz[i] + lzi * cTop0, rU0, -0.8f,
-                    nCliffX * 0.62f, 0.78f, nCliffZ * 0.62f
-                )
-                rockDet.quadUv(
-                    t.cx[i] + li * cTop0, y0 + hWave0 + 7.5f, t.cz[i] + lzi * cTop0, rU0 * 0.5f, 0.0f,
-                    t.cx[j] + lj * cTop1, y1 + hWave1 + 7.5f, t.cz[j] + lzj * cTop1, rU1 * 0.5f, 0.0f,
-                    t.cx[j] + lj * cFar1, y1 + hWave1 + 18.0f, t.cz[j] + lzj * cFar1, rU1 * 0.5f, -1.5f,
-                    t.cx[i] + li * cFar0, y0 + hWave0 + 18.0f, t.cz[i] + lzi * cFar0, rU0 * 0.5f, -1.5f,
-                    nCliffX * 0.45f, 0.89f, nCliffZ * 0.45f
-                )
-
-                val vBase0 = vSide * (w0 + 1.05f); val vBase1 = vSide * (w1 + 1.05f)
-                val vRet0  = vSide * (w0 + 2.2f);  val vRet1  = vSide * (w1 + 2.2f)
-                val vMid0  = vSide * (w0 + 14.5f); val vMid1  = vSide * (w1 + 14.5f)
-                val vFar0  = vSide * (w0 + 42.0f); val vFar1  = vSide * (w1 + 42.0f)
-                val nValX = li * vSide * 0.65f; val nValZ = lzi * vSide * 0.65f
-
-                barrierB.quadUv(
-                    t.cx[i] + li * vBase0, y0 + 0.02f, t.cz[i] + lzi * vBase0, bU0, 0f,
-                    t.cx[j] + lj * vBase1, y1 + 0.02f, t.cz[j] + lzj * vBase1, bU1, 0f,
-                    t.cx[j] + lj * vRet1, y1 - 2.6f, t.cz[j] + lzj * vRet1, bU1, 1f,
-                    t.cx[i] + li * vRet0, y0 - 2.6f, t.cz[i] + lzi * vRet0, bU0, 1f,
-                    nValX, 0.40f, nValZ
-                )
-                rockB.quadUv(
-                    t.cx[i] + li * vRet0, y0 - 2.6f, t.cz[i] + lzi * vRet0, rU0, 0f,
-                    t.cx[j] + lj * vRet1, y1 - 2.6f, t.cz[j] + lzj * vRet1, rU1, 0f,
-                    t.cx[j] + lj * vMid1, y1 - 11.5f, t.cz[j] + lzj * vMid1, rU1, 1.2f,
-                    t.cx[i] + li * vMid0, y0 - 11.5f, t.cz[i] + lzi * vMid0, rU0, 1.2f,
-                    nValX * 0.68f, 0.73f, nValZ * 0.68f
-                )
-                rockDet.quadUv(
-                    t.cx[i] + li * vMid0, y0 - 11.5f, t.cz[i] + lzi * vMid0, rU0 * 0.5f, 0f,
-                    t.cx[j] + lj * vMid1, y1 - 11.5f, t.cz[j] + lzj * vMid1, rU1 * 0.5f, 0f,
-                    t.cx[j] + lj * vFar1, y1 - 26.0f, t.cz[j] + lzj * vFar1, rU1 * 0.5f, 1.6f,
-                    t.cx[i] + li * vFar0, y0 - 26.0f, t.cz[i] + lzi * vFar0, rU0 * 0.5f, 1.6f,
-                    nValX * 0.50f, 0.86f, nValZ * 0.50f
-                )
-
-                // === 2. ЯПОНСКИЕ ХВОЙНЫЕ ЛЕСА (КЕДР/СОСНА РАЗНОЙ ВЫСОТЫ И ЯРУСНОСТИ + КУСТАРНИКИ) ===
-                if (i % 2 == 0) {
-                    val offC = w0 + 4.2f + rnd.nextFloat() * 4.5f
-                    val txC = t.cx[i] + li * cSide * offC + (rnd.nextFloat() - 0.5f) * 1.4f
-                    val tzC = t.cz[i] + lzi * cSide * offC + (rnd.nextFloat() - 0.5f) * 1.4f
-                    val tyC = y0 + 2.8f + (offC - w0 - 2.0f) * 0.65f
-                    addJapaneseCedar(foliageB, metalDet, txC, tyC, tzC, 11.5f + rnd.nextFloat() * 9.5f, 2.0f + rnd.nextFloat() * 1.35f, rnd.nextFloat() * 3.14f)
-
-                    val offV = w0 + 4.8f + rnd.nextFloat() * 6.5f
-                    val txV = t.cx[i] + li * vSide * offV + (rnd.nextFloat() - 0.5f) * 1.6f
-                    val tzV = t.cz[i] + lzi * vSide * offV + (rnd.nextFloat() - 0.5f) * 1.6f
-                    val tyV = y0 - 3.0f - (offV - w0 - 2.2f) * 0.62f
-                    addJapaneseCedar(foliageB, metalDet, txV, tyV, tzV, 13.5f + rnd.nextFloat() * 10.5f, 2.2f + rnd.nextFloat() * 1.45f, rnd.nextFloat() * 3.14f)
-                }
-
-                if (i % 3 == 0) {
-                    val offC2 = w0 + 13.5f + rnd.nextFloat() * 11.0f
-                    val txC2 = t.cx[i] + li * cSide * offC2
-                    val tzC2 = t.cz[i] + lzi * cSide * offC2
-                    val tyC2 = y0 + 7.5f + (offC2 - w0 - 6f) * 0.52f
-                    addJapaneseCedar(foliageDet, metalDet, txC2, tyC2, tzC2, 13.0f + rnd.nextFloat() * 10.0f, 2.5f + rnd.nextFloat() * 1.5f, rnd.nextFloat() * 3.14f)
-
-                    val offV2 = w0 + 15.0f + rnd.nextFloat() * 12.0f
-                    val txV2 = t.cx[i] + li * vSide * offV2
-                    val tzV2 = t.cz[i] + lzi * vSide * offV2
-                    val tyV2 = y0 - 9.5f - (offV2 - w0 - 12f) * 0.45f
-                    addJapaneseCedar(foliageDet, metalDet, txV2, tyV2, tzV2, 16.0f + rnd.nextFloat() * 11.0f, 2.8f + rnd.nextFloat() * 1.6f, rnd.nextFloat() * 3.14f)
-                }
-
-                if (i % 4 == 1) {
-                    val shOff = w0 + 1.85f + rnd.nextFloat() * 1.2f
-                    val shX = t.cx[i] + li * cSide * shOff
-                    val shZ = t.cz[i] + lzi * cSide * shOff
-                    addRoadsideShrub(foliageUltra, shX, y0 + 0.55f, shZ, 0.9f + rnd.nextFloat() * 0.85f, rnd.nextFloat() * 3.14f)
+                    // 1G. Природные 3D-валуны и скальные выходы вдоль подножия склонов и обочин (НЕ коробки!)
+                    val bias = sideElevationBias(t, i, side)
+                    if (bias > 0.05f && (i % 6 == (sIdx * 3))) {
+                        val rockLat = 2.4f + rnd.nextFloat() * 4.8f
+                        val rx = t.cx[i] + li * side * (w0 + rockLat)
+                        val rz = t.cz[i] + lzi * side * (w0 + rockLat)
+                        val ry = sampleTerrainY(t, i, side, rockLat) - 0.35f
+                        val rW = 1.1f + rnd.nextFloat() * 1.9f
+                        val rH = 0.85f + rnd.nextFloat() * 1.65f
+                        val rD = 1.0f + rnd.nextFloat() * 1.7f
+                        addSculptedBoulder(rockDet, rx, ry, rz, rW, rH, rD, rnd.nextFloat() * 6.28f)
+                    }
+                    // Крупные скальные выступы выше по горной стене (разбивают силуэт склона!)
+                    if (bias > 0.30f && (i % 13 == (sIdx * 5))) {
+                        val cragLat = 6.5f + rnd.nextFloat() * 8.5f
+                        val cx2 = t.cx[i] + li * side * (w0 + cragLat)
+                        val cz2 = t.cz[i] + lzi * side * (w0 + cragLat)
+                        val cy2 = sampleTerrainY(t, i, side, cragLat) - 0.8f
+                        addSculptedBoulder(
+                            rockDet, cx2, cy2, cz2,
+                            2.8f + rnd.nextFloat() * 3.2f,
+                            2.6f + rnd.nextFloat() * 3.8f,
+                            2.4f + rnd.nextFloat() * 2.8f,
+                            rnd.nextFloat() * 6.28f
+                        )
+                    }
                 }
             }
 
-            // 1G. Тёплые оранжево-янтарные дорожные фонари на шпильках и ключевых поворотах
+            // 1H. Тёплые оранжево-янтарные дорожные фонари на шпильках и ключевых поворотах
             val isCornerLamp = absCurv > 0.085f && (i % 15 == 0)
             val isStraightLamp = absCurv <= 0.085f && (i % 28 == 0)
             if (!t.isTunnel[i] && (isCornerLamp || isStraightLamp)) {
@@ -432,12 +465,13 @@ object TougeBuilder {
             }
         }
 
-        // === 3. ДАЛЬНИЕ СИЛУЭТЫ ГОРНЫХ ХРЕБТОВ НА 360° ===
+        // === 2. ДАЛЬНИЕ МНОГОСЛОЙНЫЕ СИЛУЭТЫ ГОРНЫХ ХРЕБТОВ НА 360° ===
         val ridgeCenterX = 210f
         val ridgeCenterZ = 120f
         val ringSpecs = arrayOf(
-            floatArrayOf(580f, -24f, 75f, 155f, 48f, 11f),
-            floatArrayOf(920f, -35f, 145f, 285f, 56f, 37f)
+            floatArrayOf(520f, -26f, 65f, 145f, 52f, 11f),
+            floatArrayOf(820f, -34f, 130f, 260f, 60f, 37f),
+            floatArrayOf(1150f, -40f, 200f, 380f, 64f, 73f)
         )
         for (ring in ringSpecs) {
             val rad = ring[0]
@@ -452,26 +486,26 @@ object TougeBuilder {
                 val a1 = ((s + 1).toFloat() / segs) * (2f * PI.toFloat())
                 val am = 0.5f * (a0 + a1)
 
-                val h0 = baseY + minH + (maxH - minH) * (0.5f + 0.32f * sin(a0 * 5f + seed) + 0.18f * cos(a0 * 11f + seed * 1.7f))
-                val h1 = baseY + minH + (maxH - minH) * (0.5f + 0.32f * sin(a1 * 5f + seed) + 0.18f * cos(a1 * 11f + seed * 1.7f))
+                val h0 = baseY + minH + (maxH - minH) * (0.5f + 0.30f * sin(a0 * 5f + seed) + 0.14f * cos(a0 * 11f + seed * 1.7f) + 0.06f * sin(a0 * 19f + seed))
+                val h1 = baseY + minH + (maxH - minH) * (0.5f + 0.30f * sin(a1 * 5f + seed) + 0.14f * cos(a1 * 11f + seed * 1.7f) + 0.06f * sin(a1 * 19f + seed))
                 val x0 = ridgeCenterX + cos(a0) * rad; val z0 = ridgeCenterZ + sin(a0) * rad
                 val x1 = ridgeCenterX + cos(a1) * rad; val z1 = ridgeCenterZ + sin(a1) * rad
-                val nx = -cos(am) * 0.85f; val nz = -sin(am) * 0.85f
+                val nx = -cos(am) * 0.80f; val nz = -sin(am) * 0.80f
 
-                val footRad = rad - 135f
+                val footRad = rad - 165f
                 val fx0 = ridgeCenterX + cos(a0) * footRad; val fz0 = ridgeCenterZ + sin(a0) * footRad
                 val fx1 = ridgeCenterX + cos(a1) * footRad; val fz1 = ridgeCenterZ + sin(a1) * footRad
                 ridgeB.quadUv(
-                    fx0, baseY, fz0, s * 0.4f, 1.0f,
-                    fx1, baseY, fz1, (s + 1) * 0.4f, 1.0f,
-                    x1, h1, z1, (s + 1) * 0.4f, 0.0f,
-                    x0, h0, z0, s * 0.4f, 0.0f,
-                    nx, 0.52f, nz
+                    fx0, baseY, fz0, 0f, 1f,
+                    fx1, baseY, fz1, 1f, 1f,
+                    x1, h1, z1, 1f, 0f,
+                    x0, h0, z0, 0f, 0f,
+                    nx, 0.60f, nz
                 )
             }
         }
 
-        // === 4. СБОРКА ЧАНКОВ С AABB ДЛЯ FRUSTUM CULLING ===
+        // === 3. СБОРКА ЧАНКОВ С AABB ДЛЯ FRUSTUM CULLING ===
         val chunks = ArrayList<WorldChunk>(NUM_CHUNKS)
         for (ch in 0 until NUM_CHUNKS) {
             val batches = ArrayList<WorldMeshBatch>(matCount * 3)
@@ -513,65 +547,74 @@ object TougeBuilder {
         return CityWorld(chunks, groundMesh, streetLamps, neonLights)
     }
 
-    /** Многоярусный японский кедр / горная сосна (суги) из 4 сужающихся ярусов хвои + ствол. */
-    private fun addJapaneseCedar(
-        foliageB: WorldBatchBuilder,
-        trunkB: WorldBatchBuilder,
-        x: Float,
+    /**
+     * Многогранный природный горный валун / скальный выступ (6-гранная неправильная призма со скошенной вершиной),
+     * покрытый трипланарным материалом MOUNTAIN_ROCK без стыков и растяжения.
+     */
+    private fun addSculptedBoulder(
+        rockB: WorldBatchBuilder,
+        cx: Float,
         baseY: Float,
-        z: Float,
-        height: Float,
-        baseRadius: Float,
-        rotRad: Float
+        cz: Float,
+        rx: Float,
+        ry: Float,
+        rz: Float,
+        yawRad: Float
     ) {
-        val trunkH = height * 0.42f
-        trunkB.rotatedBox(x, baseY + trunkH * 0.5f, z, baseRadius * 0.16f, trunkH, baseRadius * 0.16f, rotRad)
+        val sides = 6
+        val cYaw = cos(yawRad); val sYaw = sin(yawRad)
+        val bx = FloatArray(sides); val bz = FloatArray(sides)
+        val tx = FloatArray(sides); val ty = FloatArray(sides); val tz = FloatArray(sides)
 
-        val tierCount = 4
-        for (tier in 0 until tierCount) {
-            val f0 = tier.toFloat() / tierCount
-            val yBot = baseY + height * (0.18f + f0 * 0.62f)
-            val yTop = baseY + height * (0.44f + f0 * 0.56f)
-            val radBot = baseRadius * (1.0f - f0 * 0.66f)
-            val radTop = radBot * 0.14f
+        for (k in 0 until sides) {
+            val a = (k.toFloat() / sides) * (2f * PI.toFloat())
+            val jitter = 0.78f + 0.36f * abs(sin(a * 2.3f + yawRad * 1.7f))
+            val lx = cos(a) * rx * jitter
+            val lz = sin(a) * rz * jitter
+            bx[k] = cx + lx * cYaw + lz * sYaw
+            bz[k] = cz - lx * sYaw + lz * cYaw
 
-            for (fin in 0 until 3) {
-                val ang = rotRad + fin * 1.0472f + tier * 0.35f
-                val dx = cos(ang); val dz = sin(ang)
-                val nx = -dz; val nz = dx
-                foliageB.quadUv(
-                    x - dx * radBot, yBot, z - dz * radBot, 0f, 1f,
-                    x + dx * radBot, yBot, z + dz * radBot, 1f, 1f,
-                    x + dx * radTop, yTop, z + dz * radTop, 0.58f, 0f,
-                    x - dx * radTop, yTop, z - dz * radTop, 0.42f, 0f,
-                    nx * 0.85f, 0.52f, nz * 0.85f
-                )
-            }
+            val topShrink = 0.54f + 0.16f * cos(a * 1.9f - yawRad)
+            val tlx = lx * topShrink + rx * 0.08f
+            val tlz = lz * topShrink
+            tx[k] = cx + tlx * cYaw + tlz * sYaw
+            tz[k] = cz - tlx * sYaw + tlz * cYaw
+            ty[k] = baseY + ry * (0.72f + 0.28f * (0.5f + 0.5f * sin(a * 2.1f + yawRad)))
         }
-    }
 
-    /** Придорожный горный кустарник с природным силуэтом (2 скрещённые плоскости). */
-    private fun addRoadsideShrub(
-        foliageB: WorldBatchBuilder,
-        x: Float,
-        baseY: Float,
-        z: Float,
-        size: Float,
-        rotRad: Float
-    ) {
-        val h = size * 0.95f
-        val r = size * 0.82f
-        for (k in 0 until 2) {
-            val ang = rotRad + k * 1.5708f
-            val dx = cos(ang); val dz = sin(ang)
-            val nx = -dz; val nz = dx
-            foliageB.quadUv(
-                x - dx * r, baseY, z - dz * r, 0f, 1f,
-                x + dx * r, baseY, z + dz * r, 1f, 1f,
-                x + dx * (r * 0.52f), baseY + h, z + dz * (r * 0.52f), 0.78f, 0f,
-                x - dx * (r * 0.52f), baseY + h, z - dz * (r * 0.52f), 0.22f, 0f,
-                nx * 0.75f, 0.66f, nz * 0.75f
+        // Боковые граненые скалы
+        for (k in 0 until sides) {
+            val kn = (k + 1) % sides
+            val e1x = bx[kn] - bx[k]; val e1y = 0f; val e1z = bz[kn] - bz[k]
+            val e2x = tx[k] - bx[k]; val e2y = ty[k] - baseY; val e2z = tz[k] - bz[k]
+            var nx = e1y * e2z - e1z * e2y
+            var ny = e1z * e2x - e1x * e2z
+            var nz = e1x * e2y - e1y * e2x
+            val outDot = nx * (bx[k] - cx) + nz * (bz[k] - cz)
+            if (outDot < 0f) { nx = -nx; ny = -ny; nz = -nz }
+            val nl = max(1e-5f, sqrt(nx * nx + ny * ny + nz * nz))
+            rockB.quadUv(
+                bx[k], baseY, bz[k], 0f, 1f,
+                bx[kn], baseY, bz[kn], 1f, 1f,
+                tx[kn], ty[kn], tz[kn], 1f, 0f,
+                tx[k], ty[k], tz[k], 0f, 0f,
+                nx / nl, ny / nl, nz / nl
             )
         }
+        // Верхняя неровная скальная шапка (два четырёхугольника покрывают 6-угольник)
+        rockB.quadUv(
+            tx[0], ty[0], tz[0], 0f, 0f,
+            tx[1], ty[1], tz[1], 1f, 0f,
+            tx[2], ty[2], tz[2], 1f, 1f,
+            tx[3], ty[3], tz[3], 0f, 1f,
+            0f, 1f, 0f
+        )
+        rockB.quadUv(
+            tx[0], ty[0], tz[0], 0f, 0f,
+            tx[3], ty[3], tz[3], 1f, 0f,
+            tx[4], ty[4], tz[4], 1f, 1f,
+            tx[5], ty[5], tz[5], 0f, 1f,
+            0f, 1f, 0f
+        )
     }
 }

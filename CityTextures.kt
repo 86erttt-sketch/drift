@@ -77,6 +77,7 @@ class CityTextures(
     val curveChevronAlbedo: Int
     val roadMarkingAlbedo: Int
     val mountainRockAlbedo: Int
+    val mountainRockNormal: Int
 
     val neonSignAtlas: Int
     val gantrySignAtlas: Int
@@ -191,7 +192,9 @@ class CityTextures(
         foliageAlbedo = up(buildFoliageTexture(256))
         curveChevronAlbedo = up(buildCurveChevronTexture(256))
         roadMarkingAlbedo = up(buildRoadMarkingTexture(256))
-        mountainRockAlbedo = up(buildMountainRockTexture(concSz))
+        val (rockAlbBmp, rockNrmBmp) = buildMountainRockPair(concSz)
+        mountainRockAlbedo = up(rockAlbBmp)
+        mountainRockNormal = up(rockNrmBmp)
 
         neonSignAtlas = up(buildNeonSignAtlas(signSz), repeat = false)
         gantrySignAtlas = up(buildGantrySignAtlas(signSz), repeat = false)
@@ -1685,30 +1688,96 @@ class CityTextures(
         return bmp
     }
 
-    /** Текстура влажных базальтовых/гранитных скал японского горного перевала с трещинами и мхом. */
-    private fun buildMountainRockTexture(sz: Int): Bitmap {
-        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
-        val pixels = obtainScratch(sz * sz)
-        val rnd = Random(907)
+    /**
+     * Бесшовная PBR-пара (Albedo + Tangent Normal) влажных японских горных скал (андезит/базальт + мох):
+     * - Все октавы шума строго целочисленные (100% бесшовный тайлинг без стыков!)
+     * - Убраны провалы яркости в чёрные пятна: базовый камень в естественном диапазоне 0.24..0.68 sRGB
+     * - Узкие аккуратные трещины и слоистые уступы с честной картой нормалей
+     */
+    private fun buildMountainRockPair(sz: Int): Pair<Bitmap, Bitmap> {
+        val height = FloatArray(sz * sz)
+        val mossArr = FloatArray(sz * sz)
+        val mineralArr = FloatArray(sz * sz)
+
         for (y in 0 until sz) {
             val v = y.toFloat() / sz
             for (x in 0 until sz) {
                 val u = x.toFloat() / sz
-                val strata = tileableNoise(u, v * 2.2f, 4, 8, 911)
-                val crag = tileableNoise(u, v, 10, 10, 929)
-                val grain = tileableNoise(u, v, 28, 28, 947)
-                val fissure = abs(tileableNoise(u * 1.4f, v, 6, 12, 967) - 0.5f)
-                val crackMask = (1f - (fissure / 0.14f).coerceIn(0f, 1f)) * 0.45f
-                val rockVal = (0.20f + strata * 0.34f + crag * 0.28f + grain * 0.18f - crackMask + (rnd.nextFloat() - 0.5f) * 0.04f).coerceIn(0.05f, 0.72f)
-                val moss = ((tileableNoise(u, v, 6, 6, 983) - 0.58f) * 2.6f).coerceIn(0f, 0.45f)
-                val r = ((rockVal * 0.84f * (1f - moss * 0.42f)) * 255f).toInt().coerceIn(0, 255)
-                val g = ((rockVal * 0.90f * (1f + moss * 0.22f)) * 255f).toInt().coerceIn(0, 255)
-                val b = ((rockVal * 0.98f * (1f - moss * 0.30f)) * 255f).toInt().coerceIn(0, 255)
-                pixels[y * sz + x] = Color.argb(255, r, g, b)
+                // Domain warp (целочисленные периоды -> 100% бесшовность!)
+                val wu = (u + (tileableNoise(u, v, 4, 4, 907) - 0.5f) * 0.11f + 1f) % 1f
+                val wv = (v + (tileableNoise(u, v, 4, 4, 919) - 0.5f) * 0.14f + 1f) % 1f
+
+                // Горизонтальная слоистость горной породы + крупные сколы + мелкое зерно камня
+                val strata = tileableNoise(wu, wv, 4, 12, 929)
+                val blocks = tileableNoise(wu, wv, 8, 8, 941)
+                val detail = tileableNoise(u, v, 20, 20, 953)
+                val grit = tileableNoise(u, v, 44, 44, 967)
+
+                // Тонкие реалистичные трещины (узкая полоса 0.045, глубина макс 0.16 — никаких чёрных разводов!)
+                val ridge1 = abs(tileableNoise(wu, wv, 6, 10, 977) - 0.5f)
+                val ridge2 = abs(tileableNoise(wu, wv, 12, 6, 983) - 0.5f)
+                val crack1 = (1f - (ridge1 / 0.048f).coerceIn(0f, 1f))
+                val crack2 = (1f - (ridge2 / 0.040f).coerceIn(0f, 1f))
+                val crack = max(crack1 * crack1, crack2 * crack2 * 0.75f) * 0.22f
+
+                val h = (strata * 0.36f + blocks * 0.32f + detail * 0.20f + grit * 0.12f - crack).coerceIn(0.08f, 1.0f)
+                val idx = y * sz + x
+                height[idx] = h
+                // Мох растёт в углублениях и по влажным уступам
+                val mNoise = tileableNoise(u, v, 6, 6, 991) * 0.65f + tileableNoise(u, v, 16, 16, 997) * 0.35f
+                mossArr[idx] = ((mNoise - 0.48f) * 2.1f + crack * 0.85f).coerceIn(0f, 0.72f)
+                mineralArr[idx] = tileableNoise(u, v, 8, 8, 1009)
             }
         }
-        bmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
-        return bmp
+
+        val albBmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        val nrmBmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        val pixels = obtainScratch(sz * sz)
+
+        // 1. Albedo: натуральный влажный тёмно-серый андезит с тёпло-бурыми минеральными прожилками и влажным мхом
+        for (i in 0 until sz * sz) {
+            val h = height[i]
+            val m = mossArr[i]
+            val minT = mineralArr[i]
+            val baseVal = (0.26f + h * 0.38f).coerceIn(0.22f, 0.68f)
+            // Лёгкий естественный сдвиг оттенка камня (холодный сланец <-> тёплый бурый гранит)
+            val stoneR = baseVal * (0.90f + minT * 0.14f)
+            val stoneG = baseVal * (0.92f + minT * 0.08f)
+            val stoneB = baseVal * (0.98f - minT * 0.08f)
+            // Натуральный влажный горный мох
+            val mossR = baseVal * 0.48f
+            val mossG = baseVal * 0.74f
+            val mossB = baseVal * 0.50f
+            val r = ((stoneR + (mossR - stoneR) * m) * 255f).toInt().coerceIn(38, 215)
+            val g = ((stoneG + (mossG - stoneG) * m) * 255f).toInt().coerceIn(42, 220)
+            val b = ((stoneB + (mossB - stoneB) * m) * 255f).toInt().coerceIn(44, 225)
+            pixels[i] = Color.argb(255, r, g, b)
+        }
+        albBmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
+
+        // 2. Tangent-Space Normal Map из точно той же карты высот (циклическая свёртка без швов)
+        val nStr = 3.2f
+        for (y in 0 until sz) {
+            val ym = (y + sz - 1) % sz
+            val yp = (y + 1) % sz
+            for (x in 0 until sz) {
+                val xm = (x + sz - 1) % sz
+                val xp = (x + 1) % sz
+                val gx = (height[y * sz + xp] - height[y * sz + xm]) * nStr
+                val gy = (height[yp * sz + x] - height[ym * sz + x]) * nStr
+                var nx = -gx
+                var ny = -gy
+                var nz = 1.0f
+                val invL = 1f / sqrt(nx * nx + ny * ny + nz * nz)
+                nx *= invL; ny *= invL; nz *= invL
+                val cr = ((nx * 0.5f + 0.5f) * 255f).toInt().coerceIn(0, 255)
+                val cg = ((ny * 0.5f + 0.5f) * 255f).toInt().coerceIn(0, 255)
+                val cb = ((nz * 0.5f + 0.5f) * 255f).toInt().coerceIn(128, 255)
+                pixels[y * sz + x] = Color.argb(255, cr, cg, cb)
+            }
+        }
+        nrmBmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
+        return Pair(albBmp, nrmBmp)
     }
 
     /** Потёртая жёлто-чёрная диагональная разметка крутых поворотов (как в видеореференсах!). */

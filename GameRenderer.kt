@@ -38,6 +38,7 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private val sparksEffect = CollisionSparksEffect()
     private val exhaustFlame = ExhaustFlameEffect()
     private val landmarkProps = LandmarkPropManager()
+    private val tougeForest = TougeForestRenderer()
 
     private var cityTextures: CityTextures? = null
     private var activeTexTier = -1
@@ -933,14 +934,42 @@ void main() {
         specStr = mix(0.22, 0.85, mWet);
 
     } else if (uMatType == 22) {
-        // Влажные базальтовые и гранитные горные скалы перевала Touge
-        vec3 albTex = texture(uAlbedo, vUv).rgb;
-        baseCol = pow(max(albTex, vec3(0.0)), vec3(2.05)) * vec3(0.76, 0.84, 0.94);
-        if (uMicroDetail > 0.5 && uQualityTier >= 2 && camDist < 65.0) {
-            n = applyConcreteMicroBump(n, vWorld, (uQualityTier >= 3 ? 0.26 : 0.18) * (1.0 - camDist / 65.0));
+        // Трипланарное наложение влажных горных скал и лесного мха (0% растяжений UV, 0% швов, 0% чёрных разводов!)
+        vec3 triW = pow(abs(n), vec3(4.0));
+        triW /= max(triW.x + triW.y + triW.z, 0.0001);
+        float rockScale = 0.105;
+        vec2 uvX = vWorld.zy * rockScale;
+        vec2 uvY = vWorld.xz * rockScale;
+        vec2 uvZ = vWorld.xy * rockScale;
+        vec3 rockX = texture(uAlbedo, uvX).rgb;
+        vec3 rockY = texture(uAlbedo, uvY).rgb;
+        vec3 rockZ = texture(uAlbedo, uvZ).rgb;
+        vec3 rockSrgb = rockX * triW.x + rockY * triW.y + rockZ * triW.z;
+        vec3 rockLin = pow(max(rockSrgb, vec3(0.0)), vec3(2.10));
+
+        // Плавная мировая макро-вариация оттенка скал (слои породы + влажность у подножия без тёмных пятен)
+        float macroStone = 0.86 + 0.28 * sin(vWorld.x * 0.035 + vWorld.z * 0.029) * cos(vWorld.y * 0.12);
+        rockLin *= macroStone * vec3(0.84, 0.90, 0.98);
+
+        // На пологих участках и обочинах камень естественно переходит в влажную лесную подстилку и мох
+        float mossSlope = smoothstep(0.60, 0.88, n.y);
+        float mossPatch = 0.55 + 0.45 * sin(vWorld.x * 0.08 - vWorld.z * 0.07);
+        vec3 forestFloor = rockLin * vec3(0.56, 0.96, 0.62);
+        baseCol = mix(rockLin, forestFloor, mossSlope * (0.48 + 0.36 * mossPatch));
+
+        // Трипланарная карта нормалей горной породы из uAux (mountainRockNormal) без диагональных швов!
+        if (uMicroDetail > 0.5 && uQualityTier >= 1 && camDist < 85.0) {
+            float nStr = ((uQualityTier >= 3) ? 0.52 : ((uQualityTier == 2) ? 0.40 : 0.28)) * (1.0 - camDist / 85.0);
+            vec2 nxT = texture(uAux, uvX).rg * 2.0 - 1.0;
+            vec2 nyT = texture(uAux, uvY).rg * 2.0 - 1.0;
+            vec2 nzT = texture(uAux, uvZ).rg * 2.0 - 1.0;
+            vec3 pert = vec3(0.0, nxT.y, nxT.x) * triW.x
+                      + vec3(nyT.x, 0.0, nyT.y) * triW.y
+                      + vec3(nzT.x, nzT.y, 0.0) * triW.z;
+            n = normalize(n + pert * nStr);
         }
-        rough = 0.78;
-        specStr = 0.24;
+        rough = mix(0.74, 0.88, mossSlope);
+        specStr = mix(0.28, 0.14, mossSlope);
     }
 
     // === ГЛУБОКАЯ НОЧЬ БЕЗ СЕРОЙ ЗАСВЕТКИ + ЕСТЕСТВЕННЫЕ ГЛУБОКИЕ ТЕНИ ===
@@ -1903,6 +1932,7 @@ void main() {
         sparksEffect.resetGlHandles()
         exhaustFlame.resetGlHandles()
         landmarkProps.resetGlHandles()
+        tougeForest.resetGlHandles()
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -2076,6 +2106,7 @@ void main() {
         driftEffects.init(::linkProgram)
         sparksEffect.init(::linkProgram)
         exhaustFlame.init(::linkProgram)
+        tougeForest.init(::linkProgram)
 
         texManager.init()
         val initQ = GraphicsSettings.quality
@@ -2096,6 +2127,9 @@ void main() {
         // В новом контексте cityWorld уже обнулён без glDelete* — создаём активную карту (Город или Горный Touge)
         track.loadMap(selectedMap)
         cityWorld = if (selectedMap == MapId.TOUGE_PASS) TougeBuilder.build(track) else CityBuilder.build(track)
+        if (selectedMap == MapId.TOUGE_PASS) {
+            tougeForest.ensureLoaded(context.assets, texManager, track, initQ.texResolutionTier)
+        }
 
         // В новом контексте carAssembly уже обнулён без glDelete* — пересоздаём меши и загружаем все текстуры из CPU-кэша GLB
         loadSelectedCar(selectedCar, releaseOldGlResources = false)
@@ -2235,7 +2269,7 @@ void main() {
             WorldMaterialType.FOLIAGE -> { albTex = ct.foliageAlbedo; auxTex = texManager.blackTexId }
             WorldMaterialType.CURVE_CHEVRON -> { albTex = ct.curveChevronAlbedo; auxTex = ct.roadWetMacro }
             WorldMaterialType.ROAD_MARKING -> { albTex = ct.roadMarkingAlbedo; auxTex = ct.roadWetMacro }
-            WorldMaterialType.MOUNTAIN_ROCK -> { albTex = ct.mountainRockAlbedo; auxTex = texManager.blackTexId }
+            WorldMaterialType.MOUNTAIN_ROCK -> { albTex = ct.mountainRockAlbedo; auxTex = ct.mountainRockNormal }
             else -> { albTex = texManager.whiteTexId; auxTex = texManager.blackTexId }
         }
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -2674,6 +2708,10 @@ void main() {
             }
         }
 
+        if (selectedMap == MapId.TOUGE_PASS && tougeForest.loaded) {
+            tougeForest.drawShadows(shadowMapper.lightVP, centerX, centerZ, ext)
+        }
+
         GLES30.glBindVertexArray(0)
         shadowMapper.endShadowPass()
     }
@@ -2715,6 +2753,9 @@ void main() {
             if (landmarkProps.loaded) {
                 landmarkProps.updatePropAtlasTexture(rebuilt.streetPropAtlas)
             }
+            if (selectedMap == MapId.TOUGE_PASS) {
+                tougeForest.ensureLoaded(context.assets, texManager, track, quality.texResolutionTier)
+            }
         }
         if (quality.postProcessEnabled) {
             postProcessor.resize(
@@ -2734,7 +2775,9 @@ void main() {
             cityWorld = null
             track.loadMap(nextMapId)
             cityWorld = if (nextMapId == MapId.TOUGE_PASS) TougeBuilder.build(track) else CityBuilder.build(track)
-            if (nextMapId == MapId.SHUTOKU_CITY && !landmarkProps.loaded) {
+            if (nextMapId == MapId.TOUGE_PASS) {
+                tougeForest.ensureLoaded(context.assets, texManager, track, quality.texResolutionTier)
+            } else if (!landmarkProps.loaded) {
                 pendingLandmarkLoad = true
             }
             Input.clearAll()
@@ -2970,9 +3013,37 @@ void main() {
             GLES30.glBindVertexArray(0)
         }
 
-        // 3. Город, детализированный асфальт и контактные следы/тень
+        // 3. Город / горный перевал Touge, детализированный асфальт, инстансированный хвойный лес и следы/тень
         if (world != null && ct != null) {
             drawWorld(world, ct, quality, sceneHdr, tunnelFac, ex, ey, ez, elapsed)
+
+            if (selectedMap == MapId.TOUGE_PASS && tougeForest.loaded) {
+                val fFx = sin(car.h); val fFz = cos(car.h)
+                val fLx = fFz; val fLz = -fFx
+                val fSpc = selectedCar
+                val fHeadY = fSpc.headlightY + car.y
+                val fBeamPitchY = (-0.018f - sin(car.physics.pitch)).coerceIn(-0.18f, 0.14f)
+                tougeForest.prepareVisible(ex, ey, ez, frustum, quality)
+                tougeForest.draw(
+                    vp = vp,
+                    camX = ex, camY = ey, camZ = ez,
+                    elapsed = elapsed,
+                    quality = quality,
+                    tunnelFac = tunnelFac,
+                    lampPosBuf = lampPosBuf,
+                    lampColBuf = lampColBuf,
+                    headLX = car.x + fFx * fSpc.headlightZ + fLx * fSpc.headlightHalfX,
+                    headLY = fHeadY,
+                    headLZ = car.z + fFz * fSpc.headlightZ + fLz * fSpc.headlightHalfX,
+                    headRX = car.x + fFx * fSpc.headlightZ - fLx * fSpc.headlightHalfX,
+                    headRY = fHeadY,
+                    headRZ = car.z + fFz * fSpc.headlightZ - fLz * fSpc.headlightHalfX,
+                    headDirX = fFx, headDirY = fBeamPitchY, headDirZ = fFz,
+                    headLeftX = fLx, headLeftZ = fLz,
+                    shadowMapper = shadowMapper,
+                    sceneHdr = sceneHdr
+                )
+            }
 
             val wFl = car.physics.wheels[WheelId.FL.index].config
             val wRl = car.physics.wheels[WheelId.RL.index].config

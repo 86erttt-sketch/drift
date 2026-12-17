@@ -24,3 +24,8 @@
   - Author: Ddiaz Design (https://sketchfab.com/ddiaz-design)
   - License: CC-BY-NC-SA-4.0 (http://creativecommons.org/licenses/by-nc-sa/4.0/) — Non-Commercial, ShareAlike (not licensed for commercial distribution without separate permission from the author)
   - Source: https://sketchfab.com/3d-models/2015-dodge-challenger-lbperformance-db846e9b985e4ae4934a5d9b6d1683f2
+
+- **Pine trees pack (lowpoly, game ready, LODs)** (`pine_trees_pack_lowpoly_game_ready_lods.glb`)
+  - Author: LOLIPOP (https://sketchfab.com/lolipop_1707)
+  - License: CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+  - Source: https://sketchfab.com/3d-models/pine-trees-pack-lowpoly-game-ready-lods-e1e9c07b8e2e445c943fec660beefba2

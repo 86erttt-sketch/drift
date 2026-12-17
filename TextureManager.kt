@@ -59,9 +59,15 @@ class TextureManager {
      * исходные линейные значения каналов без цветовой гамма-конверсии и premultiply.
      * Возвращает 0 при ошибке декодирования (без подмены фиктивной текстурой).
      */
-    fun uploadEncodedImageOrZero(bytes: ByteArray, linearData: Boolean = false): Int {
+    fun uploadEncodedImageOrZero(
+        bytes: ByteArray,
+        linearData: Boolean = false,
+        sampleSize: Int = 1,
+        repeatWrap: Boolean = true
+    ): Int {
         if (bytes.isEmpty()) return 0
         val opts = BitmapFactory.Options().apply {
+            inSampleSize = if (sampleSize > 1) sampleSize else 1
             inScaled = false
             inPremultiplied = false
             inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -70,7 +76,7 @@ class TextureManager {
         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return 0
         // Загружаем сырой GL_RGBA8 без авто-sRGB; baseColor/emissive линеаризуются в шейдере,
         // а linearData-карты (normal, metallicRoughness, occlusion) читаются в шейдере напрямую.
-        val texId = uploadBitmapRaw(bmp, repeatWrap = true, generateMipmaps = true, recycleAfter = true)
+        val texId = uploadBitmapRaw(bmp, repeatWrap = repeatWrap, generateMipmaps = true, recycleAfter = true)
         return texId
     }
 
