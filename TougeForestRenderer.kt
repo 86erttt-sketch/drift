@@ -306,14 +306,15 @@ void main() {
     bool foliage = (uIsFoliage > 0.5);
 
     // Согласованное сумеречное освещение перевала Touge (холодный сине-серый свод + тёплый отсвет заката на макушках)
-    vec3 amb = mix(vec3(0.014, 0.026, 0.038), vec3(0.036, 0.064, 0.088), hemi) * openSky * ao;
-    amb *= mix(0.55, 1.0, shadowFac);
+    // Густая холодная хвоя: низкий ambient сохраняет глубину между деревьями, верхушки ловят сине-бирюзовый sky light.
+    vec3 amb = mix(vec3(0.004, 0.014, 0.021), vec3(0.018, 0.046, 0.064), hemi) * openSky * ao;
+    amb *= mix(0.42, 1.0, shadowFac);
 
     float sunWrap = foliage ? clamp((dot(n, SUNSET_DIR) + 0.42) / 1.42, 0.0, 1.0) : max(dot(n, SUNSET_DIR), 0.0);
     float skyWrap = foliage ? clamp((dot(n, SUN_DIR) + 0.35) / 1.35, 0.0, 1.0) : max(dot(n, SUN_DIR), 0.0);
     vec3 light = amb
-        + vec3(0.95, 0.52, 0.22) * (sunWrap * (0.10 + 0.12 * vHeightFrac) * openSky * shadowFac)
-        + vec3(0.56, 0.76, 0.94) * (skyWrap * 0.14 * openSky * shadowFac);
+        + vec3(0.035, 0.105, 0.135) * (sunWrap * (0.08 + 0.08 * vHeightFrac) * openSky * shadowFac)
+        + vec3(0.34, 0.66, 0.86) * (skyWrap * 0.16 * openSky * shadowFac);
 
     // Дорожные фонари (до 4 ближайших и только до 95м — экономит цикл на сотнях дальних билбордов!)
     if (camDist < 95.0) {
@@ -349,15 +350,15 @@ void main() {
     vec3 rayDir = -viewDir;
     vec2 sunAz = normalize(vec2(-0.58, 0.81));
     float sunScatter = clamp(dot(normalize(rayDir.xz + vec2(0.0001)), sunAz) * 0.5 + 0.5, 0.0, 1.0);
-    vec3 mistBase = vec3(0.030, 0.064, 0.094);
-    vec3 mistWarm = vec3(0.26, 0.12, 0.038) * (sunScatter * sunScatter) * smoothstep(-0.12, 0.14, rayDir.y);
-    vec3 tougeFogCol = mistBase + mistWarm * 0.52;
+    vec3 mistBase = vec3(0.018, 0.052, 0.074);
+    vec3 mistWarm = vec3(0.035, 0.075, 0.090) * (sunScatter * sunScatter) * smoothstep(-0.12, 0.14, rayDir.y);
+    vec3 tougeFogCol = mistBase + mistWarm * 0.24;
 
     float relY = vWorld.y - uCam.y;
     float valleyPool = exp(-max(relY + 6.0, 0.0) * 0.052);
     float mistWisp = 0.89 + 0.22 * sin(vWorld.x * 0.022 + vWorld.z * 0.018 + uTime * 0.12);
     float fogDist = max(0.0, camDist - 18.0);
-    float dens = mix(0.0028, 0.0074, valleyPool) * mistWisp;
+    float dens = mix(0.0034, 0.0082, valleyPool) * mistWisp;
     float f = 1.0 - exp(-fogDist * dens);
     col = mix(col, tougeFogCol, clamp(f, 0.0, 0.93));
 

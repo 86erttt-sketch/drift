@@ -361,20 +361,21 @@ void main() {
     if (uIsTouge > 0.5) {
         // Атмосферное сумеречное небо японского горного перевала (без звёзд, луны и галактик):
         // холодный сине-серый верх и туман + тёплый оранжево-золотой свет уходящего заката у горизонта
-        vec3 zenith = vec3(0.004, 0.011, 0.022);
-        vec3 midSky = vec3(0.022, 0.048, 0.076);
-        vec3 horizon = vec3(0.042, 0.076, 0.106);
+        // Холодное глубокое ночное небо: тёмный petrol-blue сверху, мягкий сине-бирюзовый горизонт.
+        vec3 zenith = vec3(0.0025, 0.008, 0.018);
+        vec3 midSky = vec3(0.010, 0.034, 0.055);
+        vec3 horizon = vec3(0.020, 0.064, 0.086);
 
         col = mix(horizon, midSky, pow(y, 0.48));
         col = mix(col, zenith, smoothstep(0.16, 0.72, y));
 
-        // Тёплое оранжево-золотое зарево вдоль горизонта (ориентировано к закатной стороне перевала)
+        // Закатное золото почти убрано: основная атмосфера холодная, тёплые акценты оставлены фарам.
         vec2 sunAz = normalize(vec2(-0.58, 0.81));
         vec2 dirHor = normalize(dir.xz + vec2(0.0001));
         float sunAlign = clamp(dot(dirHor, sunAz) * 0.5 + 0.5, 0.0, 1.0);
-        float sunsetGlow = exp(-y * 7.8) * (0.28 + 0.72 * sunAlign * sunAlign);
-        float tightBand = exp(-y * 16.5) * (0.35 + 0.65 * pow(sunAlign, 3.0));
-        col += vec3(0.30, 0.125, 0.032) * sunsetGlow + vec3(0.24, 0.10, 0.024) * tightBand;
+        float sunsetGlow = exp(-y * 7.8) * (0.18 + 0.30 * sunAlign * sunAlign);
+        float tightBand = exp(-y * 16.5) * (0.12 + 0.18 * pow(sunAlign, 3.0));
+        col += vec3(0.018, 0.040, 0.052) * sunsetGlow + vec3(0.010, 0.026, 0.036) * tightBand;
 
         // Низкая полоса горной дымки и тёмные облака над хребтами
         if (y > 0.01) {
@@ -382,7 +383,7 @@ void main() {
             float c1 = noise2(cUv * 2.2);
             float c2 = noise2(cUv * 4.8 + vec2(5.3, 2.7));
             float cloud = smoothstep(0.38, 0.84, c1 * 0.62 + c2 * 0.38) * smoothstep(0.01, 0.24, y) * exp(-y * 1.9);
-            vec3 mistCloud = mix(vec3(0.020, 0.042, 0.064), vec3(0.18, 0.088, 0.035), sunsetGlow * 0.85);
+            vec3 mistCloud = vec3(0.012, 0.038, 0.055);
             col = mix(col, mistCloud, cloud * 0.42);
         }
     } else {
@@ -986,16 +987,15 @@ void main() {
     vec3 light;
     if (uIsTouge > 0.5) {
         // Сумеречный горный перевал: холодный сине-серый свет неба + тёплый отсвет заката с горизонта
-        vec3 tougeRoadAmb = mix(vec3(0.010, 0.018, 0.026), vec3(0.026, 0.044, 0.062), hemi);
-        vec3 tougeEnvAmb = mix(vec3(0.012, 0.022, 0.032), vec3(0.032, 0.056, 0.078), hemi);
+        vec3 tougeRoadAmb = mix(vec3(0.004, 0.012, 0.020), vec3(0.012, 0.034, 0.050), hemi);
+        vec3 tougeEnvAmb = mix(vec3(0.006, 0.016, 0.025), vec3(0.018, 0.046, 0.064), hemi);
         amb = (isArchSurf ? tougeEnvAmb : tougeRoadAmb) * openSky;
-        amb *= mix(isArchSurf ? 0.50 : 0.34, 1.0, shadowFac);
-        amb += vec3(0.026, 0.017, 0.009) * uTunnelFactor;
+        // Контрастнее контактные и направленные тени, но без полного провала объектов в чёрный.
+        amb *= mix(isArchSurf ? 0.38 : 0.25, 1.0, shadowFac);
+        amb += vec3(0.008, 0.020, 0.028) * uTunnelFactor;
 
-        vec3 sunsetDir = normalize(vec3(-0.56, 0.20, 0.80));
-        float sunsetDif = max(dot(n, sunsetDir), 0.0) * (isArchSurf ? 0.12 : 0.09) * openSky * shadowFac;
-        float coolSkyDif = max(dot(n, SUN_DIR), 0.0) * (isArchSurf ? 0.11 : 0.07) * openSky * shadowFac;
-        light = amb + vec3(0.95, 0.54, 0.22) * sunsetDif + vec3(0.55, 0.74, 0.92) * coolSkyDif;
+        float coolSkyDif = max(dot(n, SUN_DIR), 0.0) * (isArchSurf ? 0.16 : 0.11) * openSky * shadowFac;
+        light = amb + vec3(0.34, 0.66, 0.88) * coolSkyDif;
     } else {
         vec3 roadAmb = mix(vec3(0.0055, 0.0062, 0.0092), vec3(0.013, 0.015, 0.022), hemi);
         vec3 archAmb = mix(vec3(0.016, 0.017, 0.022), vec3(0.028, 0.032, 0.044), hemi);
@@ -1158,9 +1158,9 @@ void main() {
         vec3 rayDir = -viewDir;
         vec2 sunAz = normalize(vec2(-0.58, 0.81));
         float sunScatter = clamp(dot(normalize(rayDir.xz + vec2(0.0001)), sunAz) * 0.5 + 0.5, 0.0, 1.0);
-        vec3 mistBase = vec3(0.030, 0.064, 0.094);
-        vec3 mistWarm = vec3(0.26, 0.12, 0.038) * (sunScatter * sunScatter) * smoothstep(-0.12, 0.14, rayDir.y);
-        vec3 tougeFogCol = mistBase + mistWarm * 0.52;
+        vec3 mistBase = vec3(0.018, 0.052, 0.074);
+        vec3 mistWarm = vec3(0.035, 0.075, 0.090) * (sunScatter * sunScatter) * smoothstep(-0.12, 0.14, rayDir.y);
+        vec3 tougeFogCol = mistBase + mistWarm * 0.24;
 
         float relY = vWorld.y - uCam.y;
         float valleyPool = exp(-max(relY + 6.0, 0.0) * 0.052);
@@ -1687,9 +1687,12 @@ void main() {
     float openSky = 1.0 - uTunnelFactor * 0.68;
     float hemi = 0.5 + 0.5 * n.y;
     float carShadow = calcModelShadow(vWorld, geomN, isVehicle);
-    vec3 amb = mix(vec3(0.011, 0.012, 0.016), vec3(0.027, 0.033, 0.054), hemi) * openSky;
-    amb *= mix(isVehicle ? 0.34 : 0.42, 1.0, carShadow);
-    amb += vec3(0.024, 0.020, 0.016) * uTunnelFactor;
+    vec3 cityAmb = mix(vec3(0.011, 0.012, 0.016), vec3(0.027, 0.033, 0.054), hemi);
+    vec3 tougeAmb = mix(vec3(0.004, 0.012, 0.021), vec3(0.016, 0.042, 0.062), hemi);
+    vec3 amb = mix(cityAmb, tougeAmb, uIsTouge) * openSky;
+    // На кузове сохраняется глубокая тень от зеркал, спойлера и арок; холодный sky-fill оставляет панели читаемыми.
+    amb *= mix(isVehicle ? (uIsTouge > 0.5 ? 0.27 : 0.34) : 0.42, 1.0, carShadow);
+    amb += mix(vec3(0.024, 0.020, 0.016), vec3(0.008, 0.020, 0.030), uIsTouge) * uTunnelFactor;
 
     // Пропускание света сквозь верхний слой лака внутрь базового покрытия (энергетическая сохранность)
     float ccTrans = 1.0 - ccFresEnv;
@@ -1738,7 +1741,7 @@ void main() {
     }
 
     // 8. Направленный свет ночного неба/города (с чёткими тенями от спойлера, зеркал и арок)
-    vec3 moonRad = vec3(0.66, 0.80, 1.0) * (0.18 * openSky * carShadow);
+    vec3 moonRad = mix(vec3(0.66, 0.80, 1.0), vec3(0.42, 0.72, 1.0), uIsTouge) * ((mix(0.18, 0.23, uIsTouge)) * openSky * carShadow);
     evalPbrLight(SUN_DIR * 60.0, 60.0, 0.0, moonRad, n, ccN, viewDir, ndv, refl, ccRefl, fCcOut, paintAlbedo, F0, multiScatter, metallic, effRough, alphaRough, cc, ccAlpha, isCarPaint || isGlass, 0.0, diffTotal, specTotal);
 
     // 9. Уличные фонари: Karis Representative-Point отражение реальных плафонов (~0.72м) на капоте, крыше и дверях!
@@ -1841,8 +1844,8 @@ void main() {
     }
 
     // Воздушная перспектива только за 18м (на самом автомобиле 0% дымки!)
-    vec3 horizonFog = (uIsTouge > 0.5) ? vec3(0.032, 0.068, 0.100) : vec3(0.006, 0.009, 0.016);
-    float fogRate = (uIsTouge > 0.5) ? 0.0065 : 0.0030;
+    vec3 horizonFog = (uIsTouge > 0.5) ? vec3(0.018, 0.052, 0.076) : vec3(0.006, 0.009, 0.016);
+    float fogRate = (uIsTouge > 0.5) ? 0.0072 : 0.0030;
     float fogD = max(0.0, length(vWorld - uCam) - 18.0);
     float f = 1.0 - exp(-fogD * fogRate);
     col = mix(col, horizonFog, clamp(f, 0.0, 0.90));
