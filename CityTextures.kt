@@ -376,8 +376,10 @@ class CityTextures(
                 val p2 = tileableNoise(u, v, 11, 15, 83)
                 val p3 = tileableNoise(u, v, 29, 29, 97)
                 val rawWet = p1 * 0.48f + p2 * 0.34f + p3 * 0.18f
-                val wetLin = ((rawWet - 0.56f) / 0.22f).coerceIn(0f, 1f)
-                val wetSmooth = wetLin * wetLin * (3f - 2f * wetLin) * 0.90f
+                val poolLin = ((rawWet - 0.46f) / 0.20f).coerceIn(0f, 1f)
+                val poolSmooth = poolLin * poolLin * (3f - 2f * poolLin) * 0.96f
+                val dampFilm = (0.16f + p2 * 0.16f + p3 * 0.08f).coerceIn(0.14f, 0.38f)
+                val wetSmooth = max(dampFilm, poolSmooth)
 
                 // Выразительные естественные вариации тона асфальта и ремонтные полосы
                 val m1 = tileableNoise(u, v, 3, 5, 163)
@@ -1090,25 +1092,25 @@ class CityTextures(
         )
 
         val specs = arrayOf(
-            SignSpec("渋谷", "SHIBUYA", Color.rgb(30, 8, 18), Color.rgb(248, 52, 112), Color.rgb(255, 210, 228), false),
-            SignSpec("新宿", "SHINJUKU", Color.rgb(8, 20, 38), Color.rgb(42, 205, 250), Color.rgb(212, 246, 255), false),
-            SignSpec("ラーメン", "RAMEN 24H", Color.rgb(38, 14, 6), Color.rgb(252, 148, 30), Color.rgb(255, 236, 178), false),
-            SignSpec("カラオケ", "KARAOKE", Color.rgb(18, 12, 36), Color.rgb(168, 92, 250), Color.rgb(236, 220, 255), false),
+            SignSpec("ラーメン", "RAMEN", Color.rgb(46, 14, 8), Color.rgb(232, 72, 36), Color.rgb(255, 242, 214), false),
+            SignSpec("居酒屋", "IZAKAYA", Color.rgb(40, 20, 8), Color.rgb(236, 166, 44), Color.rgb(255, 245, 212), false),
+            SignSpec("珈琲", "KISSATEN", Color.rgb(30, 20, 14), Color.rgb(222, 174, 96), Color.rgb(252, 240, 214), false),
+            SignSpec("駐車場", "PARKING 24H", Color.rgb(12, 30, 62), Color.rgb(58, 146, 236), Color.rgb(232, 244, 255), false),
 
-            SignSpec("ドリフト", "DRIFT CLUB", Color.rgb(36, 8, 10), Color.rgb(248, 48, 56), Color.rgb(255, 222, 215), false),
-            SignSpec("湾岸", "WANGAN GT", Color.rgb(6, 26, 34), Color.rgb(34, 232, 204), Color.rgb(215, 252, 246), false),
-            SignSpec("居酒屋", "IZAKAYA", Color.rgb(42, 22, 6), Color.rgb(250, 188, 46), Color.rgb(255, 244, 202), false),
-            SignSpec("ゲーム", "ARCADE 24H", Color.rgb(10, 18, 44), Color.rgb(78, 152, 252), Color.rgb(220, 238, 255), false),
+            SignSpec("焼鳥", "YAKITORI", Color.rgb(44, 12, 10), Color.rgb(224, 58, 42), Color.rgb(255, 236, 218), false),
+            SignSpec("整備工場", "AUTO GARAGE", Color.rgb(16, 28, 42), Color.rgb(92, 168, 224), Color.rgb(232, 244, 252), false),
+            SignSpec("寿司", "SUSHI BAR", Color.rgb(26, 20, 14), Color.rgb(232, 194, 112), Color.rgb(255, 248, 226), false),
+            SignSpec("カラオケ", "KARAOKE", Color.rgb(16, 26, 48), Color.rgb(72, 164, 242), Color.rgb(230, 244, 255), false),
 
-            SignSpec("定食", "DINER", Color.rgb(34, 24, 10), Color.rgb(250, 208, 98), Color.rgb(255, 248, 224), true),
-            SignSpec("チューン", "APEX GARAGE", Color.rgb(36, 8, 14), Color.rgb(248, 56, 88), Color.rgb(255, 232, 236), true),
-            SignSpec("深夜", "MIDNIGHT", Color.rgb(10, 16, 38), Color.rgb(68, 178, 252), Color.rgb(224, 242, 255), true),
-            SignSpec("ターボ", "SR20 TURBO", Color.rgb(34, 12, 24), Color.rgb(245, 76, 162), Color.rgb(255, 224, 240), true),
+            SignSpec("中華そば", "NOODLES", Color.rgb(44, 14, 8), Color.rgb(238, 96, 36), Color.rgb(255, 240, 210), true),
+            SignSpec("定食", "DINER", Color.rgb(38, 26, 12), Color.rgb(236, 192, 86), Color.rgb(255, 248, 226), true),
+            SignSpec("酒処", "SAKE BAR", Color.rgb(34, 14, 12), Color.rgb(218, 62, 46), Color.rgb(255, 238, 224), true),
+            SignSpec("営業中", "OPEN 24H", Color.rgb(42, 22, 8), Color.rgb(242, 158, 42), Color.rgb(255, 244, 210), true),
 
-            SignSpec("首都高", "SHUTO C1", Color.rgb(6, 30, 20), Color.rgb(48, 228, 134), Color.rgb(224, 252, 236), false),
-            SignSpec("東京", "TOKYO NIGHT", Color.rgb(36, 10, 22), Color.rgb(248, 62, 138), Color.rgb(255, 228, 240), false),
-            SignSpec("中華そば", "RAMEN SHOP", Color.rgb(42, 12, 8), Color.rgb(252, 92, 34), Color.rgb(255, 236, 200), true),
-            SignSpec("営業中", "OPEN 24H", Color.rgb(38, 18, 6), Color.rgb(252, 162, 38), Color.rgb(255, 242, 202), true)
+            SignSpec("首都高", "SHUTO C1", Color.rgb(10, 42, 26), Color.rgb(54, 196, 118), Color.rgb(232, 252, 240), false),
+            SignSpec("渋谷", "SHIBUYA", Color.rgb(28, 16, 22), Color.rgb(228, 76, 86), Color.rgb(255, 236, 240), false),
+            SignSpec("喫茶店", "CAFE", Color.rgb(34, 22, 14), Color.rgb(228, 178, 92), Color.rgb(255, 245, 220), true),
+            SignSpec("薬局", "DRUGSTORE", Color.rgb(10, 38, 32), Color.rgb(52, 188, 146), Color.rgb(230, 252, 246), true)
         )
 
         val cell = sz / 4f
@@ -1502,25 +1504,42 @@ class CityTextures(
             canvas.drawText("24H COIN", x0 + cw * 0.5f, y0 + ch * 0.91f, pTxt)
         }
 
-        // Слот 7: Японская керамическая кирпичная кладка
+        // Слот 7: Японское ночное кафе / кофейня Kissaten & Bakery
         run {
             val x0 = 3f * cw; val y0 = ch
-            val bRnd = Random(991)
-            p.color = Color.rgb(42, 38, 38)
+            p.color = Color.rgb(58, 42, 34)
             canvas.drawRect(x0, y0, x0 + cw, y0 + ch, p)
-            val rows = 16; val cols = 6
-            val bh = ch / rows; val bw = cw / cols
-            for (r in 0 until rows) {
-                val shift = if (r % 2 == 1) bw * 0.5f else 0f
-                for (c in -1..cols) {
-                    val bx0 = max(x0, x0 + c * bw + shift + 2f * sc)
-                    val bx1 = min(x0 + cw, x0 + (c + 1) * bw + shift - 2f * sc)
-                    if (bx1 <= bx0) continue
-                    val tone = 72 + bRnd.nextInt(30)
-                    p.color = Color.rgb(tone + 22, tone, tone - 8)
-                    canvas.drawRect(bx0, y0 + r * bh + 2f * sc, bx1, y0 + (r + 1) * bh - 2f * sc, p)
-                }
+            p.color = Color.rgb(34, 24, 18)
+            canvas.drawRect(x0 + 8f * sc, y0 + 10f * sc, x0 + cw - 8f * sc, y0 + ch * 0.22f, p)
+            pTxt.color = Color.rgb(246, 214, 146); pTxt.textSize = 30f * sc
+            canvas.drawText("珈琲  CAFE", x0 + cw * 0.5f, y0 + ch * 0.14f, pTxt)
+            pTxt.color = Color.rgb(214, 174, 108); pTxt.textSize = 18f * sc
+            canvas.drawText("COFFEE & BAKERY", x0 + cw * 0.5f, y0 + ch * 0.20f, pTxt)
+            val wx0 = x0 + 12f * sc; val wx1 = x0 + cw - 12f * sc
+            val wy0 = y0 + ch * 0.24f; val wy1 = y0 + ch * 0.80f
+            p.shader = LinearGradient(
+                wx0, wy0, wx0, wy1,
+                Color.rgb(252, 212, 136), Color.rgb(168, 104, 48), Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(wx0, wy0, wx1, wy1, p)
+            p.shader = null
+            for (k in 0 until 3) {
+                val lx = wx0 + (wx1 - wx0) * (0.20f + k * 0.30f)
+                p.color = Color.rgb(42, 28, 20)
+                canvas.drawRect(lx - 2f * sc, wy0, lx + 2f * sc, wy0 + 38f * sc, p)
+                p.color = Color.rgb(255, 244, 204)
+                canvas.drawCircle(lx, wy0 + 48f * sc, 15f * sc, p)
             }
+            p.color = Color.rgb(74, 46, 28)
+            canvas.drawRect(wx0, wy1 - 58f * sc, wx1, wy1, p)
+            p.color = Color.rgb(44, 28, 20)
+            for (m in 1..2) {
+                val mx = wx0 + (wx1 - wx0) * (m / 3f)
+                canvas.drawRect(mx - 4f * sc, wy0, mx + 4f * sc, y0 + ch, p)
+            }
+            canvas.drawRect(wx0, wy1 - 6f * sc, wx1, wy1 + 6f * sc, p)
+            p.color = Color.rgb(48, 34, 26)
+            canvas.drawRect(wx0, wy1 + 6f * sc, wx1, y0 + ch - 8f * sc, p)
         }
         return bmp
     }

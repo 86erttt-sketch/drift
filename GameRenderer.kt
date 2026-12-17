@@ -458,10 +458,11 @@ void main() {
         vec3 patchTint = mix(vec3(0.95, 0.98, 1.03), vec3(1.03, 1.00, 0.97), macroB.g);
         baseCol *= mix(patchTint * toneMod, vec3(1.0), paintMask * 0.80);
 
-        float curbEdge = 1.0 - smoothstep(0.03, 0.22, min(vUv.x, 1.0 - vUv.x));
-        float puddlePatch = smoothstep(0.42, 0.78, macroA.r * 0.65 + macroB.r * 0.35);
-        float rawWet = puddlePatch * 0.84 + curbEdge * 0.24 + macroB.g * 0.10 - 0.08;
-        wetness = clamp(rawWet, 0.0, 0.92) * uWetEnabled * (1.0 - uTunnelFactor * 0.72) * (1.0 - paintMask * 0.48);
+        // Естественные лужи после дождя у бордюров, в неровностях и колее (чёткие границы луж, не зеркальный пластик)
+        float curbEdge = 1.0 - smoothstep(0.02, 0.20, min(vUv.x, 1.0 - vUv.x));
+        float puddleMask = smoothstep(0.36, 0.70, macroA.r * 0.62 + macroB.r * 0.38);
+        float rawWet = puddleMask * 0.86 + curbEdge * 0.28 + macroB.g * 0.08 - 0.04;
+        wetness = clamp(rawWet, 0.0, 0.93) * uWetEnabled * (1.0 - uTunnelFactor * 0.74) * (1.0 - paintMask * 0.46);
 
         if (uMicroDetail > 0.5) {
             vec3 nDet1 = texture(uNormalDetail, vWorld.xz * 0.22).rgb;
@@ -624,13 +625,15 @@ void main() {
         specStr = mix(0.15, 0.70, swWet);
 
     } else if (uMatType == 18) {
+        // Текстурированные первые этажи Японии: светящиеся витрины Konbini/Раменных/Кафе и матовые стальные рольставни гаражей
         vec3 albTex = texture(uAlbedo, vUv).rgb;
         baseCol = pow(max(albTex, vec3(0.0)), vec3(1.88));
         float lum = dot(albTex, vec3(0.299, 0.587, 0.114));
-        float glowMask = smoothstep(0.52, 0.86, lum);
-        emiCol = baseCol * glowMask * 0.92;
-        rough = mix(0.48, 0.16, glowMask);
-        specStr = mix(0.28, 0.72, glowMask);
+        bool isGarageShutter = (vUv.x < 0.25 && vUv.y > 0.50);
+        float glowMask = isGarageShutter ? 0.0 : smoothstep(0.46, 0.82, lum);
+        emiCol = baseCol * glowMask * 1.05;
+        rough = isGarageShutter ? 0.52 : mix(0.48, 0.14, glowMask);
+        specStr = isGarageShutter ? 0.58 : mix(0.28, 0.78, glowMask);
 
     } else if (uMatType == 19) {
         vec3 albTex = texture(uAlbedo, vUv).rgb;

@@ -135,7 +135,7 @@ class LandmarkPropManager {
 
     private fun populateJapaneseStreetProps(track: Track) {
         // 1. Парные автоматы Jihanki на тротуарах (рядом с жилыми домами и торговыми улицами)
-        val vendingSegs = intArrayOf(6, 10, 76, 98, 162, 236, 366, 426, 486, 536, 628, 725, 750, 796, 834, 920, 945)
+        val vendingSegs = intArrayOf(6, 10, 76, 98, 138, 162, 196, 236, 276, 326, 366, 402, 426, 462, 486, 512, 536, 582, 628, 725, 750, 796, 834, 864, 920, 945)
         for ((idx, s) in vendingSegs.withIndex()) {
             if (track.isBridge[s] || track.isTunnel[s]) continue
             val side = if (idx % 2 == 0) 1f else -1f
@@ -186,8 +186,8 @@ class LandmarkPropManager {
         for (s in 8 until track.n step 20) {
             if (track.isBridge[s] || track.isTunnel[s]) continue
             val side = if ((s / 20) % 2 == 0) 1f else -1f
-            val off = track.halfWidth[s] + 1.80f
-            val key = if ((s / 20) % 2 == 0) "jp_pole_wires" else "jp_pole_box"
+            val off = track.halfWidth[s] + 1.85f
+            val key = "jp_pole_box"
             addInstance(
                 track, "jp_pl_$s", key, seg = s, side = side, offset = off,
                 yawOffsetDeg = 0f, scale = 1.0f, maxDrawDist = 250f

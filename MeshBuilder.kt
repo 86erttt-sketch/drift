@@ -385,10 +385,10 @@ object CityBuilder {
                     t.cx[i] + li * oOut0, 1.12f, t.cz[i] + lzi * oOut0, bU0, 0.25f,
                     0f, 1f, 0f
                 )
-                // Реалистичный японский тротуар из плитки + тактильная полоса + бордюр вдоль городской улицы
+                // Реалистичный японский тротуар из плитки + вертикальный гранитный бордюр + пешеходные перила
                 if (!t.isBridge[i] && !t.isTunnel[i]) {
                     val oSwIn0 = side * (w0 + 1.05f); val oSwIn1 = side * (w1 + 1.05f)
-                    val oSwOut0 = side * (w0 + 4.40f); val oSwOut1 = side * (w1 + 4.40f)
+                    val oSwOut0 = side * (w0 + 4.45f); val oSwOut1 = side * (w1 + 4.45f)
                     val swU0 = t.cumDist[i] / 4.0f
                     val swU1 = t.cumDist[i + 1] / 4.0f
                     sidewalkB.quadUv(
@@ -398,7 +398,13 @@ object CityBuilder {
                         t.cx[i] + li * oSwOut0, 0.18f, t.cz[i] + lzi * oSwOut0, swU0, 1.0f,
                         0f, 1f, 0f
                     )
-                    // Второй профилированный металлический W-брус отбойника (японский дорожный гардрейл как в референсах)
+                    concB.quadUv(
+                        t.cx[i] + li * oSwOut0, 0.0f, t.cz[i] + lzi * oSwOut0, swU0, 0.2f,
+                        t.cx[j] + lj * oSwOut1, 0.0f, t.cz[j] + lzj * oSwOut1, swU1, 0.2f,
+                        t.cx[j] + lj * oSwOut1, 0.18f, t.cz[j] + lzj * oSwOut1, swU1, 0.0f,
+                        t.cx[i] + li * oSwOut0, 0.18f, t.cz[i] + lzi * oSwOut0, swU0, 0.0f,
+                        -nInX, 0f, -nInZ
+                    )
                     val oW0 = side * (w0 + 0.56f); val oW1 = side * (w1 + 0.56f)
                     metalB.quadUv(
                         t.cx[i] + li * oW0, 1.18f, t.cz[i] + lzi * oW0, bU0, 0.6f,
@@ -407,6 +413,19 @@ object CityBuilder {
                         t.cx[i] + li * oW0, 1.30f, t.cz[i] + lzi * oW0, bU0, 0.4f,
                         nInX, 0.2f, nInZ
                     )
+                    if ((i / 6) % 2 == 0) {
+                        val oGr0 = side * (w0 + 1.32f); val oGr1 = side * (w1 + 1.32f)
+                        concDet.quadUv(
+                            t.cx[i] + li * oGr0, 0.88f, t.cz[i] + lzi * oGr0, bU0, 0.2f,
+                            t.cx[j] + lj * oGr1, 0.88f, t.cz[j] + lzj * oGr1, bU1, 0.2f,
+                            t.cx[j] + lj * oGr1, 0.96f, t.cz[j] + lzj * oGr1, bU1, 0.0f,
+                            t.cx[i] + li * oGr0, 0.96f, t.cz[i] + lzi * oGr0, bU0, 0.0f,
+                            nInX, 0.2f, nInZ
+                        )
+                        if (i % 2 == 0) {
+                            concDet.rotatedBox(t.cx[i] + li * oGr0, 0.54f, t.cz[i] + lzi * oGr0, 0.08f, 0.74f, 0.08f, yawSeg)
+                        }
+                    }
                 }
                 if (!t.isTunnel[i]) {
                     val oRail0 = side * (w0 + 0.62f); val oRail1 = side * (w1 + 0.62f)
@@ -715,8 +734,88 @@ object CityBuilder {
             bB.emissiveBox(txTower, 281f, tzTower, 1.8f, 1.8f, 1.8f, 0.85f)
         }
 
-        // === 3. ОБЪЁМНАЯ 3D-АРХИТЕКТУРА НОЧНОГО ТОКИО (10 НЕПРЯМОУГОЛЬНЫХ АРХЕТИПОВ, РЕАЛЬНАЯ ГЛУБИНА) ===
-        TokyoArchitecture.populateCity(t, NUM_CHUNKS, ::lodB, neonLights)
+        // === 2B. НЕПРЕРЫВНАЯ СЕТЬ ПРОВИСАЮЩИХ ПРОВОДОВ ЛЭП ВДОЛЬ И ПОПЕРЁК УЛИЦ + ПЕШЕХОДНЫЕ ПЕРЕХОДЫ ===
+        run {
+            val poleStep = 20
+            var prevSegL = -1
+            var prevSegR = -1
+            for (s in 8 until t.n step poleStep) {
+                if (t.isBridge[s] || t.isTunnel[s]) {
+                    prevSegL = -1; prevSegR = -1
+                    continue
+                }
+                val chW = (s / segsPerChunk).coerceIn(0, NUM_CHUNKS - 1)
+                val wireB = lodB(0, chW, WorldMaterialType.DARK_METAL)
+                val wireDet = lodB(1, chW, WorldMaterialType.DARK_METAL)
+                val offS = t.halfWidth[s] + 1.85f
+                val side = if ((s / poleStep) % 2 == 0) 1f else -1f
+
+                val prevSeg = if (side > 0f) prevSegL else prevSegR
+                if (prevSeg >= 0 && (s - prevSeg) <= poleStep * 2) {
+                    val offP = t.halfWidth[prevSeg] + 1.85f
+                    val x0 = t.cx[prevSeg] + t.lx(prevSeg) * side * offP
+                    val z0 = t.cz[prevSeg] + t.lz(prevSeg) * side * offP
+                    val x1 = t.cx[s] + t.lx(s) * side * offS
+                    val z1 = t.cz[s] + t.lz(s) * side * offS
+                    val midSeg = (prevSeg + s) / 2
+                    val xm = t.cx[midSeg] + t.lx(midSeg) * side * (t.halfWidth[midSeg] + 1.85f)
+                    val zm = t.cz[midSeg] + t.lz(midSeg) * side * (t.halfWidth[midSeg] + 1.85f)
+                    val dSpan = sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0))
+                    if (dSpan < 92f) {
+                        val sag = (dSpan * 0.022f).coerceIn(0.45f, 1.35f)
+                        for (wIdx in 0 until 3) {
+                            val wy = 9.35f + wIdx * 0.85f
+                            val latShift = (wIdx - 1) * 0.55f
+                            val sx0 = x0 + t.lx(prevSeg) * latShift; val sz0 = z0 + t.lz(prevSeg) * latShift
+                            val sxm = xm + t.lx(midSeg) * latShift;  val szm = zm + t.lz(midSeg) * latShift
+                            val sx1 = x1 + t.lx(s) * latShift;       val sz1 = z1 + t.lz(s) * latShift
+                            val targetB = if (wIdx == 1) wireB else wireDet
+                            targetB.cable(sx0, wy, sz0, sxm, wy - sag, szm, 0.032f)
+                            targetB.cable(sxm, wy - sag, szm, sx1, wy, sz1, 0.032f)
+                        }
+                    }
+                }
+                if (side > 0f) prevSegL = s else prevSegR = s
+
+                // Поперечные кабели-перетяжки над улицами жилых и торговых кварталов
+                if (t.section[s] != 2 && (s / poleStep) % 2 == 0) {
+                    val ax0 = t.cx[s] + t.lx(s) * offS; val az0 = t.cz[s] + t.lz(s) * offS
+                    val ax1 = t.cx[s] - t.lx(s) * offS; val az1 = t.cz[s] - t.lz(s) * offS
+                    val amx = t.cx[s]; val amz = t.cz[s]
+                    for (cy in floatArrayOf(10.15f, 10.95f)) {
+                        wireDet.cable(ax0, cy, az0, amx, cy - 0.55f, amz, 0.028f)
+                        wireDet.cable(amx, cy - 0.55f, amz, ax1, cy, az1, 0.028f)
+                    }
+                }
+            }
+
+            // Пешеходные переходы «зебра» перед светофорными перекрёстками
+            val crosswalkSegs = intArrayOf(10, 73, 131, 221, 354, 454, 559, 744, 817, 925)
+            for (cs in crosswalkSegs) {
+                if (t.isBridge[cs] || t.isTunnel[cs]) continue
+                val chC = (cs / segsPerChunk).coerceIn(0, NUM_CHUNKS - 1)
+                val swB = lodB(0, chC, WorldMaterialType.CONCRETE)
+                val li = t.lx(cs); val lzi = t.lz(cs)
+                val txi = t.tx[cs]; val tzi = t.tz[cs]
+                val hw = t.halfWidth[cs] - 1.4f
+                val stripes = (hw * 2f / 1.45f).toInt().coerceIn(6, 14)
+                for (k in 0 until stripes) {
+                    val off = -hw + (k + 0.5f) * (hw * 2f / stripes)
+                    val bx = t.cx[cs] + li * off; val bz = t.cz[cs] + lzi * off
+                    val stripeHalfW = 0.28f; val stripeHalfL = 1.65f
+                    swB.quadUv(
+                        bx - li * stripeHalfW - txi * stripeHalfL, 0.012f, bz - lzi * stripeHalfW - tzi * stripeHalfL, 0f, 0f,
+                        bx + li * stripeHalfW - txi * stripeHalfL, 0.012f, bz + lzi * stripeHalfW - tzi * stripeHalfL, 1f, 0f,
+                        bx + li * stripeHalfW + txi * stripeHalfL, 0.012f, bz + lzi * stripeHalfW + tzi * stripeHalfL, 1f, 1f,
+                        bx - li * stripeHalfW + txi * stripeHalfL, 0.012f, bz - lzi * stripeHalfW + tzi * stripeHalfL, 0f, 1f,
+                        0f, 1f, 0f
+                    )
+                }
+            }
+        }
+
+        // === 3. ОБЪЁМНАЯ 3D-АРХИТЕКТУРА НОЧНОЙ ЯПОНИИ (12 УЛИЧНЫХ АРХЕТИПОВ, СПЛОШНОЙ ПЕРВЫЙ РЯД, РЕАЛЬНАЯ ГЛУБИНА) ===
+        TokyoArchitecture.populateCity(t, NUM_CHUNKS, ::lodB, streetLamps, neonLights)
 
         val chunks = ArrayList<WorldChunk>(NUM_CHUNKS)
         for (ch in 0 until NUM_CHUNKS) {
