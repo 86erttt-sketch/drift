@@ -3191,7 +3191,7 @@ void main() {
             lastHudBuildSec = elapsed
             hudSpeedKmh = (car.speed * 3.6f).toInt().coerceAtLeast(0)
             hudGear = if (car.isReversing || car.gear == 0) "R" else car.gear.toString()
-            hudRpm = car.engineRpm.toInt().coerceIn(0, 9000)
+            hudRpm = car.rpm.toInt().coerceIn(0, 9000)
             hudDriftAngle = abs(car.driftAngleDeg).toInt().coerceIn(0, 90)
             // Старую текстовую строку больше не используем: телеметрия выводится отдельными HUD-элементами.
         }
