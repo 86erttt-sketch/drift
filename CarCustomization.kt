@@ -208,7 +208,7 @@ class SatValSquareView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        val pad = density * 1.5f
+        val pad = density * 7.5f
         rect.set(pad, pad, w - pad, h - pad)
         rebuildSatShader()
         valPaint.shader = LinearGradient(
@@ -371,16 +371,24 @@ class CarPaintPanel(
         overScrollMode = OVER_SCROLL_NEVER
         visibility = View.GONE
 
-        val bg = GradientDrawable().apply {
-            setColor(Color.argb(206, 14, 18, 28))
-            cornerRadius = dp(14).toFloat()
-            setStroke(dp(1), Color.argb(128, 136, 208, 255))
+        isClickable = true
+        val bg = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                Color.argb(158, 38, 42, 50),
+                Color.argb(176, 18, 20, 26),
+                Color.argb(190, 10, 12, 16)
+            )
+        ).apply {
+            cornerRadius = dp(16).toFloat()
+            setStroke(dp(1), Color.argb(118, 214, 220, 232))
         }
         background = bg
 
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(9), dp(10), dp(9))
+            isClickable = true
         }
 
         // 1. Заголовок + живой индикатор цвета и HEX
@@ -441,21 +449,21 @@ class CarPaintPanel(
         val swatchRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(6))
+            setPadding(0, 0, 0, dp(7))
         }
         for (cInt in quickPresetColors) {
             val dot = View(context).apply {
+                isClickable = true
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(cInt)
-                    setStroke(dp(1), Color.argb(175, 240, 245, 255))
+                    setStroke(dp(1), Color.argb(190, 235, 240, 248))
                 }
-                layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply {
                     setMargins(dp(2), 0, dp(2), 0)
                 }
                 setOnClickListener {
                     editCfg.setFromColorInt(cInt, editCfg.finish)
-                    syncControlsFromCfg()
                     notifyLive()
                 }
             }
@@ -496,12 +504,23 @@ class CarPaintPanel(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        val stockBtn = makeActionBtn("СТОК", Color.argb(190, 68, 52, 92), weight = 0.9f) {
+        val stockBtn = makeActionBtn(
+            label = "СТОК",
+            topCol = Color.argb(148, 56, 60, 70),
+            botCol = Color.argb(168, 20, 22, 28),
+            strokeCol = Color.argb(118, 212, 218, 230),
+            weight = 0.9f
+        ) {
             editCfg.isStock = true
-            syncControlsFromCfg()
             notifyLive()
         }
-        val doneBtn = makeActionBtn("ГОТОВО", Color.argb(215, 28, 134, 80), weight = 1.1f) {
+        val doneBtn = makeActionBtn(
+            label = "ГОТОВО",
+            topCol = Color.argb(168, 32, 118, 76),
+            botCol = Color.argb(184, 16, 64, 42),
+            strokeCol = Color.argb(175, 138, 238, 186),
+            weight = 1.1f
+        ) {
             onDone()
         }
         bottomRow.addView(stockBtn)
@@ -511,19 +530,29 @@ class CarPaintPanel(
         addView(content)
     }
 
-    private fun makeActionBtn(label: String, bgCol: Int, weight: Float, onClick: () -> Unit): TextView {
+    private fun makeActionBtn(
+        label: String,
+        topCol: Int,
+        botCol: Int,
+        strokeCol: Int,
+        weight: Float,
+        onClick: () -> Unit
+    ): TextView {
         return TextView(context).apply {
             text = label
+            isClickable = true
             setTextColor(Color.WHITE)
             textSize = 11.5f
             typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                setColor(bgCol)
-                cornerRadius = dp(8).toFloat()
-                setStroke(dp(1), Color.argb(120, 225, 238, 255))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(topCol, botCol)
+            ).apply {
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), strokeCol)
             }
-            layoutParams = LinearLayout.LayoutParams(0, dp(30), weight).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(32), weight).apply {
                 setMargins(dp(3), 0, dp(3), 0)
             }
             setOnClickListener { onClick() }
@@ -558,11 +587,17 @@ class CarPaintPanel(
 
         for ((fin, btn) in finishButtons) {
             val active = (!editCfg.isStock && editCfg.finish == fin)
-            btn.setTextColor(if (active) Color.WHITE else Color.rgb(188, 198, 214))
-            btn.background = GradientDrawable().apply {
-                setColor(if (active) Color.argb(215, 42, 118, 178) else Color.argb(140, 28, 34, 48))
-                cornerRadius = dp(7).toFloat()
-                setStroke(dp(1), if (active) Color.argb(220, 146, 228, 255) else Color.argb(80, 190, 205, 228))
+            btn.setTextColor(if (active) Color.WHITE else Color.rgb(198, 204, 214))
+            btn.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                if (active) {
+                    intArrayOf(Color.argb(186, 86, 94, 112), Color.argb(198, 44, 48, 60))
+                } else {
+                    intArrayOf(Color.argb(122, 42, 46, 54), Color.argb(142, 16, 18, 24))
+                }
+            ).apply {
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), if (active) Color.argb(230, 232, 238, 252) else Color.argb(85, 205, 212, 224))
             }
         }
     }

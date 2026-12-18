@@ -75,9 +75,11 @@ class TouchControlLayer(
         }
 
     private var passthroughView: View? = null
+    private var passthroughGestureActive: Boolean = false
 
     fun setPassthroughView(v: View?) {
         passthroughView = v
+        passthroughGestureActive = false
     }
 
     private fun isInsidePassthrough(x: Float, y: Float): Boolean {
@@ -201,6 +203,7 @@ class TouchControlLayer(
     fun resetAll() {
         for (i in 0 until MAX_TRACKED_POINTERS) clearSlot(i)
         prevPinchDist = -1f
+        passthroughGestureActive = false
         Input.clearAll()
         syncVisualAlphas()
     }
@@ -247,17 +250,27 @@ class TouchControlLayer(
                 v.setPressedVisual(pressed)
                 v.alpha = if (pressed) min(1.0f, v.baseOpacity + 0.18f) else v.baseOpacity
             } else {
-                v.alpha = if (pressed) 1.0f else 0.86f
+                v.alpha = if (pressed) 1.0f else 0.94f
+                v.scaleX = if (pressed) 0.96f else 1.0f
+                v.scaleY = if (pressed) 0.96f else 1.0f
             }
         }
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         if (editMode) return false
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN && isInsidePassthrough(ev.x, ev.y)) {
-            return false
+        return when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                passthroughGestureActive = isInsidePassthrough(ev.x, ev.y)
+                !passthroughGestureActive
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val pass = passthroughGestureActive
+                passthroughGestureActive = false
+                !pass
+            }
+            else -> !passthroughGestureActive
         }
-        return true
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {

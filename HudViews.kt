@@ -29,7 +29,8 @@ enum class HudIconType {
     DRIVE_CAM,
     GARAGE,
     QUALITY,
-    HUD_EDIT
+    HUD_EDIT,
+    PAINT
 }
 
 /**
@@ -46,8 +47,16 @@ class HudIconButton(
     private val density = context.resources.displayMetrics.density
     private var pressedVisual = false
     private var badgeText: String = initialBadge
+    private var accentColor: Int = Color.rgb(180, 152, 255)
     var baseOpacity: Float = 1.0f
         private set
+
+    fun setAccentColor(colorInt: Int) {
+        if (accentColor != colorInt) {
+            accentColor = colorInt
+            invalidate()
+        }
+    }
 
     fun setBaseOpacity(value: Float) {
         baseOpacity = value.coerceIn(0.20f, 1.0f)
@@ -165,6 +174,7 @@ class HudIconButton(
             HudIconType.GARAGE -> drawGarageIcon(canvas, cx, cy, r)
             HudIconType.QUALITY -> drawQualityBadge(canvas, cx, cy, r)
             HudIconType.HUD_EDIT -> drawHudEditIcon(canvas, cx, cy, r)
+            HudIconType.PAINT -> drawPaintIcon(canvas, cx, cy, r)
         }
     }
 
@@ -389,6 +399,47 @@ class HudIconButton(
             canvas.drawLine(kx + knobR * 1.15f, ry, cx + halfW, ry, iconStrokePaint)
             canvas.drawCircle(kx, ry, knobR, iconFillPaint)
         }
+    }
+
+    /** Минималистичная иконка покраски кузова (капля автолака с живым цветом выбранного авто). */
+    private fun drawPaintIcon(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+        val topY = cy - r * 0.46f
+        val botY = cy + r * 0.46f
+        val midY = cy + r * 0.12f
+        val halfW = r * 0.34f
+
+        workPath.reset()
+        workPath.moveTo(cx, topY)
+        workPath.cubicTo(
+            cx + halfW * 0.55f, cy - r * 0.12f,
+            cx + halfW, midY - r * 0.08f,
+            cx + halfW, midY
+        )
+        workPath.cubicTo(
+            cx + halfW, botY,
+            cx - halfW, botY,
+            cx - halfW, midY
+        )
+        workPath.cubicTo(
+            cx - halfW, midY - r * 0.08f,
+            cx - halfW * 0.55f, cy - r * 0.12f,
+            cx, topY
+        )
+        workPath.close()
+
+        // Живая заливка капли текущим цветом автомобиля + тонкий светлый контур
+        val savedFill = iconFillPaint.color
+        iconFillPaint.color = Color.argb(if (pressedVisual) 245 else 215, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+        canvas.drawPath(workPath, iconFillPaint)
+        iconFillPaint.color = savedFill
+
+        iconStrokePaint.strokeWidth = max(density * 1.5f, r * 0.095f)
+        canvas.drawPath(workPath, iconStrokePaint)
+
+        // Глянцевый блик внутри капли
+        iconStrokePaint.strokeWidth = max(density * 1.2f, r * 0.068f)
+        workRect.set(cx - halfW * 0.55f, midY - halfW * 0.42f, cx + halfW * 0.55f, midY + halfW * 0.62f)
+        canvas.drawArc(workRect, 128f, 68f, false, iconStrokePaint)
     }
 
     private fun addCapsuleToPath(path: Path, x0: Float, y0: Float, x1: Float, y1: Float, halfT: Float) {

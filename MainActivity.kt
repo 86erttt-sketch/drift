@@ -23,6 +23,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import kotlin.math.max
 
 class MainActivity : Activity() {
     private lateinit var glView: GLSurfaceView
@@ -47,13 +48,15 @@ class MainActivity : Activity() {
     private lateinit var garageTitleView: TextView
     private lateinit var garageSubView: TextView
     private lateinit var garageSpecView: TextView
-    private lateinit var garageStatsView: TextView
-    private lateinit var garageHintView: TextView
-    private lateinit var garagePrevBtn: TextView
-    private lateinit var garageNextBtn: TextView
+    private lateinit var garageHpPill: TextView
+    private lateinit var garageNmPill: TextView
+    private lateinit var garageKgPill: TextView
+    private lateinit var garageDriveTagPill: TextView
+    private lateinit var garagePrevBtn: HudIconButton
+    private lateinit var garageNextBtn: HudIconButton
     private lateinit var garageTopRightBox: LinearLayout
-    private lateinit var garagePaintBtn: TextView
-    private lateinit var garageHudBtn: TextView
+    private lateinit var garagePaintBtn: HudIconButton
+    private lateinit var garageHudBtn: HudIconButton
     private lateinit var carPaintPanel: CarPaintPanel
     private var paintPanelOpen: Boolean = false
     private val uiPaintTmp = CarPaintConfig()
@@ -319,33 +322,39 @@ class MainActivity : Activity() {
         minimapView = MinimapView(this)
         speedometerView = SpeedometerView(this)
 
-        // Хелпер для текстовых кнопок 3D-гаража (без изменений!)
-        fun makeBtn(
+        // Хелпер для полупрозрачных стеклянных кнопок 3D-гаража в едином стиле с управлением
+        fun makeGlassPillBtn(
             label: String,
             w: Int,
             h: Int,
-            color: Int,
             action: ControlAction,
-            strokeColor: Int = Color.argb(120, 255, 255, 255),
-            alphaVal: Float = 0.86f,
-            txtSize: Float? = null
+            topColor: Int = Color.argb(136, 48, 52, 60),
+            midColor: Int = Color.argb(148, 24, 26, 32),
+            botColor: Int = Color.argb(164, 12, 14, 18),
+            strokeColor: Int = Color.argb(122, 214, 220, 232),
+            txtSize: Float = 12.5f,
+            italic: Boolean = false
         ): TextView {
-            val bg = GradientDrawable().apply {
-                setColor(color)
-                cornerRadius = dp(14).toFloat()
+            val bg = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(topColor, midColor, botColor)
+            ).apply {
+                cornerRadius = dp(h / 2).toFloat()
                 setStroke(dp(1), strokeColor)
             }
             return TextView(this).apply {
                 text = label
-                setTextColor(Color.WHITE)
-                textSize = txtSize ?: if (h <= 46) 13f else 16f
-                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.argb(242, 240, 244, 250))
+                textSize = txtSize
+                typeface = Typeface.create("sans-serif-condensed", if (italic) Typeface.BOLD_ITALIC else Typeface.BOLD)
+                if (italic) textSkewX = -0.14f
                 gravity = Gravity.CENTER
                 background = bg
+                setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), Color.argb(140, 0, 0, 0))
                 layoutParams = LinearLayout.LayoutParams(dp(w), dp(h)).apply {
-                    setMargins(dp(5), dp(5), dp(5), dp(5))
+                    setMargins(dp(4), dp(3), dp(4), dp(3))
                 }
-                alpha = alphaVal
+                alpha = 0.94f
             }.also { touchRoot.registerButton(action, it) }
         }
 
@@ -398,50 +407,85 @@ class MainActivity : Activity() {
         addEditableHudBtn(HudElementId.HANDBRAKE, HudIconType.HANDBRAKE, ControlAction.DRIFT)
         addEditableHudBtn(HudElementId.GAS, HudIconType.GAS, ControlAction.GAS)
 
-        // Компактный интерфейс 3D-гаража (Skyline R34 / Mazda RX-7 FD3S)
-        val cardBg = GradientDrawable().apply {
-            setColor(Color.argb(168, 12, 16, 26))
-            cornerRadius = dp(16).toFloat()
-            setStroke(dp(1), Color.argb(90, 180, 205, 255))
+        // Минималистичный полупрозрачный интерфейс 3D-гаража в едином стиле с управлением
+        val cardBg = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                Color.argb(118, 42, 46, 54),
+                Color.argb(136, 20, 22, 28),
+                Color.argb(152, 10, 12, 16)
+            )
+        ).apply {
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(1), Color.argb(98, 218, 224, 236))
         }
         garageInfoCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(13), dp(9), dp(13), dp(9))
         }
 
         garageTitleView = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = 17f
-            typeface = Typeface.DEFAULT_BOLD
-            setShadowLayer(4f, 1f, 1f, Color.BLACK)
+            textSize = 16.5f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC)
+            textSkewX = -0.15f
+            setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), Color.argb(175, 0, 0, 0))
         }
         garageSubView = TextView(this).apply {
-            setTextColor(Color.rgb(165, 195, 235))
-            textSize = 12f
+            setTextColor(Color.argb(205, 198, 208, 224))
+            textSize = 11f
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        }
+        val divider = View(this).apply {
+            setBackgroundColor(Color.argb(46, 225, 232, 245))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, max(1, dp(1))).apply {
+                setMargins(0, dp(5), 0, dp(5))
+            }
         }
         garageSpecView = TextView(this).apply {
-            setTextColor(Color.rgb(218, 224, 236))
-            textSize = 11.5f
-            typeface = Typeface.MONOSPACE
-            setPadding(0, dp(4), 0, dp(4))
-        }
-        garageStatsView = TextView(this).apply {
-            setTextColor(Color.rgb(236, 240, 248))
-            textSize = 12f
-            typeface = Typeface.MONOSPACE
-        }
-        garageHintView = TextView(this).apply {
-            text = "360° осмотр: 1 палец — вращение, 2 — зум"
-            setTextColor(Color.argb(175, 195, 210, 232))
+            setTextColor(Color.argb(215, 218, 224, 234))
             textSize = 10.5f
-            setPadding(0, dp(6), 0, 0)
+            typeface = Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+            setPadding(0, 0, 0, dp(5))
         }
+
+        fun makeStatChip(accent: Boolean = false): TextView {
+            return TextView(this).apply {
+                setTextColor(if (accent) Color.argb(236, 220, 212, 255) else Color.argb(232, 234, 238, 246))
+                textSize = 10.5f
+                typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    setColor(if (accent) Color.argb(95, 78, 62, 128) else Color.argb(84, 255, 255, 255).let { Color.argb(72, 14, 16, 22) })
+                    cornerRadius = dp(7).toFloat()
+                    setStroke(dp(1), if (accent) Color.argb(120, 196, 174, 255) else Color.argb(70, 215, 222, 236))
+                }
+                setPadding(dp(7), dp(2), dp(7), dp(2))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, 0, dp(5), 0) }
+            }
+        }
+        garageHpPill = makeStatChip()
+        garageNmPill = makeStatChip()
+        garageKgPill = makeStatChip()
+        garageDriveTagPill = makeStatChip(accent = true)
+
+        val statsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(garageHpPill)
+            addView(garageNmPill)
+            addView(garageKgPill)
+            addView(garageDriveTagPill)
+        }
+
         garageInfoCard.addView(garageTitleView)
         garageInfoCard.addView(garageSubView)
+        garageInfoCard.addView(divider)
         garageInfoCard.addView(garageSpecView)
-        garageInfoCard.addView(garageStatsView)
-        garageInfoCard.addView(garageHintView)
+        garageInfoCard.addView(statsRow)
 
         touchRoot.addView(
             garageInfoCard,
@@ -452,72 +496,75 @@ class MainActivity : Activity() {
             ).apply { setMargins(dp(14), dp(12), 0, 0) }
         )
 
-        garagePrevBtn = makeBtn("<", 54, 66, Color.argb(155, 22, 28, 44), ControlAction.GARAGE_PREV, alphaVal = 0.85f, txtSize = 22f)
+        // Круглые полупрозрачные стрелки переключения авто (в одном стиле со стрелками управления)
+        garagePrevBtn = HudIconButton(this, HudIconType.STEER_LEFT).also {
+            touchRoot.registerButton(ControlAction.GARAGE_PREV, it)
+        }
         touchRoot.addView(
             garagePrevBtn,
-            FrameLayout.LayoutParams(dp(54), dp(66), Gravity.CENTER_VERTICAL or Gravity.START).apply {
+            FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER_VERTICAL or Gravity.START).apply {
                 setMargins(dp(14), 0, 0, 0)
             }
         )
 
-        garageNextBtn = makeBtn(">", 54, 66, Color.argb(155, 22, 28, 44), ControlAction.GARAGE_NEXT, alphaVal = 0.85f, txtSize = 22f)
+        garageNextBtn = HudIconButton(this, HudIconType.STEER_RIGHT).also {
+            touchRoot.registerButton(ControlAction.GARAGE_NEXT, it)
+        }
         touchRoot.addView(
             garageNextBtn,
-            FrameLayout.LayoutParams(dp(54), dp(66), Gravity.CENTER_VERTICAL or Gravity.END).apply {
+            FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER_VERTICAL or Gravity.END).apply {
                 setMargins(0, 0, dp(14), 0)
             }
         )
 
+        // Нижняя минималистичная стеклянная панель выбора карты, LAN и выезда
         garageIndexView = TextView(this).apply {
-            setTextColor(Color.rgb(205, 218, 238))
-            textSize = 12f
-            typeface = Typeface.MONOSPACE
+            setTextColor(Color.argb(214, 224, 230, 240))
+            textSize = 11f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
             gravity = Gravity.CENTER
-            setShadowLayer(4f, 1f, 1f, Color.BLACK)
+            setPadding(0, 0, 0, dp(4))
+            setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), Color.argb(180, 0, 0, 0))
         }
-        garageMapBtn = makeBtn(
-            "ТРАССА: ГОРОД",
-            172,
-            40,
-            Color.argb(195, 26, 48, 72),
-            ControlAction.GARAGE_MAP,
-            strokeColor = Color.argb(175, 130, 195, 245),
-            alphaVal = 0.92f,
+        garageMapBtn = makeGlassPillBtn(
+            label = "ТРАССА • ГОРОД ▸",
+            w = 162,
+            h = 42,
+            action = ControlAction.GARAGE_MAP,
             txtSize = 12f
         )
-        garageLanBtn = makeBtn(
-            "LAN",
-            116,
-            40,
-            Color.argb(195, 22, 58, 74),
-            ControlAction.GARAGE_LAN,
-            strokeColor = Color.argb(180, 118, 232, 255),
-            alphaVal = 0.92f,
+        garageLanBtn = makeGlassPillBtn(
+            label = "LAN ▸",
+            w = 118,
+            h = 42,
+            action = ControlAction.GARAGE_LAN,
             txtSize = 12f
         )
-        val garageOptionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(garageMapBtn)
-            addView(garageLanBtn)
-        }
-        garageDriveBtn = makeBtn(
-            "ВЫЕХАТЬ",
-            298,
-            50,
-            Color.argb(215, 28, 138, 82),
-            ControlAction.GARAGE_DRIVE,
-            strokeColor = Color.argb(190, 150, 255, 195),
-            alphaVal = 0.94f,
-            txtSize = 16f
+        garageDriveBtn = makeGlassPillBtn(
+            label = "ВЫЕХАТЬ ▸",
+            w = 144,
+            h = 42,
+            action = ControlAction.GARAGE_DRIVE,
+            topColor = Color.argb(166, 34, 126, 80),
+            midColor = Color.argb(176, 20, 88, 56),
+            botColor = Color.argb(190, 12, 54, 36),
+            strokeColor = Color.argb(186, 142, 244, 192),
+            txtSize = 14f,
+            italic = true
         )
 
+        val garageDockRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(garageMapBtn)
+            addView(garageLanBtn)
+            addView(garageDriveBtn)
+        }
         garageBottomBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             addView(garageIndexView)
-            addView(garageOptionRow)
-            addView(garageDriveBtn)
+            addView(garageDockRow)
         }
         touchRoot.addView(
             garageBottomBox,
@@ -525,30 +572,22 @@ class MainActivity : Activity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            ).apply { setMargins(0, 0, 0, dp(16)) }
+            ).apply { setMargins(0, 0, 0, dp(14)) }
         )
 
-        // Верхние правые кнопки 3D-гаража: «ЦВЕТ» (покраска кузова) + «HUD ⚙» (настройка кнопок)
-        garagePaintBtn = makeBtn(
-            "ЦВЕТ",
-            86,
-            40,
-            Color.argb(190, 62, 34, 96),
-            ControlAction.GARAGE_PAINT,
-            strokeColor = Color.argb(175, 198, 152, 255),
-            alphaVal = 0.92f,
-            txtSize = 12f
-        )
-        garageHudBtn = makeBtn(
-            "HUD ⚙",
-            84,
-            40,
-            Color.argb(180, 24, 34, 52),
-            ControlAction.HUD_EDIT,
-            strokeColor = Color.argb(155, 130, 215, 255),
-            alphaVal = 0.90f,
-            txtSize = 12f
-        )
+        // Верхние правые круглые полупрозрачные кнопки 3D-гаража: покраска (капля цвета) + настройка HUD (ползунки)
+        garagePaintBtn = HudIconButton(this, HudIconType.PAINT).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply {
+                setMargins(dp(4), dp(2), dp(4), dp(2))
+            }
+        }.also { touchRoot.registerButton(ControlAction.GARAGE_PAINT, it) }
+
+        garageHudBtn = HudIconButton(this, HudIconType.HUD_EDIT).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply {
+                setMargins(dp(4), dp(2), dp(4), dp(2))
+            }
+        }.also { touchRoot.registerButton(ControlAction.HUD_EDIT, it) }
+
         garageTopRightBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -561,7 +600,7 @@ class MainActivity : Activity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.END
-            ).apply { setMargins(0, dp(8), dp(10), 0) }
+            ).apply { setMargins(0, dp(10), dp(12), 0) }
         )
 
         // Боковая панель покраски кузова в 3D-гараже (слева машина остаётся свободной для обзора 360°!)
@@ -570,6 +609,7 @@ class MainActivity : Activity() {
             onLiveChange = { cId, cfg ->
                 renderer.carCustomization.updateConfig(cId, cfg)
                 renderer.notifyCarPaintChanged()
+                syncGaragePaintAccent(cId, cfg)
             },
             onDone = {
                 closePaintPanel(save = true)
@@ -710,20 +750,43 @@ class MainActivity : Activity() {
         carPaintPanel.visibility = if (inGarage && paintPanelOpen) View.VISIBLE else View.GONE
     }
 
+    private fun syncGaragePaintAccent(carId: CarId, cfg: CarPaintConfig) {
+        val col = if (cfg.isStock) {
+            when (carId) {
+                CarId.SKYLINE_R34 -> Color.rgb(186, 28, 38)
+                CarId.TOYOTA_SUPRA -> Color.rgb(122, 66, 184)
+                CarId.DODGE_CHALLENGER -> Color.rgb(42, 46, 56)
+            }
+        } else {
+            cfg.toSrgbColorInt()
+        }
+        garagePaintBtn.setAccentColor(col)
+    }
+
     private fun updateGarageCard(spec: CarSpec) {
+        renderer.carCustomization.copyConfig(spec.id, uiPaintTmp)
+        syncGaragePaintAccent(spec.id, uiPaintTmp)
         if (paintPanelOpen) {
-            renderer.carCustomization.copyConfig(spec.id, uiPaintTmp)
             carPaintPanel.bindCar(spec.id, uiPaintTmp)
         }
         garageTitleView.text = spec.displayName
-        garageSubView.text = "${spec.subtitle} (${spec.year})"
-        garageSpecView.text = "${spec.engineSpec} • ${spec.driveLabel}"
-        garageStatsView.text = "${spec.powerHp} л.с.  |  ${spec.torqueNm} Нм  |  ${spec.weightKg} кг"
-        garageIndexView.text = "АВТО ${spec.id.index + 1} / ${CarCatalog.ALL.size}"
+        garageSubView.text = "${spec.subtitle}  •  ${spec.year}"
+        garageSpecView.text = spec.engineSpec
+        garageHpPill.text = "${spec.powerHp} л.с."
+        garageNmPill.text = "${spec.torqueNm} Нм"
+        garageKgPill.text = "${spec.weightKg} кг"
+        garageDriveTagPill.text = spec.driveLabel
+
+        val dots = StringBuilder()
+        for (i in 0 until CarCatalog.ALL.size) {
+            if (i > 0) dots.append("  ")
+            dots.append(if (i == spec.id.index) "●" else "○")
+        }
+        garageIndexView.text = "$dots   ${spec.id.index + 1}/${CarCatalog.ALL.size}  •  360°"
     }
 
     private fun updateGarageMapButton(mapId: MapId) {
-        garageMapBtn.text = "ТРАССА: ${mapId.shortLabel} ▸"
+        garageMapBtn.text = "ТРАССА • ${mapId.shortLabel} ▸"
     }
 
     private fun syncLanStatusUi(gMode: GameMode) {
