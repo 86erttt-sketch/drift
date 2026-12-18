@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 68
-        versionName = "2.32.2-ghost-buttons-fix"
+        versionCode = 69
+        versionName = "2.33-car-paint-customization"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

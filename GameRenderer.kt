@@ -40,6 +40,10 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private val landmarkProps = LandmarkPropManager()
     private val tougeForest = TougeForestRenderer()
     val lan = LocalMultiplayer(context)
+    val carCustomization = CarCustomizationStore(context)
+    @Volatile private var paintDirty: Boolean = true
+    private val tmpPaintCfg = CarPaintConfig()
+    private val tmpPaintLin = FloatArray(3)
 
     // Пул 3D-сборок по типу авто (макс. 3 модели в VRAM: если игроки на одинаковых авто — память не дублируется!)
     private val assemblyPool = arrayOfNulls<CarAssembly>(CarId.values().size)
@@ -341,6 +345,21 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
         lan.joinRoom(code, hostIpOptional)
     }
 
+    fun notifyCarPaintChanged() {
+        paintDirty = true
+    }
+
+    private fun applyActivePaintTo(asm: CarAssembly?, carId: CarId) {
+        if (asm == null) return
+        carCustomization.copyConfig(carId, tmpPaintCfg)
+        if (tmpPaintCfg.isStock) {
+            asm.applyPaint(true, 1f, 1f, 1f, PaintFinish.METALLIC, texManager.whiteTexId)
+        } else {
+            tmpPaintCfg.toLinearRgb(tmpPaintLin)
+            asm.applyPaint(false, tmpPaintLin[0], tmpPaintLin[1], tmpPaintLin[2], tmpPaintCfg.finish, texManager.whiteTexId)
+        }
+    }
+
     fun disconnectLan() {
         lan.disconnect()
         driftEffects.resetAllRemote()
@@ -423,6 +442,8 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
         driftEffects.reset()
         sparksEffect.reset()
         exhaustFlame.reset()
+        applyActivePaintTo(carAssembly, spec.id)
+        paintDirty = false
         carAssembly?.syncFromPhysics(car.physics, braking = false, reversing = false, headlightsOn = true, dt = 0.016f)
     }
 
@@ -2970,6 +2991,11 @@ void main() {
             orbitalCamera.resetToDriving(car.h)
         }
 
+        if (paintDirty) {
+            paintDirty = false
+            applyActivePaintTo(carAssembly, selectedCar.id)
+        }
+
         if (gameMode == GameMode.GARAGE) {
             carAssembly?.syncFromPhysics(car.physics, braking = false, reversing = false, headlightsOn = true, dt = dt)
             sound.updateFromGame(
@@ -3035,7 +3061,10 @@ void main() {
                 driftDeg = car.driftAngleDeg,
                 smokeIntensity = if (gameMode == GameMode.DRIVING) driftEffects.localSmokeIntensity else 0f,
                 flameIntensity = if (gameMode == GameMode.DRIVING) exhaustFlame.flameIntensity else 0f,
-                flameLength = exhaustFlame.currentFlameLength
+                flameLength = exhaustFlame.currentFlameLength,
+                paintIsStock = run { carCustomization.copyConfig(selectedCar.id, tmpPaintCfg); tmpPaintCfg.isStock },
+                paintFinishId = tmpPaintCfg.finish.id,
+                paintColorInt = tmpPaintCfg.toSrgbColorInt()
             )
             remotePoseCount = if (gameMode == GameMode.DRIVING) lan.sampleRemotePoses(remotePoses) else 0
             synchronized(remoteCopyLock) {
@@ -3353,6 +3382,14 @@ void main() {
 
                     val rAsm = obtainCarAssembly(rp.carId) ?: continue
                     if (rAsm === assembly) sharedLocalTouched = true
+                    rAsm.applyPaint(
+                        isStock = rp.paintIsStock,
+                        linR = CarPaintConfig.srgbByteToLinear(rp.paintR),
+                        linG = CarPaintConfig.srgbByteToLinear(rp.paintG),
+                        linB = CarPaintConfig.srgbByteToLinear(rp.paintB),
+                        finish = rp.paintFinish,
+                        whiteTexId = texManager.whiteTexId
+                    )
                     rAsm.syncFromNetwork(
                         x = rp.x, y = rp.y, z = rp.z,
                         yawRad = rp.yaw, pitchRad = rp.pitch, rollRad = rp.roll,
@@ -3370,6 +3407,7 @@ void main() {
                     drawModelList(rAsm.transparentDrawList, transparentPass = true, camX = ex, camY = ey, camZ = ez, isLocalCar = false)
                 }
                 if (sharedLocalTouched && assembly != null) {
+                    applyActivePaintTo(assembly, selectedCar.id)
                     assembly.syncFromPhysics(car.physics, car.isBraking, car.isReversing, headlightsOn = true, dt = 0f)
                 }
             }

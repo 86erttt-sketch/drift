@@ -24,6 +24,7 @@ enum class ControlAction(val isSteeringGroup: Boolean, val isPedalGroup: Boolean
     GARAGE_NEXT(false, false, false),
     GARAGE_MAP(false, false, false),
     GARAGE_LAN(false, false, false),
+    GARAGE_PAINT(false, false, false),
     GARAGE_DRIVE(false, false, false),
     HUD_EDIT(false, false, false)
 }
@@ -72,6 +73,26 @@ class TouchControlLayer(
             field = value
             if (value) resetAll()
         }
+
+    private var passthroughView: View? = null
+
+    fun setPassthroughView(v: View?) {
+        passthroughView = v
+    }
+
+    private fun isInsidePassthrough(x: Float, y: Float): Boolean {
+        val pv = passthroughView ?: return false
+        if (!isEffectivelyVisible(pv) || pv.width <= 0 || pv.height <= 0) return false
+        var l = pv.left + pv.translationX
+        var t = pv.top + pv.translationY
+        var p: ViewParent? = pv.parent
+        while (p is View && p !== this) {
+            l += p.left + p.translationX
+            t += p.top + p.translationY
+            p = p.parent
+        }
+        return x >= l && x <= l + pv.width && y >= t && y <= t + pv.height
+    }
 
     fun registerButton(action: ControlAction, view: View) {
         view.isClickable = false
@@ -229,7 +250,13 @@ class TouchControlLayer(
         }
     }
 
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = !editMode
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (editMode) return false
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && isInsidePassthrough(ev.x, ev.y)) {
+            return false
+        }
+        return true
+    }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (width <= 0 || height <= 0) {

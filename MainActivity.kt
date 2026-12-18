@@ -51,7 +51,12 @@ class MainActivity : Activity() {
     private lateinit var garageHintView: TextView
     private lateinit var garagePrevBtn: TextView
     private lateinit var garageNextBtn: TextView
+    private lateinit var garageTopRightBox: LinearLayout
+    private lateinit var garagePaintBtn: TextView
     private lateinit var garageHudBtn: TextView
+    private lateinit var carPaintPanel: CarPaintPanel
+    private var paintPanelOpen: Boolean = false
+    private val uiPaintTmp = CarPaintConfig()
     private lateinit var garageBottomBox: LinearLayout
     private lateinit var garageIndexView: TextView
     private lateinit var garageMapBtn: TextView
@@ -218,10 +223,16 @@ class MainActivity : Activity() {
                     }
                 }
                 ControlAction.GARAGE_LAN -> if (inGarage) {
+                    closePaintPanel(save = true)
                     touchRoot.resetAll()
                     showLanDialog()
                 }
+                ControlAction.GARAGE_PAINT -> if (inGarage) {
+                    touchRoot.resetAll()
+                    openPaintPanel()
+                }
                 ControlAction.GARAGE_DRIVE -> if (inGarage) {
+                    closePaintPanel(save = true)
                     lanDialog?.dismiss()
                     lanDialog = null
                     touchRoot.resetAll()
@@ -517,7 +528,17 @@ class MainActivity : Activity() {
             ).apply { setMargins(0, 0, 0, dp(16)) }
         )
 
-        // Кнопка «HUD» в правом верхнем углу 3D-гаража (можно настроить кнопки прямо перед выездом!)
+        // Верхние правые кнопки 3D-гаража: «ЦВЕТ» (покраска кузова) + «HUD ⚙» (настройка кнопок)
+        garagePaintBtn = makeBtn(
+            "ЦВЕТ",
+            86,
+            40,
+            Color.argb(190, 62, 34, 96),
+            ControlAction.GARAGE_PAINT,
+            strokeColor = Color.argb(175, 198, 152, 255),
+            alphaVal = 0.92f,
+            txtSize = 12f
+        )
         garageHudBtn = makeBtn(
             "HUD ⚙",
             84,
@@ -528,12 +549,39 @@ class MainActivity : Activity() {
             alphaVal = 0.90f,
             txtSize = 12f
         )
+        garageTopRightBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(garagePaintBtn)
+            addView(garageHudBtn)
+        }
         touchRoot.addView(
-            garageHudBtn,
-            FrameLayout.LayoutParams(dp(84), dp(40), Gravity.TOP or Gravity.END).apply {
-                setMargins(0, dp(12), dp(14), 0)
+            garageTopRightBox,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            ).apply { setMargins(0, dp(8), dp(10), 0) }
+        )
+
+        // Боковая панель покраски кузова в 3D-гараже (слева машина остаётся свободной для обзора 360°!)
+        carPaintPanel = CarPaintPanel(
+            context = this,
+            onLiveChange = { cId, cfg ->
+                renderer.carCustomization.updateConfig(cId, cfg)
+                renderer.notifyCarPaintChanged()
+            },
+            onDone = {
+                closePaintPanel(save = true)
             }
         )
+        touchRoot.addView(
+            carPaintPanel,
+            FrameLayout.LayoutParams(dp(226), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.END).apply {
+                setMargins(0, dp(10), dp(12), dp(10))
+            }
+        )
+        touchRoot.setPassthroughView(carPaintPanel)
 
         // Интерактивный оверлей редактора раскладки HUD (поверх всех элементов при редактировании)
         hudEditorOverlay = HudEditorOverlay(
@@ -579,8 +627,32 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun openPaintPanel() {
+        if (paintPanelOpen || renderer.gameMode != GameMode.GARAGE) return
+        paintPanelOpen = true
+        val cId = renderer.selectedCar.id
+        renderer.carCustomization.copyConfig(cId, uiPaintTmp)
+        carPaintPanel.bindCar(cId, uiPaintTmp)
+        carPaintPanel.visibility = View.VISIBLE
+        garageTopRightBox.visibility = View.GONE
+        garageNextBtn.visibility = View.GONE
+        garageBottomBox.visibility = View.GONE
+    }
+
+    private fun closePaintPanel(save: Boolean) {
+        if (!paintPanelOpen) return
+        paintPanelOpen = false
+        if (save) {
+            renderer.carCustomization.save()
+        }
+        carPaintPanel.visibility = View.GONE
+        applyModeUi(renderer.gameMode)
+        hideSystemUI()
+    }
+
     private fun enterHudEditMode() {
         if (hudEditingActive) return
+        closePaintPanel(save = true)
         hudEditingActive = true
         touchRoot.editMode = true
         renderer.hudEditPaused = true
@@ -590,7 +662,7 @@ class MainActivity : Activity() {
         garagePrevBtn.visibility = View.GONE
         garageNextBtn.visibility = View.GONE
         garageBottomBox.visibility = View.GONE
-        garageHudBtn.visibility = View.GONE
+        garageTopRightBox.visibility = View.GONE
         lanHudPill.visibility = View.GONE
 
         for ((_, v) in hudElementViews) {
@@ -632,12 +704,17 @@ class MainActivity : Activity() {
 
         garageInfoCard.visibility = garVis
         garagePrevBtn.visibility = garVis
-        garageNextBtn.visibility = garVis
-        garageHudBtn.visibility = garVis
-        garageBottomBox.visibility = garVis
+        garageNextBtn.visibility = if (inGarage && !paintPanelOpen) View.VISIBLE else View.GONE
+        garageTopRightBox.visibility = if (inGarage && !paintPanelOpen) View.VISIBLE else View.GONE
+        garageBottomBox.visibility = if (inGarage && !paintPanelOpen) View.VISIBLE else View.GONE
+        carPaintPanel.visibility = if (inGarage && paintPanelOpen) View.VISIBLE else View.GONE
     }
 
     private fun updateGarageCard(spec: CarSpec) {
+        if (paintPanelOpen) {
+            renderer.carCustomization.copyConfig(spec.id, uiPaintTmp)
+            carPaintPanel.bindCar(spec.id, uiPaintTmp)
+        }
         garageTitleView.text = spec.displayName
         garageSubView.text = "${spec.subtitle} (${spec.year})"
         garageSpecView.text = "${spec.engineSpec} • ${spec.driveLabel}"
@@ -874,6 +951,9 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        if (paintPanelOpen) {
+            closePaintPanel(save = true)
+        }
         if (hudEditingActive) {
             hudLayoutStore.restoreBackup()
             exitHudEditMode(saved = false)

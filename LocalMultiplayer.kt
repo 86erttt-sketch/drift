@@ -48,6 +48,11 @@ class RemoteCarPose {
     var smokeIntensity: Float = 0f
     var flameIntensity: Float = 0f
     var flameLength: Float = 0.24f
+    var paintIsStock: Boolean = true
+    var paintFinish: PaintFinish = PaintFinish.METALLIC
+    var paintR: Int = 255
+    var paintG: Int = 255
+    var paintB: Int = 255
 }
 
 /**
@@ -67,7 +72,7 @@ class LocalMultiplayer(context: Context) {
         private const val PKT_STATE: Byte = 3
         private const val PKT_LEAVE: Byte = 4
 
-        private const val STATE_PKT_SIZE = 62
+        private const val STATE_PKT_SIZE = 66
         private const val SEND_INTERVAL_NS = 33_333_333L // 30 Гц
         private const val DISCOVER_INTERVAL_NS = 350_000_000L
         private const val PEER_TIMEOUT_NS = 3_800_000_000L
@@ -109,6 +114,11 @@ class LocalMultiplayer(context: Context) {
         var flamePeak = 0f
         var flameLen = 0.24f
         var flameRecvNs = 0L
+        var paintIsStock = true
+        var paintFinish = PaintFinish.METALLIC
+        var paintR = 255
+        var paintG = 255
+        var paintB = 255
 
         fun reset() {
             active = false
@@ -119,6 +129,9 @@ class LocalMultiplayer(context: Context) {
             tsmoke = 0f
             flamePeak = 0f
             flameRecvNs = 0L
+            paintIsStock = true
+            paintFinish = PaintFinish.METALLIC
+            paintR = 255; paintG = 255; paintB = 255
         }
     }
 
@@ -158,6 +171,11 @@ class LocalMultiplayer(context: Context) {
     private var locSmoke = 0f
     private var locFlamePeak = 0f
     private var locFlameLen = 0.24f
+    private var locPaintStock = true
+    private var locPaintFinishId = 0
+    private var locPaintR = 255
+    private var locPaintG = 255
+    private var locPaintB = 255
 
     @Volatile private var running = false
     private var workerThread: Thread? = null
@@ -263,7 +281,10 @@ class LocalMultiplayer(context: Context) {
         inDriving: Boolean, driftDeg: Float,
         smokeIntensity: Float = 0f,
         flameIntensity: Float = 0f,
-        flameLength: Float = 0.24f
+        flameLength: Float = 0.24f,
+        paintIsStock: Boolean = true,
+        paintFinishId: Int = 0,
+        paintColorInt: Int = 0xFFFFFF
     ) {
         if (mode == LanMode.OFF) return
         synchronized(stateLock) {
@@ -283,6 +304,11 @@ class LocalMultiplayer(context: Context) {
                 locFlamePeak = fClamped
                 locFlameLen = flameLength.coerceIn(0.14f, 0.60f)
             }
+            locPaintStock = paintIsStock
+            locPaintFinishId = paintFinishId and 3
+            locPaintR = (paintColorInt ushr 16) and 0xFF
+            locPaintG = (paintColorInt ushr 8) and 0xFF
+            locPaintB = paintColorInt and 0xFF
         }
     }
 
@@ -314,6 +340,11 @@ class LocalMultiplayer(context: Context) {
                 dst.headlightsOn = p.headlightsOn
                 dst.inDriving = p.inDriving
                 dst.driftDeg = p.driftDeg
+                dst.paintIsStock = p.paintIsStock
+                dst.paintFinish = p.paintFinish
+                dst.paintR = p.paintR
+                dst.paintG = p.paintG
+                dst.paintB = p.paintB
 
                 val renderTimeNs = nowNs - (INTERP_DELAY_SEC * 1_000_000_000f).toLong()
                 val spanNs = (p.targetTimeNs - p.prevTimeNs).coerceAtLeast(1_000_000L)
@@ -577,6 +608,10 @@ class LocalMultiplayer(context: Context) {
                 val smoke = (bb.get().toInt() and 0xFF) / 255f
                 val flame = (bb.get().toInt() and 0xFF) / 255f
                 val flameLen = ((bb.get().toInt() and 0xFF) / 255f) * 0.60f
+                val paintMeta = bb.get().toInt() and 0xFF
+                val pR = bb.get().toInt() and 0xFF
+                val pG = bb.get().toInt() and 0xFF
+                val pB = bb.get().toInt() and 0xFF
 
                 if (senderSlot !in 0 until MAX_PLAYERS) return
                 if (senderSlot == localSlot) return
@@ -615,6 +650,11 @@ class LocalMultiplayer(context: Context) {
                     p.inDriving = inDriving
                     p.headlightsOn = headlights
                     p.driftDeg = driftDeg
+                    p.paintIsStock = (paintMeta and 1) == 0
+                    p.paintFinish = PaintFinish.fromId((paintMeta ushr 1) and 3)
+                    p.paintR = pR
+                    p.paintG = pG
+                    p.paintB = pB
 
                     val jumpDistSq = (x - p.tx) * (x - p.tx) + (z - p.tz) * (z - p.tz)
                     if (!p.active || jumpDistSq > 400f) {
@@ -751,6 +791,11 @@ class LocalMultiplayer(context: Context) {
             txBuf.put(smokeByte)
             txBuf.put(flameByte)
             txBuf.put(flameLenByte)
+            val paintMeta = (if (locPaintStock) 0 else 1) or ((locPaintFinishId and 3) shl 1)
+            txBuf.put(paintMeta.toByte())
+            txBuf.put(locPaintR.toByte())
+            txBuf.put(locPaintG.toByte())
+            txBuf.put(locPaintB.toByte())
             locFlamePeak = 0f
         }
         return txBuf.position()

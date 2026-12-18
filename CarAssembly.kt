@@ -9,6 +9,7 @@ import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -44,6 +45,130 @@ class CarAssembly private constructor(
     private val ownedTexIds: IntArray
 ) {
     val wheelMounts: List<WheelMountSpec> = wheelRigs.map { it.mountSpec }
+
+    private class PaintMaterialSlot(
+        val mat: MaterialRuntime,
+        val origTexId: Int,
+        val origHasTex: Boolean,
+        val origR: Float,
+        val origG: Float,
+        val origB: Float,
+        val origMetallic: Float,
+        val origRoughness: Float,
+        val origHasMrTex: Boolean,
+        val origClearcoat: Float,
+        val origClearcoatRough: Float,
+        val origNormalScale: Float
+    )
+
+    private val paintSlots: Array<PaintMaterialSlot> = run {
+        val seen = LinkedHashSet<MaterialRuntime>()
+        val list = ArrayList<PaintMaterialSlot>(4)
+        fun collect(items: List<DrawItem>) {
+            for (i in 0 until items.size) {
+                val m = items[i].part.material
+                if ((m.isCarPaint || m.materialClass == 1) && seen.add(m)) {
+                    list.add(
+                        PaintMaterialSlot(
+                            mat = m,
+                            origTexId = m.textureId,
+                            origHasTex = m.hasTexture,
+                            origR = m.baseColor[0],
+                            origG = m.baseColor[1],
+                            origB = m.baseColor[2],
+                            origMetallic = m.metallic,
+                            origRoughness = m.roughness,
+                            origHasMrTex = m.hasMetallicRoughnessTex,
+                            origClearcoat = m.clearcoat,
+                            origClearcoatRough = m.clearcoatRoughness,
+                            origNormalScale = m.normalScale
+                        )
+                    )
+                }
+            }
+        }
+        collect(opaqueDrawList)
+        collect(transparentDrawList)
+        list.toTypedArray()
+    }
+
+    /**
+     * Мгновенно применяет заводскую окраску или пользовательский цвет и тип покрытия кузова (0 аллокаций).
+     */
+    fun applyPaint(
+        isStock: Boolean,
+        linR: Float,
+        linG: Float,
+        linB: Float,
+        finish: PaintFinish,
+        whiteTexId: Int
+    ) {
+        for (i in 0 until paintSlots.size) {
+            val s = paintSlots[i]
+            val m = s.mat
+            if (isStock) {
+                m.textureId = s.origTexId
+                m.hasTexture = s.origHasTex
+                m.baseColor[0] = s.origR
+                m.baseColor[1] = s.origG
+                m.baseColor[2] = s.origB
+                m.metallic = s.origMetallic
+                m.roughness = s.origRoughness
+                m.hasMetallicRoughnessTex = s.origHasMrTex
+                m.clearcoat = s.origClearcoat
+                m.clearcoatRoughness = s.origClearcoatRough
+                m.normalScale = s.origNormalScale
+            } else {
+                // Отключаем заводскую ливрею (напр. на Skyline R34), чтобы любой выбранный оттенок ложился чисто
+                m.hasTexture = false
+                m.textureId = whiteTexId
+                m.baseColor[0] = linR
+                m.baseColor[1] = linG
+                m.baseColor[2] = linB
+
+                when (finish) {
+                    PaintFinish.METALLIC -> {
+                        // Для очень светлых пастельных/белых оттенков мягко снижаем metallic, чтобы белый был жемчужным, а не хромом
+                        val minC = min(linR, min(linG, linB))
+                        val maxC = max(linR, max(linG, linB))
+                        val chroma = maxC - minC
+                        val whitePearlBlend = (((minC - 0.28f) / 0.48f).coerceIn(0f, 1f)) *
+                            ((1f - chroma / 0.35f).coerceIn(0f, 1f))
+                        m.metallic = 0.94f - whitePearlBlend * 0.50f
+                        m.hasMetallicRoughnessTex = s.origHasMrTex
+                        m.roughness = if (s.origHasMrTex) 1.0f else 0.247f
+                        m.clearcoat = 1.0f
+                        m.clearcoatRoughness = 0.036f
+                        m.normalScale = s.origNormalScale
+                    }
+                    PaintFinish.GLOSS -> {
+                        m.metallic = 0.14f
+                        m.hasMetallicRoughnessTex = false
+                        m.roughness = 0.16f
+                        m.clearcoat = 1.0f
+                        m.clearcoatRoughness = 0.024f
+                        m.normalScale = 0.015f
+                    }
+                    PaintFinish.SATIN -> {
+                        m.metallic = 0.50f
+                        m.hasMetallicRoughnessTex = false
+                        m.roughness = 0.34f
+                        m.clearcoat = 0.38f
+                        m.clearcoatRoughness = 0.22f
+                        m.normalScale = 0.020f
+                    }
+                    PaintFinish.MATTE -> {
+                        m.metallic = 0.08f
+                        m.hasMetallicRoughnessTex = false
+                        m.roughness = 0.68f
+                        m.clearcoat = 0.0f
+                        m.clearcoatRoughness = 0.55f
+                        m.normalScale = 0.010f
+                    }
+                }
+            }
+        }
+    }
 
     /**
      * Оптимизированный список мешей для карты теней: исключает скрытые внутри кузова детали салона,

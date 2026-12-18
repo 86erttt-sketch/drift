@@ -1,0 +1,574 @@
+package com.example.shutoku
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+enum class PaintFinish(val id: Int, val label: String) {
+    METALLIC(0, "Метал"),
+    GLOSS(1, "Глянец"),
+    SATIN(2, "Сатин"),
+    MATTE(3, "Мат");
+
+    companion object {
+        fun fromId(id: Int): PaintFinish = values().firstOrNull { it.id == id } ?: METALLIC
+    }
+}
+
+class CarPaintConfig(
+    var isStock: Boolean = true,
+    var hue: Float = 216f,
+    var sat: Float = 0.86f,
+    var value: Float = 0.84f,
+    var finish: PaintFinish = PaintFinish.METALLIC
+) {
+    private val tmpHsv = FloatArray(3)
+
+    fun copyFrom(other: CarPaintConfig) {
+        isStock = other.isStock
+        hue = other.hue
+        sat = other.sat
+        value = other.value
+        finish = other.finish
+    }
+
+    fun toSrgbColorInt(): Int {
+        tmpHsv[0] = hue.coerceIn(0f, 360f)
+        tmpHsv[1] = sat.coerceIn(0f, 1f)
+        tmpHsv[2] = value.coerceIn(0.04f, 1f)
+        return Color.HSVToColor(tmpHsv)
+    }
+
+    fun toLinearRgb(out: FloatArray) {
+        val c = toSrgbColorInt()
+        val sr = Color.red(c) / 255f
+        val sg = Color.green(c) / 255f
+        val sb = Color.blue(c) / 255f
+        out[0] = sr.toDouble().pow(2.2).toFloat().coerceIn(0.008f, 0.94f)
+        out[1] = sg.toDouble().pow(2.2).toFloat().coerceIn(0.008f, 0.94f)
+        out[2] = sb.toDouble().pow(2.2).toFloat().coerceIn(0.008f, 0.94f)
+    }
+
+    fun setFromColorInt(colorInt: Int, newFinish: PaintFinish = finish) {
+        Color.colorToHSV(colorInt, tmpHsv)
+        hue = tmpHsv[0].coerceIn(0f, 360f)
+        sat = tmpHsv[1].coerceIn(0f, 1f)
+        value = tmpHsv[2].coerceIn(0.04f, 1f)
+        finish = newFinish
+        isStock = false
+    }
+
+    fun toHexString(): String {
+        val c = toSrgbColorInt()
+        return String.format(Locale.US, "#%02X%02X%02X", Color.red(c), Color.green(c), Color.blue(c))
+    }
+
+    companion object {
+        fun srgbByteToLinear(b: Int): Float {
+            val s = (b and 0xFF) / 255f
+            return s.toDouble().pow(2.2).toFloat().coerceIn(0.008f, 0.94f)
+        }
+    }
+}
+
+/**
+ * Потокобезопасное хранилище покраски кузова для каждого автомобиля (SharedPreferences).
+ */
+class CarCustomizationStore(context: Context) {
+    companion object {
+        private const val PREFS_NAME = "shutoku_car_paint_v1"
+    }
+
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val lock = Any()
+    private val configs = Array(CarId.values().size) { idx -> defaultConfigFor(CarId.values()[idx]) }
+
+    init {
+        load()
+    }
+
+    private fun defaultConfigFor(carId: CarId): CarPaintConfig = when (carId) {
+        CarId.SKYLINE_R34 -> CarPaintConfig(true, 214f, 0.88f, 0.86f, PaintFinish.METALLIC) // Bayside Blue старт при выборе своего цвета
+        CarId.TOYOTA_SUPRA -> CarPaintConfig(true, 272f, 0.72f, 0.68f, PaintFinish.METALLIC) // Midnight Purple
+        CarId.DODGE_CHALLENGER -> CarPaintConfig(true, 355f, 0.86f, 0.74f, PaintFinish.METALLIC) // Hellcat Crimson
+    }
+
+    fun load() {
+        synchronized(lock) {
+            for (carId in CarId.values()) {
+                val def = defaultConfigFor(carId)
+                val p = carId.name.lowercase()
+                val cfg = configs[carId.index]
+                cfg.isStock = prefs.getBoolean("${p}_stock", true)
+                cfg.hue = prefs.getFloat("${p}_h", def.hue).coerceIn(0f, 360f)
+                cfg.sat = prefs.getFloat("${p}_s", def.sat).coerceIn(0f, 1f)
+                cfg.value = prefs.getFloat("${p}_v", def.value).coerceIn(0.04f, 1f)
+                cfg.finish = PaintFinish.fromId(prefs.getInt("${p}_f", def.finish.id))
+            }
+        }
+    }
+
+    fun save() {
+        val ed = prefs.edit()
+        synchronized(lock) {
+            for (carId in CarId.values()) {
+                val p = carId.name.lowercase()
+                val cfg = configs[carId.index]
+                ed.putBoolean("${p}_stock", cfg.isStock)
+                ed.putFloat("${p}_h", cfg.hue)
+                ed.putFloat("${p}_s", cfg.sat)
+                ed.putFloat("${p}_v", cfg.value)
+                ed.putInt("${p}_f", cfg.finish.id)
+            }
+        }
+        ed.apply()
+    }
+
+    fun copyConfig(carId: CarId, out: CarPaintConfig) {
+        synchronized(lock) {
+            out.copyFrom(configs[carId.index])
+        }
+    }
+
+    fun updateConfig(carId: CarId, src: CarPaintConfig) {
+        synchronized(lock) {
+            configs[carId.index].copyFrom(src)
+        }
+    }
+}
+
+/**
+ * 2D-квадрат выбора насыщенности (X: 0..100%) и яркости (Y: 100%..4%) для выбранного оттенка Hue.
+ * Позволяет подобрать любой оттенок — от белоснежного и пастели до глубоких тёмных тонов и чистого чёрного.
+ */
+class SatValSquareView(context: Context) : View(context) {
+    private val density = context.resources.displayMetrics.density
+    private var hue = 216f
+    private var sat = 0.85f
+    private var value = 0.80f
+    private val hsv = floatArrayOf(216f, 1f, 1f)
+
+    private val rect = RectF()
+    private val satPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val valPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = density * 1.1f
+        color = Color.argb(120, 225, 232, 244)
+    }
+    private val thumbOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = density * 2.2f
+        color = Color.WHITE
+    }
+    private val thumbInnerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = density * 1.2f
+        color = Color.argb(200, 12, 16, 24)
+    }
+
+    var onColorChanged: ((sat: Float, value: Float) -> Unit)? = null
+
+    fun setHsv(h: Float, s: Float, v: Float) {
+        val hueChanged = (h != hue)
+        hue = h.coerceIn(0f, 360f)
+        sat = s.coerceIn(0f, 1f)
+        value = v.coerceIn(0.04f, 1f)
+        if (hueChanged) rebuildSatShader()
+        invalidate()
+    }
+
+    private fun rebuildSatShader() {
+        if (width <= 0 || height <= 0) return
+        hsv[0] = hue; hsv[1] = 1f; hsv[2] = 1f
+        val pureHueColor = Color.HSVToColor(hsv)
+        satPaint.shader = LinearGradient(
+            rect.left, 0f, rect.right, 0f,
+            Color.WHITE, pureHueColor,
+            Shader.TileMode.CLAMP
+        )
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        val pad = density * 1.5f
+        rect.set(pad, pad, w - pad, h - pad)
+        rebuildSatShader()
+        valPaint.shader = LinearGradient(
+            0f, rect.top, 0f, rect.bottom,
+            Color.TRANSPARENT, Color.BLACK,
+            Shader.TileMode.CLAMP
+        )
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val cr = density * 8f
+        canvas.drawRoundRect(rect, cr, cr, satPaint)
+        canvas.drawRoundRect(rect, cr, cr, valPaint)
+        canvas.drawRoundRect(rect, cr, cr, borderPaint)
+
+        val cx = rect.left + sat * rect.width()
+        val cy = rect.top + (1f - ((value - 0.04f) / 0.96f).coerceIn(0f, 1f)) * rect.height()
+        val tr = density * 6.5f
+        canvas.drawCircle(cx, cy, tr, thumbOuterPaint)
+        canvas.drawCircle(cx, cy, tr - density * 1.8f, thumbInnerPaint)
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (rect.width() <= 1f || rect.height() <= 1f) return false
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                val ns = ((ev.x - rect.left) / rect.width()).coerceIn(0f, 1f)
+                val ny = ((ev.y - rect.top) / rect.height()).coerceIn(0f, 1f)
+                val nv = (0.04f + (1f - ny) * 0.96f).coerceIn(0.04f, 1f)
+                sat = ns
+                value = nv
+                onColorChanged?.invoke(sat, value)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                return true
+            }
+        }
+        return true
+    }
+}
+
+/**
+ * Радужная шкала оттенка (Hue 0°..360°) для выбора любого базового цвета спектра.
+ */
+class HueSliderView(context: Context) : View(context) {
+    private val density = context.resources.displayMetrics.density
+    private var hue = 216f
+    private val rect = RectF()
+
+    private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = density * 1.0f
+        color = Color.argb(120, 225, 232, 244)
+    }
+    private val thumbFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.WHITE
+    }
+    private val thumbStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = density * 1.4f
+        color = Color.argb(210, 14, 18, 28)
+    }
+
+    var onHueChanged: ((hue: Float) -> Unit)? = null
+
+    fun setHue(h: Float) {
+        hue = h.coerceIn(0f, 360f)
+        invalidate()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        val padX = density * 6f
+        val padY = density * 4f
+        rect.set(padX, padY, w - padX, h - padY)
+        barPaint.shader = LinearGradient(
+            rect.left, 0f, rect.right, 0f,
+            intArrayOf(
+                Color.RED, Color.YELLOW, Color.GREEN, Color.CYAN,
+                Color.BLUE, Color.MAGENTA, Color.RED
+            ),
+            null,
+            Shader.TileMode.CLAMP
+        )
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val cr = rect.height() * 0.5f
+        canvas.drawRoundRect(rect, cr, cr, barPaint)
+        canvas.drawRoundRect(rect, cr, cr, borderPaint)
+
+        val cx = rect.left + (hue / 360f).coerceIn(0f, 1f) * rect.width()
+        val cy = rect.centerY()
+        val tr = min(height * 0.44f, density * 8.5f)
+        canvas.drawCircle(cx, cy, tr, thumbFillPaint)
+        canvas.drawCircle(cx, cy, tr, thumbStrokePaint)
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (rect.width() <= 1f) return false
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                val nh = (((ev.x - rect.left) / rect.width()).coerceIn(0f, 1f)) * 360f
+                hue = nh
+                onHueChanged?.invoke(hue)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                return true
+            }
+        }
+        return true
+    }
+}
+
+/**
+ * Компактная боковая панель покраски кузова в 3D-гараже (полупрозрачное стекло,
+ * оставляет левую часть экрана свободной для вращения автомобиля на 360° и зума).
+ */
+class CarPaintPanel(
+    context: Context,
+    private val onLiveChange: (CarId, CarPaintConfig) -> Unit,
+    private val onDone: () -> Unit
+) : ScrollView(context) {
+
+    private val density = context.resources.displayMetrics.density
+    private fun dp(v: Int): Int = (v * density).roundToInt()
+
+    private var activeCarId: CarId = CarId.SKYLINE_R34
+    private val editCfg = CarPaintConfig()
+
+    private val previewSwatch: View
+    private val hexLabel: TextView
+    private val satValView: SatValSquareView
+    private val hueSlider: HueSliderView
+    private val finishButtons = ArrayList<Pair<PaintFinish, TextView>>(4)
+
+    private val quickPresetColors = intArrayOf(
+        Color.rgb(240, 242, 246), // Жемчужный белый
+        Color.rgb(22, 102, 228),  // Bayside Blue
+        Color.rgb(112, 42, 196),  // Midnight Purple
+        Color.rgb(208, 24, 38),   // Nismo Crimson
+        Color.rgb(26, 186, 98),   // Изумрудный JDM
+        Color.rgb(235, 168, 28),  // Золотой / Солнечный
+        Color.rgb(142, 152, 166), // Титановый металлик
+        Color.rgb(18, 20, 26)     // Глубокий чёрный
+    )
+
+    init {
+        isVerticalScrollBarEnabled = false
+        overScrollMode = OVER_SCROLL_NEVER
+        visibility = View.GONE
+
+        val bg = GradientDrawable().apply {
+            setColor(Color.argb(206, 14, 18, 28))
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(1), Color.argb(128, 136, 208, 255))
+        }
+        background = bg
+
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+        }
+
+        // 1. Заголовок + живой индикатор цвета и HEX
+        val headRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(6))
+        }
+        val titleTv = TextView(context).apply {
+            text = "ЦВЕТ КУЗОВА"
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        previewSwatch = View(context).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply {
+                setMargins(0, 0, dp(5), 0)
+            }
+        }
+        hexLabel = TextView(context).apply {
+            setTextColor(Color.rgb(182, 224, 252))
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+        }
+        headRow.addView(titleTv)
+        headRow.addView(previewSwatch)
+        headRow.addView(hexLabel)
+        content.addView(headRow)
+
+        // 2. 2D-квадрат оттенков (насыщенность x яркость)
+        satValView = SatValSquareView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(108))
+            onColorChanged = { s, v ->
+                editCfg.isStock = false
+                editCfg.sat = s
+                editCfg.value = v
+                notifyLive()
+            }
+        }
+        content.addView(satValView)
+
+        // 3. Радужная шкала Hue (0..360°)
+        hueSlider = HueSliderView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(24)).apply {
+                setMargins(0, dp(6), 0, dp(6))
+            }
+            onHueChanged = { h ->
+                editCfg.isStock = false
+                editCfg.hue = h
+                satValView.setHsv(editCfg.hue, editCfg.sat, editCfg.value)
+                notifyLive()
+            }
+        }
+        content.addView(hueSlider)
+
+        // 4. Быстрые пресеты (8 популярных цветов)
+        val swatchRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(6))
+        }
+        for (cInt in quickPresetColors) {
+            val dot = View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(cInt)
+                    setStroke(dp(1), Color.argb(175, 240, 245, 255))
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply {
+                    setMargins(dp(2), 0, dp(2), 0)
+                }
+                setOnClickListener {
+                    editCfg.setFromColorInt(cInt, editCfg.finish)
+                    syncControlsFromCfg()
+                    notifyLive()
+                }
+            }
+            swatchRow.addView(dot)
+        }
+        content.addView(swatchRow)
+
+        // 5. Тип покрытия: Металлик / Глянец / Сатин / Мат
+        val finishRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(7))
+        }
+        for (fin in PaintFinish.values()) {
+            val fBtn = TextView(context).apply {
+                text = fin.label
+                textSize = 10.5f
+                typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(dp(2), dp(4), dp(2), dp(4))
+                layoutParams = LinearLayout.LayoutParams(0, dp(26), 1f).apply {
+                    setMargins(dp(2), 0, dp(2), 0)
+                }
+                setOnClickListener {
+                    editCfg.isStock = false
+                    editCfg.finish = fin
+                    syncControlsFromCfg()
+                    notifyLive()
+                }
+            }
+            finishButtons.add(Pair(fin, fBtn))
+            finishRow.addView(fBtn)
+        }
+        content.addView(finishRow)
+
+        // 6. Нижняя строка: СТОК (заводской цвет/ливрея) + ГОТОВО
+        val bottomRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val stockBtn = makeActionBtn("СТОК", Color.argb(190, 68, 52, 92), weight = 0.9f) {
+            editCfg.isStock = true
+            syncControlsFromCfg()
+            notifyLive()
+        }
+        val doneBtn = makeActionBtn("ГОТОВО", Color.argb(215, 28, 134, 80), weight = 1.1f) {
+            onDone()
+        }
+        bottomRow.addView(stockBtn)
+        bottomRow.addView(doneBtn)
+        content.addView(bottomRow)
+
+        addView(content)
+    }
+
+    private fun makeActionBtn(label: String, bgCol: Int, weight: Float, onClick: () -> Unit): TextView {
+        return TextView(context).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 11.5f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(bgCol)
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.argb(120, 225, 238, 255))
+            }
+            layoutParams = LinearLayout.LayoutParams(0, dp(30), weight).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    fun bindCar(carId: CarId, currentCfg: CarPaintConfig) {
+        activeCarId = carId
+        editCfg.copyFrom(currentCfg)
+        syncControlsFromCfg()
+    }
+
+    private fun syncControlsFromCfg() {
+        satValView.setHsv(editCfg.hue, editCfg.sat, editCfg.value)
+        hueSlider.setHue(editCfg.hue)
+
+        val previewCol = if (editCfg.isStock) {
+            when (activeCarId) {
+                CarId.SKYLINE_R34 -> Color.rgb(172, 24, 34)
+                CarId.TOYOTA_SUPRA -> Color.rgb(108, 58, 162)
+                CarId.DODGE_CHALLENGER -> Color.rgb(20, 22, 28)
+            }
+        } else {
+            editCfg.toSrgbColorInt()
+        }
+        previewSwatch.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(previewCol)
+            setStroke(dp(1), Color.argb(210, 245, 248, 255))
+        }
+        hexLabel.text = if (editCfg.isStock) "СТОК" else editCfg.toHexString()
+
+        for ((fin, btn) in finishButtons) {
+            val active = (!editCfg.isStock && editCfg.finish == fin)
+            btn.setTextColor(if (active) Color.WHITE else Color.rgb(188, 198, 214))
+            btn.background = GradientDrawable().apply {
+                setColor(if (active) Color.argb(215, 42, 118, 178) else Color.argb(140, 28, 34, 48))
+                cornerRadius = dp(7).toFloat()
+                setStroke(dp(1), if (active) Color.argb(220, 146, 228, 255) else Color.argb(80, 190, 205, 228))
+            }
+        }
+    }
+
+    private fun notifyLive() {
+        syncControlsFromCfg()
+        onLiveChange(activeCarId, editCfg)
+    }
+}
