@@ -79,11 +79,27 @@ class TouchControlLayer(
         buttons.add(BoundButton(action, view))
     }
 
+    /** Проверяет реальную видимость кнопки вместе со ВСЕМИ её родительскими контейнерами. */
+    private fun isEffectivelyVisible(v: View): Boolean {
+        if (v.visibility != View.VISIBLE || !v.isShown) return false
+        var p: ViewParent? = v.parent
+        while (p is View) {
+            if (p.visibility != View.VISIBLE) return false
+            if (p === this) break
+            p = p.parent
+        }
+        return true
+    }
+
     /** Вычисляет прямоугольники кнопок относительно самого TouchControlLayer (без getLocationInWindow). */
     private fun updateButtonRects() {
         for (i in 0 until buttons.size) {
             val b = buttons[i]
             val v = b.view
+            if (!isEffectivelyVisible(v)) {
+                b.rect.setEmpty()
+                continue
+            }
             var l = v.left + v.translationX.toInt()
             var t = v.top + v.translationY.toInt()
             var p: ViewParent? = v.parent
@@ -104,7 +120,7 @@ class TouchControlLayer(
         var bestDist2 = Float.MAX_VALUE
         for (i in 0 until buttons.size) {
             val b = buttons[i]
-            if (b.view.visibility != View.VISIBLE) continue
+            if (!isEffectivelyVisible(b.view)) continue
             val r = b.rect
             if (r.width() <= 0 || r.height() <= 0) continue
             if (ix >= r.left - pad && ix <= r.right + pad && iy >= r.top - pad && iy <= r.bottom + pad) {

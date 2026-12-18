@@ -173,41 +173,42 @@ class MainActivity : Activity() {
         }
 
         touchRoot = TouchControlLayer(this, renderer.orbitalCamera) { action ->
+            val inGarage = (renderer.gameMode == GameMode.GARAGE)
             when (action) {
-                ControlAction.CAM_PRESET -> {
+                ControlAction.CAM_PRESET -> if (!inGarage) {
                     val next = renderer.orbitalCamera.cyclePreset()
                     camBtn.setBadge(if (next == CameraMode.CHASE) "" else next.label)
                     drvBtn.visibility = if (next == CameraMode.CHASE) View.GONE else View.VISIBLE
                 }
-                ControlAction.CAM_DRIVE -> {
+                ControlAction.CAM_DRIVE -> if (!inGarage) {
                     renderer.orbitalCamera.resetToDriving()
                     camBtn.setBadge("")
                     drvBtn.visibility = View.GONE
                 }
-                ControlAction.FX_CYCLE -> {
+                ControlAction.FX_CYCLE -> if (!inGarage) {
                     val next = GraphicsSettings.cycleQuality()
                     fxBtn.setBadge(next.label)
                 }
-                ControlAction.RESET -> {
+                ControlAction.RESET -> if (!inGarage) {
                     Input.reset = true
                 }
-                ControlAction.GARAGE_OPEN -> {
+                ControlAction.GARAGE_OPEN -> if (!inGarage) {
                     touchRoot.resetAll()
                     renderer.enterGarageMode()
                     applyModeUi(GameMode.GARAGE)
                     lastUiMode = GameMode.GARAGE
                 }
-                ControlAction.GARAGE_PREV -> {
+                ControlAction.GARAGE_PREV -> if (inGarage) {
                     val spec = renderer.selectPrevCar()
                     updateGarageCard(spec)
                     lastUiCarId = spec.id
                 }
-                ControlAction.GARAGE_NEXT -> {
+                ControlAction.GARAGE_NEXT -> if (inGarage) {
                     val spec = renderer.selectNextCar()
                     updateGarageCard(spec)
                     lastUiCarId = spec.id
                 }
-                ControlAction.GARAGE_MAP -> {
+                ControlAction.GARAGE_MAP -> if (inGarage) {
                     if (renderer.lan.mode == LanMode.CLIENT) {
                         Toast.makeText(this, "Карту выбирает хост комнаты", Toast.LENGTH_SHORT).show()
                     } else {
@@ -216,11 +217,13 @@ class MainActivity : Activity() {
                         lastUiMapId = nextMap
                     }
                 }
-                ControlAction.GARAGE_LAN -> {
+                ControlAction.GARAGE_LAN -> if (inGarage) {
                     touchRoot.resetAll()
                     showLanDialog()
                 }
-                ControlAction.GARAGE_DRIVE -> {
+                ControlAction.GARAGE_DRIVE -> if (inGarage) {
+                    lanDialog?.dismiss()
+                    lanDialog = null
                     touchRoot.resetAll()
                     renderer.startDrivingMode()
                     applyModeUi(GameMode.DRIVING)
