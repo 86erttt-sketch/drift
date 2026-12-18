@@ -347,7 +347,7 @@ class MainActivity : Activity() {
                 setTextColor(Color.argb(242, 240, 244, 250))
                 textSize = txtSize
                 typeface = Typeface.create("sans-serif-condensed", if (italic) Typeface.BOLD_ITALIC else Typeface.BOLD)
-                if (italic) textSkewX = -0.14f
+                if (italic) paint.textSkewX = -0.14f
                 gravity = Gravity.CENTER
                 background = bg
                 setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), Color.argb(140, 0, 0, 0))
@@ -429,7 +429,7 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             textSize = 16.5f
             typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC)
-            textSkewX = -0.15f
+            paint.textSkewX = -0.15f
             setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), Color.argb(175, 0, 0, 0))
         }
         garageSubView = TextView(this).apply {

@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 71
-        versionName = "2.34-garage-glass-ui-paint-fix"
+        versionCode = 72
+        versionName = "2.34.1-textskew-fix"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
