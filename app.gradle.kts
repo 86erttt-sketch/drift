@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 69
-        versionName = "2.33-car-paint-customization"
+        versionCode = 70
+        versionName = "2.33.1-compile-fix"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

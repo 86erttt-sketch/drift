@@ -87,9 +87,10 @@ class TouchControlLayer(
         var t = pv.top + pv.translationY
         var p: ViewParent? = pv.parent
         while (p is View && p !== this) {
-            l += p.left + p.translationX
-            t += p.top + p.translationY
-            p = p.parent
+            val parentView: View = p
+            l += parentView.left + parentView.translationX
+            t += parentView.top + parentView.translationY
+            p = parentView.parent
         }
         return x >= l && x <= l + pv.width && y >= t && y <= t + pv.height
     }
@@ -105,9 +106,10 @@ class TouchControlLayer(
         if (v.visibility != View.VISIBLE || !v.isShown) return false
         var p: ViewParent? = v.parent
         while (p is View) {
-            if (p.visibility != View.VISIBLE) return false
-            if (p === this) break
-            p = p.parent
+            val parentView: View = p
+            if (parentView.visibility != View.VISIBLE) return false
+            if (parentView === this) break
+            p = parentView.parent
         }
         return true
     }
