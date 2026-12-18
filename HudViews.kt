@@ -28,7 +28,8 @@ enum class HudIconType {
     CAMERA,
     DRIVE_CAM,
     GARAGE,
-    QUALITY
+    QUALITY,
+    HUD_EDIT
 }
 
 /**
@@ -45,6 +46,15 @@ class HudIconButton(
     private val density = context.resources.displayMetrics.density
     private var pressedVisual = false
     private var badgeText: String = initialBadge
+    var baseOpacity: Float = 1.0f
+        private set
+
+    fun setBaseOpacity(value: Float) {
+        baseOpacity = value.coerceIn(0.20f, 1.0f)
+        if (!pressedVisual) {
+            alpha = baseOpacity
+        }
+    }
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val innerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -154,6 +164,7 @@ class HudIconButton(
             HudIconType.DRIVE_CAM -> drawDriveCamIcon(canvas, cx, cy, r)
             HudIconType.GARAGE -> drawGarageIcon(canvas, cx, cy, r)
             HudIconType.QUALITY -> drawQualityBadge(canvas, cx, cy, r)
+            HudIconType.HUD_EDIT -> drawHudEditIcon(canvas, cx, cy, r)
         }
     }
 
@@ -362,6 +373,24 @@ class HudIconButton(
         canvas.drawText(label, cx, baseline, badgePaint)
     }
 
+    /** Минималистичная иконка настройки HUD (три ползунка). */
+    private fun drawHudEditIcon(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+        val halfW = r * 0.44f
+        val dy = r * 0.28f
+        val knobR = r * 0.115f
+        iconStrokePaint.strokeWidth = max(density * 1.45f, r * 0.088f)
+
+        val rows = floatArrayOf(cy - dy, cy, cy + dy)
+        val knobPos = floatArrayOf(cx - halfW * 0.35f, cx + halfW * 0.40f, cx - halfW * 0.12f)
+        for (i in 0 until 3) {
+            val ry = rows[i]
+            val kx = knobPos[i]
+            canvas.drawLine(cx - halfW, ry, kx - knobR * 1.15f, ry, iconStrokePaint)
+            canvas.drawLine(kx + knobR * 1.15f, ry, cx + halfW, ry, iconStrokePaint)
+            canvas.drawCircle(kx, ry, knobR, iconFillPaint)
+        }
+    }
+
     private fun addCapsuleToPath(path: Path, x0: Float, y0: Float, x1: Float, y1: Float, halfT: Float) {
         val dx = x1 - x0
         val dy = y1 - y0
@@ -400,6 +429,10 @@ class MinimapView(context: Context) : View(context) {
     private var carZ = 0f
     private var carHeading = 0f
     private var nearestIdx = 0
+
+    private var remoteCount = 0
+    private val remoteX = FloatArray(LocalMultiplayer.MAX_PLAYERS)
+    private val remoteZ = FloatArray(LocalMultiplayer.MAX_PLAYERS)
 
     private val bgRect = RectF()
     private val clipPath = Path()
@@ -463,6 +496,19 @@ class MinimapView(context: Context) : View(context) {
         style = Paint.Style.FILL
         color = Color.argb(225, 236, 240, 248)
     }
+    private val peerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(95, 76, 224, 255)
+    }
+    private val peerDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(245, 118, 238, 255)
+    }
+    private val peerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = density * 1.0f
+        color = Color.argb(230, 255, 255, 255)
+    }
 
     fun setTrackPolyline(xs: FloatArray, zs: FloatArray) {
         trackX = xs
@@ -471,11 +517,22 @@ class MinimapView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun updateCar(x: Float, z: Float, headingRad: Float, segIdx: Int) {
+    fun updateCar(
+        x: Float, z: Float, headingRad: Float, segIdx: Int,
+        peerCount: Int = 0, peerXs: FloatArray? = null, peerZs: FloatArray? = null
+    ) {
         carX = x
         carZ = z
         carHeading = headingRad
         nearestIdx = segIdx
+        val clamped = peerCount.coerceIn(0, remoteX.size)
+        remoteCount = clamped
+        if (peerXs != null && peerZs != null) {
+            for (i in 0 until clamped) {
+                remoteX[i] = peerXs[i]
+                remoteZ[i] = peerZs[i]
+            }
+        }
         invalidate()
     }
 
@@ -558,6 +615,23 @@ class MinimapView(context: Context) : View(context) {
             }
             canvas.drawPath(aheadPath, aheadGlowPaint)
             canvas.drawPath(aheadPath, aheadCorePaint)
+        }
+
+        // 2B. Маркеры соперников в LAN-комнате (голубые точки + привязка к краю карты, если напарник далеко)
+        if (remoteCount > 0) {
+            val dotR = min(w, h) * 0.044f
+            val padEdge = dotR + density * 3.0f
+            for (pIdx in 0 until remoteCount) {
+                val dx = remoteX[pIdx] - carX
+                val dz = remoteZ[pIdx] - carZ
+                val rawX = anchorX + (dx * rightX + dz * rightZ) * pxPerM
+                val rawY = anchorY - (dx * fwdX + dz * fwdZ) * pxPerM
+                val px = rawX.coerceIn(padEdge, w - padEdge)
+                val py = rawY.coerceIn(padEdge, h - padEdge)
+                canvas.drawCircle(px, py, dotR * 1.9f, peerGlowPaint)
+                canvas.drawCircle(px, py, dotR, peerDotPaint)
+                canvas.drawCircle(px, py, dotR, peerRingPaint)
+            }
         }
 
         // 3. Чёткая стрелка автомобиля в центре навигатора
@@ -717,21 +791,21 @@ class SpeedometerView(context: Context) : View(context) {
         super.onSizeChanged(w, h, oldw, oldh)
         val dialSize = min(w * 0.86f, h * 0.84f)
         val r = dialSize * 0.455f
-        val cx = w * 0.50f
-        val cy = r + density * 5.5f
-        arcRect.set(cx - r, cy - r, cx + r, cy + r)
+        arcBgPaint.strokeWidth = max(density * 1.4f, r * 0.058f)
+        arcGlowPaint.strokeWidth = max(density * 3.5f, r * 0.155f)
+        arcCorePaint.strokeWidth = max(density * 1.8f, r * 0.074f)
+        tickPaint.strokeWidth = max(density * 1.0f, r * 0.036f)
+        gearBorderPaint.strokeWidth = max(density * 0.8f, r * 0.026f)
 
-        arcBgPaint.strokeWidth = density * 2.2f
-        arcGlowPaint.strokeWidth = density * 6.0f
-        arcCorePaint.strokeWidth = density * 2.8f
-        tickPaint.strokeWidth = density * 1.4f
-        gearBorderPaint.strokeWidth = density * 1.0f
+        val cx = w * 0.50f
+        val cy = r + max(density * 3.5f, arcGlowPaint.strokeWidth * 0.80f)
+        arcRect.set(cx - r, cy - r, cx + r, cy + r)
 
         speedPaint.textSize = r * 0.72f
         unitPaint.textSize = r * 0.25f
         gearTextPaint.textSize = r * 0.30f
-        lapTextPaint.textSize = max(density * 8.2f, r * 0.225f)
-        driftBadgePaint.textSize = max(density * 9.5f, r * 0.28f)
+        lapTextPaint.textSize = max(density * 6.5f, r * 0.225f)
+        driftBadgePaint.textSize = max(density * 7.5f, r * 0.28f)
     }
 
     override fun onDraw(canvas: Canvas) {

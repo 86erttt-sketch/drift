@@ -457,16 +457,25 @@ class Car(private val track: Track) {
         physics.applyWheelMounts(mounts)
     }
 
-    fun reset() {
-        val startHeading = atan2(track.tx[0], track.tz[0])
-        val startY = track.cy[0]
-        val segSpan = max(0.5f, track.cumDist[2] - track.cumDist[0])
-        val startPitch = if (track.hasElevation) -atan2(track.cy[2] - track.cy[0], segSpan) else 0f
-        physics.resetAt(track.cx[0], track.cz[0], startHeading, startY, startPitch)
+    fun reset(gridSlot: Int = -1) {
+        val segIdx = if (gridSlot >= 2) (track.n - 3) else 0
+        val next2 = (segIdx + 2) % track.n
+        val latOff = when (gridSlot) {
+            0, 2 -> -2.25f
+            1, 3 -> 2.25f
+            else -> 0f
+        }
+        val sx = track.cx[segIdx] + track.lx(segIdx) * latOff
+        val sz = track.cz[segIdx] + track.lz(segIdx) * latOff
+        val startHeading = atan2(track.tx[segIdx], track.tz[segIdx])
+        val startY = track.cy[segIdx]
+        val segSpan = max(0.5f, abs(track.cumDist[next2] - track.cumDist[segIdx]).let { if (it > 50f) 6f else it })
+        val startPitch = if (track.hasElevation) -atan2(track.cy[next2] - track.cy[segIdx], segSpan) else 0f
+        physics.resetAt(sx, sz, startHeading, startY, startPitch)
         lap = 1
         lapTime = 0f
-        lastIdx = 0
-        nearestIdx = 0
+        lastIdx = segIdx
+        nearestIdx = segIdx
     }
 
     // 6 контрольных точек периметра кузова активного автомобиля

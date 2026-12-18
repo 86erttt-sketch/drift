@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 63
-        versionName = "2.29.1-hud-build-fix"
+        versionCode = 66
+        versionName = "2.32-hud-customizer"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

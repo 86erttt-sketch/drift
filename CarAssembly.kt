@@ -94,9 +94,56 @@ class CarAssembly private constructor(
             rig.spinNode.setRotationDeg(spinDeg, 0f, 0f)
         }
 
+        applyLightEmissives(
+            braking = braking,
+            reversing = reversing,
+            headlightsOn = headlightsOn,
+            allowReverseChallenger = (reversing && vehicle.forwardSpeed < -0.25f)
+        )
+        rootNode.updateWorldMatrices(null, false)
+    }
+
+    /**
+     * Синхронизирует 3D-иерархию автомобиля соперника из сетевого пакета (поза, руль, вращение колёс, оптика).
+     */
+    fun syncFromNetwork(
+        x: Float, y: Float, z: Float,
+        yawRad: Float, pitchRad: Float, rollRad: Float,
+        steerRad: Float, wheelSpinRad: Float,
+        braking: Boolean, reversing: Boolean, headlightsOn: Boolean = true
+    ) {
+        rootNode.setPosition(x, y, z)
+        rootNode.setRotationDeg(
+            Math.toDegrees(pitchRad.toDouble()).toFloat(),
+            Math.toDegrees(yawRad.toDouble()).toFloat(),
+            Math.toDegrees(rollRad.toDouble()).toFloat()
+        )
+        val steerDeg = Math.toDegrees(steerRad.toDouble()).toFloat()
+        val spinDeg = Math.toDegrees(wheelSpinRad.toDouble()).toFloat()
+        for (i in 0 until 4) {
+            val rig = wheelRigs[i]
+            val isFront = (rig.id == WheelId.FL || rig.id == WheelId.FR)
+            rig.knuckleNode.setPosition(0f, 0f, 0f)
+            rig.knuckleNode.setRotationDeg(0f, if (isFront) steerDeg else 0f, rig.staticCamberDeg)
+            rig.spinNode.setRotationDeg(spinDeg, 0f, 0f)
+        }
+        applyLightEmissives(
+            braking = braking,
+            reversing = reversing,
+            headlightsOn = headlightsOn,
+            allowReverseChallenger = reversing
+        )
+        rootNode.updateWorldMatrices(null, false)
+    }
+
+    private fun applyLightEmissives(
+        braking: Boolean,
+        reversing: Boolean,
+        headlightsOn: Boolean,
+        allowReverseChallenger: Boolean
+    ) {
         when (carId) {
             CarId.SKYLINE_R34 -> {
-                // Nissan Skyline GT-R R34: чистый белый свет передних фар + чёткая реакция задних стоп-сигналов на тормоз
                 val headLevel = if (headlightsOn) 2.55f else 0.0f
                 setGroupEmissive(headlightsGroup, headLevel, 0.95f, 0.98f, 1.0f)
 
@@ -111,7 +158,6 @@ class CarAssembly private constructor(
                 setGroupEmissive(reverseLightsGroup, revLevel, 0.96f, 0.95f, 0.90f)
             }
             CarId.TOYOTA_SUPRA -> {
-                // Toyota Supra MK4 A80: яркие белые ксеноновые фары + раздельные ночные габариты и яркие красные стоп-сигналы
                 val headLevel = if (headlightsOn) 2.40f else 0.0f
                 setGroupEmissive(headlightsGroup, headLevel, 0.95f, 0.98f, 1.0f)
 
@@ -122,17 +168,13 @@ class CarAssembly private constructor(
                 }
                 setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.036f, 0.015f)
 
-                // 3-й стоп-сигнал на спойлере (brakeLightsGroup) загорается строго при торможении
                 val brakeLevel = if (braking) 3.10f else 0.0f
                 setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.032f, 0.014f)
             }
             CarId.DODGE_CHALLENGER -> {
-                // Dodge Challenger LB★PERFORMANCE:
-                // 1) 4 белые круглые фары + мягкая подсветка номера
                 val headLevel = if (headlightsOn) 2.45f else 0.0f
                 setGroupEmissive(headlightsGroup, headLevel, 0.95f, 0.98f, 1.0f)
 
-                // 2) Внешний LED-контур (ореол и верхняя/нижняя полосы): глубокий рубиновый свет (без выгорания в плоское пятно!)
                 val tailLevel = when {
                     braking -> 1.85f
                     headlightsOn -> 1.15f
@@ -140,8 +182,6 @@ class CarAssembly private constructor(
                 }
                 setGroupEmissive(taillightsGroup, tailLevel, 1.0f, 0.016f, 0.007f)
 
-                // 3) Глубокие внутренние рифлёные секции стоп-сигналов + 3-й стоп на стекле:
-                //    на габаритах тёмные тонированные (создают 3D-глубину!), при торможении ярко вспыхивают сегментными LED!
                 val brakeLevel = when {
                     braking -> 2.35f
                     headlightsOn -> 0.05f
@@ -149,13 +189,10 @@ class CarAssembly private constructor(
                 }
                 setGroupEmissive(brakeLightsGroup, brakeLevel, 1.0f, 0.014f, 0.006f)
 
-                // 4) Задний ход: только две узкие боковые LED-щели по краям тёмной панели DODGE и только при реальном движении назад
-                val revLevel = if (reversing && vehicle.forwardSpeed < -0.25f) 1.35f else 0.0f
+                val revLevel = if (allowReverseChallenger) 1.35f else 0.0f
                 setGroupEmissive(reverseLightsGroup, revLevel, 0.96f, 0.97f, 1.0f)
             }
         }
-
-        rootNode.updateWorldMatrices(null, false)
     }
 
     private fun setGroupEmissive(group: SceneNode, boost: Float, r: Float, g: Float, b: Float) {

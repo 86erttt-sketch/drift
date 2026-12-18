@@ -1,8 +1,11 @@
 package com.example.shutoku
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
+import android.text.InputFilter
+import android.text.InputType
 import android.graphics.drawable.GradientDrawable
 import android.opengl.GLSurfaceView
 import android.os.Build
@@ -14,9 +17,12 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 
 class MainActivity : Activity() {
     private lateinit var glView: GLSurfaceView
@@ -24,16 +30,18 @@ class MainActivity : Activity() {
     private lateinit var errorView: TextView
     private lateinit var touchRoot: TouchControlLayer
 
-    private lateinit var topLeftHudBox: LinearLayout
     private lateinit var minimapView: MinimapView
     private lateinit var speedometerView: SpeedometerView
 
     private lateinit var camBtn: HudIconButton
     private lateinit var drvBtn: HudIconButton
     private lateinit var fxBtn: HudIconButton
-    private lateinit var topRightDriveBox: LinearLayout
-    private lateinit var leftSteerBox: LinearLayout
-    private lateinit var rightPedalBox: LinearLayout
+    private lateinit var hudLayoutStore: HudLayoutStore
+    private lateinit var hudElementViews: LinkedHashMap<HudElementId, View>
+    private lateinit var hudEditorOverlay: HudEditorOverlay
+    private var hudEditingActive: Boolean = false
+    private var lastHudLayoutW: Int = 0
+    private var lastHudLayoutH: Int = 0
 
     private lateinit var garageInfoCard: LinearLayout
     private lateinit var garageTitleView: TextView
@@ -43,10 +51,20 @@ class MainActivity : Activity() {
     private lateinit var garageHintView: TextView
     private lateinit var garagePrevBtn: TextView
     private lateinit var garageNextBtn: TextView
+    private lateinit var garageHudBtn: TextView
     private lateinit var garageBottomBox: LinearLayout
     private lateinit var garageIndexView: TextView
     private lateinit var garageMapBtn: TextView
+    private lateinit var garageLanBtn: TextView
     private lateinit var garageDriveBtn: TextView
+    private lateinit var lanHudPill: TextView
+
+    private val tmpRemoteX = FloatArray(LocalMultiplayer.MAX_PLAYERS)
+    private val tmpRemoteZ = FloatArray(LocalMultiplayer.MAX_PLAYERS)
+    private var lastLanBtnLabel: String? = null
+    private var lastLanPillText: String? = null
+    private var lanDialog: AlertDialog? = null
+    private var lanDialogStatusView: TextView? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private var lastUiMode: GameMode? = null
@@ -86,6 +104,8 @@ class MainActivity : Activity() {
                 }
             }
 
+            syncLanStatusUi(gMode)
+
             if (gMode == GameMode.DRIVING) {
                 val tVer = renderer.hudTrackVersion
                 if (tVer != lastTrackVersion) {
@@ -93,11 +113,15 @@ class MainActivity : Activity() {
                     minimapView.setTrackPolyline(xs, zs)
                     lastTrackVersion = tVer
                 }
+                val peerCnt = renderer.copyRemoteMarkers(tmpRemoteX, tmpRemoteZ)
                 minimapView.updateCar(
                     renderer.hudCarX,
                     renderer.hudCarZ,
                     renderer.hudCarHeading,
-                    renderer.hudNearestIdx
+                    renderer.hudNearestIdx,
+                    peerCount = peerCnt,
+                    peerXs = tmpRemoteX,
+                    peerZs = tmpRemoteZ
                 )
                 speedometerView.updateTelemetry(
                     speedKmh = renderer.hudSpeedKmh,
@@ -110,11 +134,13 @@ class MainActivity : Activity() {
                     bestTimeSec = renderer.hudBestTimeSec
                 )
 
-                val cMode = renderer.orbitalCamera.mode
-                if (cMode != lastUiCamMode) {
-                    camBtn.setBadge(if (cMode == CameraMode.CHASE) "" else cMode.label)
-                    drvBtn.visibility = if (cMode == CameraMode.CHASE) View.GONE else View.VISIBLE
-                    lastUiCamMode = cMode
+                if (!hudEditingActive) {
+                    val cMode = renderer.orbitalCamera.mode
+                    if (cMode != lastUiCamMode) {
+                        camBtn.setBadge(if (cMode == CameraMode.CHASE) "" else cMode.label)
+                        drvBtn.visibility = if (cMode == CameraMode.CHASE) View.GONE else View.VISIBLE
+                        lastUiCamMode = cMode
+                    }
                 }
                 handler.postDelayed(this, 33)
             } else {
@@ -182,15 +208,26 @@ class MainActivity : Activity() {
                     lastUiCarId = spec.id
                 }
                 ControlAction.GARAGE_MAP -> {
-                    val nextMap = renderer.cycleMap()
-                    updateGarageMapButton(nextMap)
-                    lastUiMapId = nextMap
+                    if (renderer.lan.mode == LanMode.CLIENT) {
+                        Toast.makeText(this, "Карту выбирает хост комнаты", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val nextMap = renderer.cycleMap()
+                        updateGarageMapButton(nextMap)
+                        lastUiMapId = nextMap
+                    }
+                }
+                ControlAction.GARAGE_LAN -> {
+                    touchRoot.resetAll()
+                    showLanDialog()
                 }
                 ControlAction.GARAGE_DRIVE -> {
                     touchRoot.resetAll()
                     renderer.startDrivingMode()
                     applyModeUi(GameMode.DRIVING)
                     lastUiMode = GameMode.DRIVING
+                }
+                ControlAction.HUD_EDIT -> {
+                    enterHudEditMode()
                 }
                 else -> {}
             }
@@ -238,29 +275,35 @@ class MainActivity : Activity() {
             ).apply { setMargins(0, dp(6), 0, 0) }
         )
 
-        // Компактный верхний левый HUD: полупрозрачная GPS мини-карта (86dp) + минималистичный спидометр (106x94dp)
-        minimapView = MinimapView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(86), dp(86)).apply {
-                setMargins(0, dp(2), dp(8), 0)
-            }
+        // Компактный полупрозрачный бейдж LAN в заезде (показывается только при активной комнате)
+        val lanPillBg = GradientDrawable().apply {
+            setColor(Color.argb(122, 18, 22, 32))
+            cornerRadius = dp(12).toFloat()
+            setStroke(dp(1), Color.argb(110, 118, 232, 255))
         }
-        speedometerView = SpeedometerView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(108), dp(96))
-        }
-        topLeftHudBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.TOP
-            addView(minimapView)
-            addView(speedometerView)
+        lanHudPill = TextView(this).apply {
+            setTextColor(Color.rgb(218, 244, 255))
+            textSize = 11f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            background = lanPillBg
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            visibility = View.GONE
         }
         touchRoot.addView(
-            topLeftHudBox,
+            lanHudPill,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.START
-            ).apply { setMargins(dp(12), dp(10), 0, 0) }
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply { setMargins(0, dp(10), 0, 0) }
         )
+
+        // Хранилище пользовательской раскладки HUD (позиция, размер, прозрачность каждой кнопки)
+        hudLayoutStore = HudLayoutStore(this)
+        hudElementViews = LinkedHashMap(HudElementId.values().size)
+
+        minimapView = MinimapView(this)
+        speedometerView = SpeedometerView(this)
 
         // Хелпер для текстовых кнопок 3D-гаража (без изменений!)
         fun makeBtn(
@@ -292,96 +335,54 @@ class MainActivity : Activity() {
             }.also { touchRoot.registerButton(action, it) }
         }
 
-        // Хелпер для компактных круглых минималистичных векторных кнопок заезда
-        fun makeHudIconBtn(
+        // Хелпер для свободно размещаемых круглых векторных кнопок режима езды
+        fun addEditableHudBtn(
+            elId: HudElementId,
             iconType: HudIconType,
-            sizeDp: Int,
             action: ControlAction,
-            marginLeft: Int = 4,
-            marginTop: Int = 4,
-            marginRight: Int = 4,
-            marginBottom: Int = 4,
             initialBadge: String = ""
         ): HudIconButton {
-            return HudIconButton(this, iconType, initialBadge).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)).apply {
-                    setMargins(dp(marginLeft), dp(marginTop), dp(marginRight), dp(marginBottom))
-                }
-            }.also { touchRoot.registerButton(action, it) }
+            val btn = HudIconButton(this, iconType, initialBadge)
+            touchRoot.registerButton(action, btn)
+            touchRoot.addView(
+                btn,
+                FrameLayout.LayoutParams(dp(elId.baseWdp.toInt()), dp(elId.baseHdp.toInt()), Gravity.TOP or Gravity.START)
+            )
+            hudElementViews[elId] = btn
+            return btn
         }
 
-        // Верхние правые компактные полупрозрачные кнопки (38dp круги в едином стиле)
-        val resetBtn = makeHudIconBtn(HudIconType.RESTART, 38, ControlAction.RESET, marginLeft = 4, marginRight = 4)
-        camBtn = makeHudIconBtn(HudIconType.CAMERA, 38, ControlAction.CAM_PRESET, marginLeft = 4, marginRight = 4)
-        drvBtn = makeHudIconBtn(HudIconType.DRIVE_CAM, 38, ControlAction.CAM_DRIVE, marginLeft = 4, marginRight = 4).apply {
+        touchRoot.addView(
+            minimapView,
+            FrameLayout.LayoutParams(dp(86), dp(86), Gravity.TOP or Gravity.START)
+        )
+        hudElementViews[HudElementId.MINIMAP] = minimapView
+
+        touchRoot.addView(
+            speedometerView,
+            FrameLayout.LayoutParams(dp(108), dp(96), Gravity.TOP or Gravity.START)
+        )
+        hudElementViews[HudElementId.SPEEDO] = speedometerView
+
+        // Верхние правые компактные полупрозрачные кнопки (каждая настраивается по позиции, размеру и прозрачности!)
+        drvBtn = addEditableHudBtn(HudElementId.DRIVE_CAM, HudIconType.DRIVE_CAM, ControlAction.CAM_DRIVE).apply {
             visibility = View.GONE
         }
-        fxBtn = makeHudIconBtn(
-            HudIconType.QUALITY, 38, ControlAction.FX_CYCLE,
-            marginLeft = 4, marginRight = 4,
+        addEditableHudBtn(HudElementId.RESTART, HudIconType.RESTART, ControlAction.RESET)
+        camBtn = addEditableHudBtn(HudElementId.CAMERA, HudIconType.CAMERA, ControlAction.CAM_PRESET)
+        fxBtn = addEditableHudBtn(
+            HudElementId.QUALITY, HudIconType.QUALITY, ControlAction.FX_CYCLE,
             initialBadge = GraphicsSettings.quality.label
         )
-        val garOpenBtn = makeHudIconBtn(HudIconType.GARAGE, 38, ControlAction.GARAGE_OPEN, marginLeft = 4, marginRight = 4)
+        addEditableHudBtn(HudElementId.HUD_EDIT, HudIconType.HUD_EDIT, ControlAction.HUD_EDIT)
+        addEditableHudBtn(HudElementId.GARAGE, HudIconType.GARAGE, ControlAction.GARAGE_OPEN)
 
-        topRightDriveBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(resetBtn)
-            addView(drvBtn)
-            addView(camBtn)
-            addView(fxBtn)
-            addView(garOpenBtn)
-        }
-        touchRoot.addView(
-            topRightDriveBox,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.END
-            ).apply { setMargins(0, dp(10), dp(12), 0) }
-        )
-
-        // Нижние левые компактные круглые стрелки руля (62dp)
-        leftSteerBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.BOTTOM
-            addView(makeHudIconBtn(HudIconType.STEER_LEFT, 62, ControlAction.LEFT, marginLeft = 0, marginTop = 0, marginRight = 12, marginBottom = 0))
-            addView(makeHudIconBtn(HudIconType.STEER_RIGHT, 62, ControlAction.RIGHT, marginLeft = 0, marginTop = 0, marginRight = 0, marginBottom = 0))
-        }
-        touchRoot.addView(
-            leftSteerBox,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.START
-            ).apply { setMargins(dp(16), 0, 0, dp(16)) }
-        )
-
-        // Нижний правый L-кластер: Тормоз слева (58dp), Ручник над Газом (54dp) и Газ справа внизу (66dp)
-        val brakeBtn = makeHudIconBtn(HudIconType.BRAKE, 58, ControlAction.BRAKE, marginLeft = 0, marginTop = 0, marginRight = 12, marginBottom = 2)
-        val handbrakeBtn = makeHudIconBtn(HudIconType.HANDBRAKE, 54, ControlAction.DRIFT, marginLeft = 0, marginTop = 0, marginRight = 0, marginBottom = 12)
-        val gasBtn = makeHudIconBtn(HudIconType.GAS, 66, ControlAction.GAS, marginLeft = 0, marginTop = 0, marginRight = 0, marginBottom = 0)
-
-        val rightCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(handbrakeBtn)
-            addView(gasBtn)
-        }
-        rightPedalBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.BOTTOM
-            addView(brakeBtn)
-            addView(rightCol)
-        }
-        touchRoot.addView(
-            rightPedalBox,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.END
-            ).apply { setMargins(0, 0, dp(16), dp(16)) }
-        )
+        // Нижние кнопки управления (руль + педали + ручник)
+        addEditableHudBtn(HudElementId.STEER_LEFT, HudIconType.STEER_LEFT, ControlAction.LEFT)
+        addEditableHudBtn(HudElementId.STEER_RIGHT, HudIconType.STEER_RIGHT, ControlAction.RIGHT)
+        addEditableHudBtn(HudElementId.BRAKE, HudIconType.BRAKE, ControlAction.BRAKE)
+        addEditableHudBtn(HudElementId.HANDBRAKE, HudIconType.HANDBRAKE, ControlAction.DRIFT)
+        addEditableHudBtn(HudElementId.GAS, HudIconType.GAS, ControlAction.GAS)
 
         // Компактный интерфейс 3D-гаража (Skyline R34 / Mazda RX-7 FD3S)
         val cardBg = GradientDrawable().apply {
@@ -462,17 +463,33 @@ class MainActivity : Activity() {
         }
         garageMapBtn = makeBtn(
             "ТРАССА: ГОРОД",
-            224,
+            172,
             40,
             Color.argb(195, 26, 48, 72),
             ControlAction.GARAGE_MAP,
             strokeColor = Color.argb(175, 130, 195, 245),
             alphaVal = 0.92f,
-            txtSize = 12.5f
+            txtSize = 12f
         )
+        garageLanBtn = makeBtn(
+            "LAN",
+            116,
+            40,
+            Color.argb(195, 22, 58, 74),
+            ControlAction.GARAGE_LAN,
+            strokeColor = Color.argb(180, 118, 232, 255),
+            alphaVal = 0.92f,
+            txtSize = 12f
+        )
+        val garageOptionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(garageMapBtn)
+            addView(garageLanBtn)
+        }
         garageDriveBtn = makeBtn(
             "ВЫЕХАТЬ",
-            224,
+            298,
             50,
             Color.argb(215, 28, 138, 82),
             ControlAction.GARAGE_DRIVE,
@@ -485,7 +502,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             addView(garageIndexView)
-            addView(garageMapBtn)
+            addView(garageOptionRow)
             addView(garageDriveBtn)
         }
         touchRoot.addView(
@@ -497,6 +514,50 @@ class MainActivity : Activity() {
             ).apply { setMargins(0, 0, 0, dp(16)) }
         )
 
+        // Кнопка «HUD» в правом верхнем углу 3D-гаража (можно настроить кнопки прямо перед выездом!)
+        garageHudBtn = makeBtn(
+            "HUD ⚙",
+            84,
+            40,
+            Color.argb(180, 24, 34, 52),
+            ControlAction.HUD_EDIT,
+            strokeColor = Color.argb(155, 130, 215, 255),
+            alphaVal = 0.90f,
+            txtSize = 12f
+        )
+        touchRoot.addView(
+            garageHudBtn,
+            FrameLayout.LayoutParams(dp(84), dp(40), Gravity.TOP or Gravity.END).apply {
+                setMargins(0, dp(12), dp(14), 0)
+            }
+        )
+
+        // Интерактивный оверлей редактора раскладки HUD (поверх всех элементов при редактировании)
+        hudEditorOverlay = HudEditorOverlay(
+            context = this,
+            store = hudLayoutStore,
+            elementViews = hudElementViews,
+            onApplyAll = { applyAllHudLayouts(touchRoot.width, touchRoot.height) },
+            onFinish = { saved -> exitHudEditMode(saved) }
+        )
+        touchRoot.addView(
+            hudEditorOverlay,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        touchRoot.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            val w = r - l
+            val h = b - t
+            if (w > 0 && h > 0 && (w != lastHudLayoutW || h != lastHudLayoutH)) {
+                lastHudLayoutW = w
+                lastHudLayoutH = h
+                touchRoot.post { applyAllHudLayouts(w, h) }
+            }
+        }
+
         updateGarageCard(renderer.selectedCar)
         updateGarageMapButton(renderer.selectedMap)
         applyModeUi(renderer.gameMode)
@@ -507,19 +568,69 @@ class MainActivity : Activity() {
         setContentView(touchRoot)
     }
 
+    private fun applyAllHudLayouts(screenW: Int, screenH: Int) {
+        if (screenW <= 0 || screenH <= 0) return
+        val d = resources.displayMetrics.density
+        for ((id, v) in hudElementViews) {
+            hudLayoutStore.applyToView(id, v, screenW, screenH, d)
+        }
+    }
+
+    private fun enterHudEditMode() {
+        if (hudEditingActive) return
+        hudEditingActive = true
+        touchRoot.editMode = true
+        renderer.hudEditPaused = true
+
+        // Скрываем интерфейс гаража (если редактор открыт из гаража) и показываем все 13 элементов HUD
+        garageInfoCard.visibility = View.GONE
+        garagePrevBtn.visibility = View.GONE
+        garageNextBtn.visibility = View.GONE
+        garageBottomBox.visibility = View.GONE
+        garageHudBtn.visibility = View.GONE
+        lanHudPill.visibility = View.GONE
+
+        for ((_, v) in hudElementViews) {
+            v.visibility = View.VISIBLE
+        }
+        applyAllHudLayouts(touchRoot.width, touchRoot.height)
+        hudEditorOverlay.openEditor()
+    }
+
+    private fun exitHudEditMode(saved: Boolean) {
+        hudEditingActive = false
+        hudEditorOverlay.closeEditor()
+        touchRoot.editMode = false
+        renderer.hudEditPaused = false
+        lastUiCamMode = null
+        applyModeUi(renderer.gameMode)
+        applyAllHudLayouts(touchRoot.width, touchRoot.height)
+        if (saved) {
+            Toast.makeText(this, "Раскладка HUD сохранена", Toast.LENGTH_SHORT).show()
+        }
+        hideSystemUI()
+    }
+
     private fun applyModeUi(mode: GameMode) {
+        if (hudEditingActive) return
         val inGarage = (mode == GameMode.GARAGE)
         val driveVis = if (inGarage) View.GONE else View.VISIBLE
         val garVis = if (inGarage) View.VISIBLE else View.GONE
 
-        topRightDriveBox.visibility = driveVis
-        leftSteerBox.visibility = driveVis
-        rightPedalBox.visibility = driveVis
-        topLeftHudBox.visibility = driveVis
+        val isChase = (renderer.orbitalCamera.mode == CameraMode.CHASE)
+        for ((id, v) in hudElementViews) {
+            v.visibility = if (id == HudElementId.DRIVE_CAM) {
+                if (!inGarage && !isChase) View.VISIBLE else View.GONE
+            } else {
+                driveVis
+            }
+        }
+        lanHudPill.visibility = if (!inGarage && renderer.lan.isActive) View.VISIBLE else View.GONE
 
         garageInfoCard.visibility = garVis
         garagePrevBtn.visibility = garVis
         garageNextBtn.visibility = garVis
+        garageHudBtn.visibility = garVis
         garageBottomBox.visibility = garVis
     }
 
@@ -533,6 +644,154 @@ class MainActivity : Activity() {
 
     private fun updateGarageMapButton(mapId: MapId) {
         garageMapBtn.text = "ТРАССА: ${mapId.shortLabel} ▸"
+    }
+
+    private fun syncLanStatusUi(gMode: GameMode) {
+        val lan = renderer.lan
+        val btnText = when (lan.mode) {
+            LanMode.OFF -> "LAN ▸"
+            LanMode.HOST -> "LAN ${lan.roomCode} (${lan.playerCount}/4)"
+            LanMode.CLIENT -> if (lan.connectedToHost) {
+                "LAN ${lan.roomCode} (${lan.playerCount}/4)"
+            } else {
+                "LAN ${lan.roomCode}..."
+            }
+        }
+        if (btnText != lastLanBtnLabel) {
+            garageLanBtn.text = btnText
+            lastLanBtnLabel = btnText
+        }
+
+        val showPill = (gMode == GameMode.DRIVING && lan.isActive)
+        lanHudPill.visibility = if (showPill) View.VISIBLE else View.GONE
+        if (showPill) {
+            val pill = if (lan.mode == LanMode.HOST || lan.connectedToHost) {
+                "LAN ${lan.roomCode}  •  ${lan.playerCount}/${LocalMultiplayer.MAX_PLAYERS}"
+            } else {
+                "LAN ${lan.roomCode}  •  ПОИСК..."
+            }
+            if (pill != lastLanPillText) {
+                lanHudPill.text = pill
+                lastLanPillText = pill
+            }
+        }
+
+        lanDialogStatusView?.let { tv ->
+            val ip = lan.getLocalIpAddress()
+            tv.text = "${lan.statusText}
+Ваш IP в сети: $ip"
+        }
+    }
+
+    private fun showLanDialog() {
+        lanDialog?.dismiss()
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(14), dp(18), dp(10))
+            setBackgroundColor(Color.rgb(18, 22, 32))
+        }
+
+        val title = TextView(this).apply {
+            text = "ЛОКАЛЬНЫЙ МУЛЬТИПЛЕЕР (WI-FI / ТОЧКА ДОСТУПА)"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, dp(8))
+        }
+        val statusTv = TextView(this).apply {
+            text = "${renderer.lan.statusText}
+Ваш IP в сети: ${renderer.lan.getLocalIpAddress()}"
+            setTextColor(Color.rgb(156, 226, 248))
+            textSize = 12.5f
+            typeface = Typeface.MONOSPACE
+            setPadding(0, 0, 0, dp(10))
+        }
+        lanDialogStatusView = statusTv
+
+        val codeInput = EditText(this).apply {
+            hint = "Код комнаты (4 цифры, напр. 4821)"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(InputFilter.LengthFilter(4))
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.argb(140, 200, 210, 226))
+            textSize = 14f
+            if (renderer.lan.roomCode > 0) setText(renderer.lan.roomCode.toString())
+        }
+        val ipInput = EditText(this).apply {
+            hint = "IP хоста (необязательно, если автопоиск не нашёл)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.argb(130, 190, 200, 220))
+            textSize = 12.5f
+        }
+
+        fun makeDlgBtn(label: String, bgCol: Int, onClick: () -> Unit): Button {
+            return Button(this).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                background = GradientDrawable().apply {
+                    setColor(bgCol)
+                    cornerRadius = dp(10).toFloat()
+                    setStroke(dp(1), Color.argb(120, 220, 235, 255))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(42)
+                ).apply { setMargins(0, dp(6), 0, 0) }
+                setOnClickListener { onClick() }
+            }
+        }
+
+        val hostBtn = makeDlgBtn("СОЗДАТЬ КОМНАТУ (${renderer.selectedMap.shortLabel})", Color.rgb(26, 118, 76)) {
+            val code = renderer.startLanHost()
+            codeInput.setText(code.toString())
+            syncLanStatusUi(renderer.gameMode)
+            Toast.makeText(this, "Комната $code создана! Передай код друзьям", Toast.LENGTH_SHORT).show()
+        }
+        val joinBtn = makeDlgBtn("ВОЙТИ ПО КОДУ", Color.rgb(34, 86, 138)) {
+            val codeStr = codeInput.text?.toString()?.trim() ?: ""
+            val code = codeStr.toIntOrNull()
+            if (code == null || code !in 1000..9999) {
+                Toast.makeText(this, "Введи 4-значный код комнаты (1000–9999)", Toast.LENGTH_SHORT).show()
+            } else {
+                val manualIp = ipInput.text?.toString()?.trim() ?: ""
+                renderer.joinLanRoom(code, manualIp)
+                syncLanStatusUi(renderer.gameMode)
+                Toast.makeText(this, "Ищем комнату $code...", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val leaveBtn = makeDlgBtn("ОТКЛЮЧИТЬСЯ (ОФЛАЙН)", Color.rgb(120, 42, 46)) {
+            renderer.disconnectLan()
+            syncLanStatusUi(renderer.gameMode)
+            lanDialog?.dismiss()
+        }
+
+        root.addView(title)
+        root.addView(statusTv)
+        root.addView(hostBtn)
+        root.addView(codeInput)
+        root.addView(ipInput)
+        root.addView(joinBtn)
+        if (renderer.lan.isActive) {
+            root.addView(leaveBtn)
+        }
+
+        val dlg = AlertDialog.Builder(this)
+            .setView(root)
+            .setNegativeButton("Закрыть") { d, _ -> d.dismiss() }
+            .create()
+        dlg.setOnDismissListener {
+            lanDialogStatusView = null
+            lanDialog = null
+            hideSystemUI()
+        }
+        lanDialog = dlg
+        dlg.show()
     }
 
     /** Жёсткая фиксация экрана и SurfaceFlinger на 60 Гц (снимает паразитную работу 120/144 Гц и снижает нагрев!). */
@@ -614,6 +873,10 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        if (hudEditingActive) {
+            hudLayoutStore.restoreBackup()
+            exitHudEditMode(saved = false)
+        }
         if (::touchRoot.isInitialized) touchRoot.resetAll()
         Input.clearAll()
         handler.removeCallbacks(hudUpdater)
@@ -625,5 +888,14 @@ class MainActivity : Activity() {
         super.onStop()
         if (::touchRoot.isInitialized) touchRoot.resetAll()
         Input.clearAll()
+    }
+
+    override fun onDestroy() {
+        lanDialog?.dismiss()
+        lanDialog = null
+        if (::renderer.isInitialized) {
+            renderer.disconnectLan()
+        }
+        super.onDestroy()
     }
 }

@@ -23,7 +23,9 @@ enum class ControlAction(val isSteeringGroup: Boolean, val isPedalGroup: Boolean
     GARAGE_PREV(false, false, false),
     GARAGE_NEXT(false, false, false),
     GARAGE_MAP(false, false, false),
-    GARAGE_DRIVE(false, false, false)
+    GARAGE_LAN(false, false, false),
+    GARAGE_DRIVE(false, false, false),
+    HUD_EDIT(false, false, false)
 }
 
 /**
@@ -65,6 +67,11 @@ class TouchControlLayer(
     private val pLastX = FloatArray(MAX_TRACKED_POINTERS)
     private val pLastY = FloatArray(MAX_TRACKED_POINTERS)
     private var prevPinchDist = -1f
+    var editMode: Boolean = false
+        set(value) {
+            field = value
+            if (value) resetAll()
+        }
 
     fun registerButton(action: ControlAction, view: View) {
         view.isClickable = false
@@ -77,13 +84,13 @@ class TouchControlLayer(
         for (i in 0 until buttons.size) {
             val b = buttons[i]
             val v = b.view
-            var l = v.left
-            var t = v.top
+            var l = v.left + v.translationX.toInt()
+            var t = v.top + v.translationY.toInt()
             var p: ViewParent? = v.parent
             while (p is View && p !== this) {
                 val pv: View = p
-                l += pv.left
-                t += pv.top
+                l += pv.left + pv.translationX.toInt()
+                t += pv.top + pv.translationY.toInt()
                 p = pv.parent
             }
             b.rect.set(l, t, l + v.width, t + v.height)
@@ -199,14 +206,14 @@ class TouchControlLayer(
             val v = b.view
             if (v is HudIconButton) {
                 v.setPressedVisual(pressed)
-                v.alpha = 1.0f
+                v.alpha = if (pressed) min(1.0f, v.baseOpacity + 0.18f) else v.baseOpacity
             } else {
                 v.alpha = if (pressed) 1.0f else 0.86f
             }
         }
     }
 
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = true
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = !editMode
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (width <= 0 || height <= 0) {

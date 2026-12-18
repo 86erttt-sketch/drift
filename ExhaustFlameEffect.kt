@@ -40,6 +40,8 @@ class ExhaustFlameEffect {
 
     var flameIntensity: Float = 0f
         private set
+    val currentFlameLength: Float
+        get() = activeFlashLen
     var worldTipX: Float = 0f
         private set
     var worldTipY: Float = 0f
@@ -302,6 +304,50 @@ void main() {
             GLES30.glUniform1f(uLength, baseLen * lenScale)
             GLES30.glUniform1f(uTime, elapsed + i * 0.37f)
             GLES30.glUniform3f(uTipLocal, tips[i], tipLocalY, tipLocalZ)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 18)
+        }
+        GLES30.glBindVertexArray(0)
+
+        GLES30.glDepthMask(true)
+        GLES30.glDisable(GLES30.GL_BLEND)
+    }
+
+    /**
+     * Рисует короткие синие отстрелы выхлопа для машины соперника в LAN по её CarSpec
+     * (1 труба у Skyline R34 / Supra MK4, все 4 патрубка у Dodge Challenger).
+     */
+    fun drawForSpec(
+        vp: FloatArray,
+        carWorldMatrix: FloatArray,
+        spec: CarSpec,
+        intensity: Float,
+        length: Float,
+        elapsed: Float,
+        hdrOutput: Boolean,
+        phaseOffset: Float = 0f
+    ) {
+        if (intensity < 0.02f || prog == 0 || vao == 0) return
+
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
+        GLES30.glDepthMask(false)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+
+        GLES30.glUseProgram(prog)
+        GLES30.glUniformMatrix4fv(uVP, 1, false, vp, 0)
+        GLES30.glUniformMatrix4fv(uCarModel, 1, false, carWorldMatrix, 0)
+        val baseLen = length * (0.65f + 0.45f * intensity)
+        GLES30.glUniform1f(uIntensity, intensity)
+        GLES30.glUniform1f(uRadiusScale, spec.exhaustFlameRadiusScale)
+        GLES30.glUniform1f(uHdr, if (hdrOutput) 1f else 0f)
+
+        GLES30.glBindVertexArray(vao)
+        val tips = spec.exhaustTipXs
+        for (i in 0 until tips.size) {
+            val lenScale = if (tips.size > 1) (0.94f + 0.08f * (i and 1)) else 1.0f
+            GLES30.glUniform1f(uLength, baseLen * lenScale)
+            GLES30.glUniform1f(uTime, elapsed + phaseOffset + i * 0.37f)
+            GLES30.glUniform3f(uTipLocal, tips[i], spec.exhaustTipY, spec.exhaustTipZ)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 18)
         }
         GLES30.glBindVertexArray(0)

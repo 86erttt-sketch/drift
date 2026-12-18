@@ -39,6 +39,15 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private val exhaustFlame = ExhaustFlameEffect()
     private val landmarkProps = LandmarkPropManager()
     private val tougeForest = TougeForestRenderer()
+    val lan = LocalMultiplayer(context)
+
+    // Пул 3D-сборок по типу авто (макс. 3 модели в VRAM: если игроки на одинаковых авто — память не дублируется!)
+    private val assemblyPool = arrayOfNulls<CarAssembly>(CarId.values().size)
+    private val remotePoses = Array(LocalMultiplayer.MAX_PLAYERS) { RemoteCarPose() }
+    private val remoteRootMatrices = Array(LocalMultiplayer.MAX_PLAYERS) { FloatArray(16) }
+    private val remoteRendered = BooleanArray(LocalMultiplayer.MAX_PLAYERS)
+    private var remotePoseCount = 0
+    private val localRootMatrixCopy = FloatArray(16)
 
     private var cityTextures: CityTextures? = null
     private var activeTexTier = -1
@@ -56,6 +65,7 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     @Volatile private var pendingMapId: MapId? = null
     @Volatile private var pendingEnterGarage: Boolean = false
     @Volatile private var pendingStartDrive: Boolean = false
+    @Volatile var hudEditPaused: Boolean = false
     private var skyVao = 0
     private var skyVbo = 0
 
@@ -258,6 +268,23 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     @Volatile var hudTrackVersion: Int = 1
         private set
 
+    @Volatile var hudRemoteCount: Int = 0
+        private set
+    private val hudRemoteX = FloatArray(LocalMultiplayer.MAX_PLAYERS)
+    private val hudRemoteZ = FloatArray(LocalMultiplayer.MAX_PLAYERS)
+    private val remoteCopyLock = Any()
+
+    fun copyRemoteMarkers(outX: FloatArray, outZ: FloatArray): Int {
+        synchronized(remoteCopyLock) {
+            val c = min(hudRemoteCount, min(outX.size, outZ.size))
+            for (i in 0 until c) {
+                outX[i] = hudRemoteX[i]
+                outZ[i] = hudRemoteZ[i]
+            }
+            return c
+        }
+    }
+
     private val trackCopyLock = Any()
 
     fun copyTrackPoints2D(): Pair<FloatArray, FloatArray> {
@@ -292,10 +319,34 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     }
 
     fun cycleMap(): MapId {
+        if (lan.mode == LanMode.CLIENT) {
+            // Клиент в LAN следует за картой хоста
+            return selectedMap
+        }
         val next = selectedMap.next()
         selectedMap = next
         pendingMapId = next
+        if (lan.mode == LanMode.HOST) {
+            lan.setHostMap(next)
+        }
         return next
+    }
+
+    fun startLanHost(): Int {
+        val code = lan.hostRoom(selectedMap)
+        return code
+    }
+
+    fun joinLanRoom(code: Int, hostIpOptional: String = "") {
+        lan.joinRoom(code, hostIpOptional)
+    }
+
+    fun disconnectLan() {
+        lan.disconnect()
+        driftEffects.resetAllRemote()
+        synchronized(remoteCopyLock) {
+            hudRemoteCount = 0
+        }
     }
 
     fun enterGarageMode() {
@@ -310,12 +361,36 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
         pendingEnterGarage = false
     }
 
-    private fun loadSelectedCar(spec: CarSpec, releaseOldGlResources: Boolean = true) {
-        val old = carAssembly
-        carAssembly = null
-        if (releaseOldGlResources) {
-            old?.release(texManager)
+    private fun obtainCarAssembly(carId: CarId): CarAssembly? {
+        val idx = carId.index
+        assemblyPool[idx]?.let { return it }
+        val spec = CarCatalog.byId(carId)
+        val loaded = try {
+            CarAssembly.load(context.assets, texManager, spec)
+        } catch (_: Throwable) {
+            null
         }
+        if (loaded != null) {
+            assemblyPool[idx] = loaded
+        }
+        return loaded
+    }
+
+    private fun currentSpawnSlot(): Int {
+        return if (lan.isActive && lan.localSlot in 0 until LocalMultiplayer.MAX_PLAYERS) lan.localSlot else -1
+    }
+
+    private fun loadSelectedCar(spec: CarSpec, releaseOldGlResources: Boolean = true) {
+        // В одиночной игре освобождаем старые модели из пула; в LAN оставляем пул общим для соперников
+        if (releaseOldGlResources && !lan.isActive) {
+            for (i in assemblyPool.indices) {
+                if (i != spec.id.index) {
+                    assemblyPool[i]?.release(texManager)
+                    assemblyPool[i] = null
+                }
+            }
+        }
+        carAssembly = null
 
         selectedCar = spec
         car.applyCarSpec(spec)
@@ -333,14 +408,17 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
 
         carAssembly = try {
             loadError = null
-            CarAssembly.load(context.assets, texManager, spec).also { assembly ->
-                car.applyWheelMounts(assembly.wheelMounts)
+            val existing = assemblyPool[spec.id.index]
+            val asm = existing ?: CarAssembly.load(context.assets, texManager, spec).also {
+                assemblyPool[spec.id.index] = it
             }
+            car.applyWheelMounts(asm.wheelMounts)
+            asm
         } catch (t: Throwable) {
             loadError = "GLB ERROR (${spec.displayName}): ${t.message}"
             null
         }
-        car.reset()
+        car.reset(currentSpawnSlot())
         physicsAccumulator = 0f
         driftEffects.reset()
         sparksEffect.reset()
@@ -1963,6 +2041,7 @@ void main() {
         activeShadowSize = -1
         cityWorld = null
         carAssembly = null
+        for (i in assemblyPool.indices) assemblyPool[i] = null
 
         texManager.resetGlHandles()
         shadowMapper.resetGlHandles()
@@ -2442,7 +2521,8 @@ void main() {
         transparentPass: Boolean,
         camX: Float,
         camY: Float,
-        camZ: Float
+        camZ: Float,
+        isLocalCar: Boolean = true
     ) {
         val count = items.size
         if (count == 0) return
@@ -2456,7 +2536,7 @@ void main() {
         var lastDoubleSided = false
         var lastMat: MaterialRuntime? = null
         var lastFpvGlassFlag = -1f
-        val isFpv = orbitalCamera.isFirstPerson
+        val isFpv = isLocalCar && orbitalCamera.isFirstPerson
 
         if (transparentPass) {
             GLES30.glEnable(GLES30.GL_BLEND)
@@ -2820,6 +2900,15 @@ void main() {
             postProcessor.releaseTargets()
         }
 
+        // В LAN-режиме клиент автоматически подхватывает карту хоста
+        if (lan.mode == LanMode.CLIENT && lan.connectedToHost) {
+            val hMap = lan.hostMapId
+            if (hMap != selectedMap && pendingMapId == null) {
+                selectedMap = hMap
+                pendingMapId = hMap
+            }
+        }
+
         val nextMapId = pendingMapId
         if (nextMapId != null) {
             pendingMapId = null
@@ -2836,7 +2925,7 @@ void main() {
                 pendingLandmarkLoad = true
             }
             Input.clearAll()
-            car.reset()
+            car.reset(currentSpawnSlot())
             physicsAccumulator = 0f
             driftEffects.reset()
             sparksEffect.reset()
@@ -2873,7 +2962,7 @@ void main() {
         if (pendingStartDrive) {
             pendingStartDrive = false
             Input.clearAll()
-            car.reset()
+            car.reset(currentSpawnSlot())
             physicsAccumulator = 0f
             driftEffects.reset()
             sparksEffect.reset()
@@ -2893,7 +2982,7 @@ void main() {
             )
         } else {
             if (Input.reset) {
-                car.reset()
+                car.reset(currentSpawnSlot())
                 physicsAccumulator = 0f
                 driftEffects.reset()
                 sparksEffect.reset()
@@ -2901,13 +2990,15 @@ void main() {
                 orbitalCamera.resetToDriving(car.h)
                 Input.reset = false
             }
-            val fixedDt = 1f / 240f
-            physicsAccumulator = min(physicsAccumulator + dt, fixedDt * 12f)
-            var substeps = 0
-            while (physicsAccumulator >= fixedDt && substeps < 12) {
-                car.update(fixedDt)
-                physicsAccumulator -= fixedDt
-                substeps++
+            if (!hudEditPaused || lan.isActive) {
+                val fixedDt = 1f / 240f
+                physicsAccumulator = min(physicsAccumulator + dt, fixedDt * 12f)
+                var substeps = 0
+                while (physicsAccumulator >= fixedDt && substeps < 12) {
+                    car.update(fixedDt)
+                    physicsAccumulator -= fixedDt
+                    substeps++
+                }
             }
 
             val gasActive = Input.gas && !car.isBraking && !car.isReversing
@@ -2925,6 +3016,74 @@ void main() {
 
             driftEffects.update(dt, car.physics, quality) { wx, wz -> track.surfaceHeightNear(wx, wz, car.nearestIdx) }
             sparksEffect.update(dt, car.physics)
+        }
+
+        // LAN-обмен: отправляем позу локального авто и получаем интерполированные позы соперников
+        if (lan.isActive) {
+            val flW = car.physics.wheels[WheelId.FL.index]
+            lan.publishLocalState(
+                carId = selectedCar.id,
+                mapId = selectedMap,
+                x = car.x, y = car.y, z = car.z,
+                vx = car.vx, vz = car.vz,
+                yaw = car.h, pitch = car.physics.pitch, roll = car.physics.roll,
+                steerRad = flW.steerAngle,
+                wheelSpinRad = flW.spinAngle,
+                braking = car.isBraking,
+                reversing = car.isReversing,
+                inDriving = (gameMode == GameMode.DRIVING),
+                driftDeg = car.driftAngleDeg,
+                smokeIntensity = if (gameMode == GameMode.DRIVING) driftEffects.localSmokeIntensity else 0f,
+                flameIntensity = if (gameMode == GameMode.DRIVING) exhaustFlame.flameIntensity else 0f,
+                flameLength = exhaustFlame.currentFlameLength
+            )
+            remotePoseCount = if (gameMode == GameMode.DRIVING) lan.sampleRemotePoses(remotePoses) else 0
+            synchronized(remoteCopyLock) {
+                hudRemoteCount = remotePoseCount
+                for (ri in 0 until remotePoseCount) {
+                    hudRemoteX[ri] = remotePoses[ri].x
+                    hudRemoteZ[ri] = remotePoses[ri].z
+                }
+            }
+            // Генерируем дым из-под задних колёс и следы шин для ближних соперников в LAN
+            if (gameMode == GameMode.DRIVING && remotePoseCount > 0) {
+                for (ri in 0 until remotePoseCount) {
+                    val rp = remotePoses[ri]
+                    if (!rp.active) continue
+                    val rdx = rp.x - car.x; val rdz = rp.z - car.z
+                    if (rdx * rdx + rdz * rdz > 180f * 180f) continue
+                    val rearHalfTrack = when (rp.carId) {
+                        CarId.DODGE_CHALLENGER -> 0.90f
+                        CarId.TOYOTA_SUPRA -> 0.83f
+                        else -> 0.81f
+                    }
+                    val rearWheelZ = when (rp.carId) {
+                        CarId.DODGE_CHALLENGER -> -1.46f
+                        CarId.TOYOTA_SUPRA -> -1.28f
+                        else -> -1.34f
+                    }
+                    driftEffects.emitRemoteDrift(
+                        dt = dt,
+                        slot = rp.slot,
+                        carX = rp.x,
+                        carZ = rp.z,
+                        carVx = rp.vx,
+                        carVz = rp.vz,
+                        carYaw = rp.yaw,
+                        rearHalfTrack = rearHalfTrack,
+                        rearWheelZ = rearWheelZ,
+                        smokeIntensity = rp.smokeIntensity,
+                        braking = rp.braking,
+                        quality = quality,
+                        surfaceHeightAt = { wx, wz -> track.surfaceHeight(wx, wz) }
+                    )
+                }
+            }
+        } else {
+            remotePoseCount = 0
+            if (hudRemoteCount != 0) {
+                synchronized(remoteCopyLock) { hudRemoteCount = 0 }
+            }
         }
 
         orbitalCamera.update(dt, elapsed, car, track, quality)
@@ -3124,6 +3283,29 @@ void main() {
                 carGroundY = car.groundY,
                 surfaceHeightAt = { wx, wz -> track.surfaceHeightNear(wx, wz, car.nearestIdx) }
             )
+
+            // Лёгкие контактные тени под машинами соперников в LAN
+            if (gameMode == GameMode.DRIVING && remotePoseCount > 0) {
+                for (ri in 0 until remotePoseCount) {
+                    val rp = remotePoses[ri]
+                    if (!rp.active) continue
+                    val rdx = rp.x - ex; val rdz = rp.z - ez
+                    if (rdx * rdx + rdz * rdz > 220f * 220f) continue
+                    if (!frustum.isSphereVisible(rp.x, rp.y + 0.8f, rp.z, 3.5f)) continue
+                    val rGroundY = track.surfaceHeight(rp.x, rp.z)
+                    val rScX = if (rp.carId == CarId.DODGE_CHALLENGER) 1.14f else 1.0f
+                    val rScZ = if (rp.carId == CarId.DODGE_CHALLENGER) 1.12f else 1.0f
+                    driftEffects.drawContactShadowOnly(
+                        vp = vp,
+                        carX = rp.x, carZ = rp.z, carYaw = rp.yaw,
+                        shadowTexId = ct.carShadowTex,
+                        carY = rp.y,
+                        carGroundY = rGroundY,
+                        bodyScaleX = rScX,
+                        bodyScaleZ = rScZ
+                    )
+                }
+            }
         }
 
         // 4. Уличные объекты и активный автомобиль (Skyline R34 / Supra MK4 / Dodge Challenger)
@@ -3149,18 +3331,72 @@ void main() {
             }
 
             if (assembly != null) {
+                System.arraycopy(assembly.rootNode.worldMatrix, 0, localRootMatrixCopy, 0, 16)
                 GLES30.glUniform1f(mReceiveHeadlight, 0f)
                 if (!isFpvFrame) {
-                    drawModelList(assembly.opaqueDrawList, transparentPass = false, camX = ex, camY = ey, camZ = ez)
+                    drawModelList(assembly.opaqueDrawList, transparentPass = false, camX = ex, camY = ey, camZ = ez, isLocalCar = true)
                 }
-                drawModelList(assembly.transparentDrawList, transparentPass = true, camX = ex, camY = ey, camZ = ez)
+                drawModelList(assembly.transparentDrawList, transparentPass = true, camX = ex, camY = ey, camZ = ez, isLocalCar = true)
+            }
+
+            for (ri in remoteRendered.indices) remoteRendered[ri] = false
+
+            // Отрисовка машин соперников в LAN (переиспользуем модели из assemblyPool без дублирования VRAM!)
+            if (gameMode == GameMode.DRIVING && remotePoseCount > 0) {
+                var sharedLocalTouched = false
+                for (ri in 0 until remotePoseCount) {
+                    val rp = remotePoses[ri]
+                    if (!rp.active) continue
+                    val rdx = rp.x - ex; val rdz = rp.z - ez
+                    if (rdx * rdx + rdz * rdz > 260f * 260f) continue
+                    if (!frustum.isSphereVisible(rp.x, rp.y + 0.9f, rp.z, 3.6f)) continue
+
+                    val rAsm = obtainCarAssembly(rp.carId) ?: continue
+                    if (rAsm === assembly) sharedLocalTouched = true
+                    rAsm.syncFromNetwork(
+                        x = rp.x, y = rp.y, z = rp.z,
+                        yawRad = rp.yaw, pitchRad = rp.pitch, rollRad = rp.roll,
+                        steerRad = rp.steerRad, wheelSpinRad = rp.wheelSpinRad,
+                        braking = rp.braking, reversing = rp.reversing, headlightsOn = rp.headlightsOn
+                    )
+                    System.arraycopy(rAsm.rootNode.worldMatrix, 0, remoteRootMatrices[ri], 0, 16)
+                    remoteRendered[ri] = true
+
+                    val rGroundY = if (track.hasElevation) track.surfaceHeight(rp.x, rp.z) else 0f
+                    GLES30.glUniform1f(mCarGroundY, rGroundY)
+                    // Машина соперника освещается вашими фарами при парном дрифте!
+                    GLES30.glUniform1f(mReceiveHeadlight, 1f)
+                    drawModelList(rAsm.opaqueDrawList, transparentPass = false, camX = ex, camY = ey, camZ = ez, isLocalCar = false)
+                    drawModelList(rAsm.transparentDrawList, transparentPass = true, camX = ex, camY = ey, camZ = ez, isLocalCar = false)
+                }
+                if (sharedLocalTouched && assembly != null) {
+                    assembly.syncFromPhysics(car.physics, car.isBraking, car.isReversing, headlightsOn = true, dt = 0f)
+                }
             }
             GLES30.glBindVertexArray(0)
         }
 
-        // 5. Короткие синие вспышки пламени из выхлопной трубы + искры от столкновений
+        // 5. Короткие синие вспышки пламени из выхлопной трубы (свои + соперников в LAN) + искры от столкновений
         if (assembly != null) {
-            exhaustFlame.draw(vp, assembly.rootNode.worldMatrix, elapsed, sceneHdr)
+            exhaustFlame.draw(vp, localRootMatrixCopy, elapsed, sceneHdr)
+        }
+        if (gameMode == GameMode.DRIVING && remotePoseCount > 0) {
+            for (ri in 0 until remotePoseCount) {
+                if (!remoteRendered[ri]) continue
+                val rp = remotePoses[ri]
+                if (rp.flameIntensity > 0.02f) {
+                    exhaustFlame.drawForSpec(
+                        vp = vp,
+                        carWorldMatrix = remoteRootMatrices[ri],
+                        spec = CarCatalog.byId(rp.carId),
+                        intensity = rp.flameIntensity,
+                        length = rp.flameLength,
+                        elapsed = elapsed,
+                        hdrOutput = sceneHdr,
+                        phaseOffset = ri * 1.13f
+                    )
+                }
+            }
         }
         sparksEffect.draw(vp, ex, ey, ez, sceneHdr)
 

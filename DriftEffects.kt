@@ -110,6 +110,23 @@ class DriftEffects {
     private var prevForwardSpeed = 0f
     private var rngState = 123456789
 
+    var localSmokeIntensity: Float = 0f
+        private set
+
+    // Буферы дыма и лент следов шин для удалённых машин в LAN (до 4 слотов x 2 задних колеса = 8 слотов, 0 аллокаций)
+    private val remoteSpawnAccum = FloatArray(LocalMultiplayer.MAX_PLAYERS * 2)
+    private val remoteSkidActive = BooleanArray(LocalMultiplayer.MAX_PLAYERS * 2)
+    private val remoteSkidCenterX = FloatArray(LocalMultiplayer.MAX_PLAYERS * 2)
+    private val remoteSkidCenterZ = FloatArray(LocalMultiplayer.MAX_PLAYERS * 2)
+    private val remoteSkidLeftX = FloatArray(LocalMultiplayer.MAX_PLAYERS * 2)
+    private val remoteSkidLeftZ = FloatArray(LocalMultiplayer.MAX_PLAYERS * 2)
+    private val remoteSkidRightX = FloatArray(LocalMultiplayer.MAX_PLAYERS * 2)
+    private val remoteSkidRightZ = FloatArray(LocalMultiplayer.MAX_PLAYERS * 2)
+    private val remoteSkidY = FloatArray(LocalMultiplayer.MAX_PLAYERS * 2)
+    private val remoteSkidAlpha = FloatArray(LocalMultiplayer.MAX_PLAYERS * 2)
+    private val remoteSkidAlongV = FloatArray(LocalMultiplayer.MAX_PLAYERS * 2)
+    private val remoteSkidTime = FloatArray(LocalMultiplayer.MAX_PLAYERS * 2)
+
     // Непрерывные ленты следов шин (SoA per wheel + кольцевой VBO с отслеживанием dirty-диапазона)
     private var skidVao = 0
     private var skidVbo = 0
@@ -497,11 +514,20 @@ void main() {
             wheelBrakeHeat[i] = 0f
         }
         prevForwardSpeed = 0f
+        localSmokeIntensity = 0f
+        resetAllRemote()
         skidHead = 0
         skidCount = 0
         skidDirtyMin = Int.MAX_VALUE
         skidDirtyMax = -1
         simClock = 0f
+    }
+
+    fun resetAllRemote() {
+        for (i in remoteSpawnAccum.indices) {
+            remoteSpawnAccum[i] = 0f
+            remoteSkidActive[i] = false
+        }
     }
 
     fun update(
@@ -565,6 +591,7 @@ void main() {
         }
 
         // 2. Анализ проскальзывания каждого из 4 колёс
+        var peakLocalSmoke = 0f
         for (i in 0 until 4) {
             val w = physics.wheels[i]
             val cfg = w.config
@@ -630,6 +657,9 @@ void main() {
 
             // === 4. ОБЪЁМНЫЙ ДЫМ ОТ ЗАДНИХ КОЛЁС ПРИ ДРИФТЕ И ПРОБУКСОВКЕ ===
             val effectiveDrift = driftSlip * (0.28f + 0.72f * wheelDriftHeat[i])
+            if (isRear && effectiveDrift > peakLocalSmoke) peakLocalSmoke = effectiveDrift
+            val brakeSmokeLvl = hardBrakeSlip * wheelBrakeHeat[i] * 0.65f
+            if (brakeSmokeLvl > peakLocalSmoke) peakLocalSmoke = brakeSmokeLvl
             if (isRear && effectiveDrift > 0.10f) {
                 val intensityCurve = effectiveDrift * effectiveDrift * 0.58f + effectiveDrift * 0.42f
                 // От тонкой струйки при слабом скольжении до густого объёмного шлейфа при глубоком дрифте
@@ -701,6 +731,209 @@ void main() {
                 spawnAccum[i] = 0f
             }
         }
+        localSmokeIntensity = peakLocalSmoke.coerceIn(0f, 1f)
+    }
+
+    /**
+     * Генерирует объёмный дым из-под задних колёс и следы резины на асфальте для машины соперника в LAN.
+     * Работает через те же общие буферы частиц и следов (0 аллокаций в кадре).
+     */
+    fun emitRemoteDrift(
+        dt: Float,
+        slot: Int,
+        carX: Float,
+        carZ: Float,
+        carVx: Float,
+        carVz: Float,
+        carYaw: Float,
+        rearHalfTrack: Float,
+        rearWheelZ: Float,
+        smokeIntensity: Float,
+        braking: Boolean,
+        quality: QualityLevel,
+        surfaceHeightAt: (Float, Float) -> Float
+    ) {
+        if (dt <= 0f || slot !in 0 until LocalMultiplayer.MAX_PLAYERS) return
+        val allowParticles = quality.driftParticles
+        val allowSkids = quality.skidMarks && quality.maxSkids > 0
+        val capParticles = min(MAX_PARTICLES, quality.maxParticles)
+        val capSkids = min(MAX_SKID_QUADS, quality.maxSkids)
+        val qualityRateScale = when (quality) {
+            QualityLevel.LOW -> 0.40f
+            QualityLevel.MEDIUM -> 0.62f
+            QualityLevel.HIGH -> 0.80f
+            QualityLevel.ULTRA -> 1.00f
+        }
+
+        val fx = sin(carYaw)
+        val fz = cos(carYaw)
+        val lx = fz
+        val lz = -fx
+        val clampedSmoke = smokeIntensity.coerceIn(0f, 1f)
+
+        for (sideIdx in 0..1) {
+            val rIdx = slot * 2 + sideIdx
+            val side = if (sideIdx == 0) 1f else -1f
+            val wx = carX + fx * rearWheelZ + lx * (side * rearHalfTrack)
+            val wz = carZ + fz * rearWheelZ + lz * (side * rearHalfTrack)
+            val wyGround = surfaceHeightAt(wx, wz)
+
+            // 1. Непрерывные следы задних шин соперника на мокром асфальте
+            if (allowSkids && clampedSmoke > 0.14f) {
+                val targetAlpha = (0.12f + clampedSmoke * 0.52f).coerceIn(0.10f, 0.66f)
+                emitRemoteConnectedSkid(rIdx, wx, wyGround, wz, 0.150f, targetAlpha, capSkids)
+            } else if (remoteSkidActive[rIdx]) {
+                if (allowSkids && remoteSkidAlpha[rIdx] > 0.04f) {
+                    emitRemoteConnectedSkid(rIdx, wx, wyGround, wz, 0.150f, 0f, capSkids)
+                }
+                remoteSkidActive[rIdx] = false
+            }
+
+            // 2. Объёмный дрифт-дым из-под задних арок соперника
+            if (allowParticles && clampedSmoke > 0.10f) {
+                val intensityCurve = clampedSmoke * clampedSmoke * 0.58f + clampedSmoke * 0.42f
+                val rate = (4.5f + 20.0f * intensityCurve) * qualityRateScale
+                remoteSpawnAccum[rIdx] += dt * rate
+                val latSpeed = carVx * lx + carVz * lz
+                val latKick = (-latSpeed * 0.16f).coerceIn(-2.2f, 2.2f)
+                val tintVal = if (braking && clampedSmoke < 0.45f) 0.4f else 0f
+
+                while (remoteSpawnAccum[rIdx] >= 1f) {
+                    remoteSpawnAccum[rIdx] -= 1f
+                    val wispy = nextRand() < 0.38f
+                    val pAlpha = if (wispy) {
+                        (0.10f + intensityCurve * 0.16f).coerceIn(0.08f, 0.28f)
+                    } else {
+                        (0.15f + intensityCurve * 0.30f).coerceIn(0.12f, 0.46f)
+                    }
+                    val jitterLat = (nextRand() - 0.5f) * 0.22f
+                    val jitterLon = -0.18f - nextRand() * 0.18f
+                    spawnParticle(
+                        capParticles = capParticles,
+                        x = wx + fx * jitterLon + lx * jitterLat,
+                        y = wyGround + 0.11f + nextRand() * 0.07f,
+                        z = wz + fz * jitterLon + lz * jitterLat,
+                        vx = carVx * 0.20f - fx * 1.4f + lx * latKick + (nextRand() - 0.5f) * 1.10f,
+                        vy = (if (wispy) 0.34f else 0.22f) + nextRand() * (0.26f + intensityCurve * 0.22f),
+                        vz = carVz * 0.20f - fz * 1.4f + lz * latKick + (nextRand() - 0.5f) * 1.10f,
+                        life = (if (wispy) 1.25f else 0.98f) + nextRand() * (0.50f + intensityCurve * 0.40f),
+                        size0 = (if (wispy) 0.28f else 0.23f) + intensityCurve * 0.16f,
+                        size1 = (if (wispy) 1.75f else 1.28f) + intensityCurve * 1.35f,
+                        alpha = pAlpha,
+                        rot = nextRand() * (2f * PI.toFloat()),
+                        rotVel = (nextRand() - 0.5f) * 1.80f,
+                        turbPhase = nextRand() * (2f * PI.toFloat()),
+                        turbAmp = 0.24f + intensityCurve * 0.50f,
+                        tint = tintVal
+                    )
+                }
+            } else {
+                remoteSpawnAccum[rIdx] = 0f
+            }
+        }
+    }
+
+    private fun emitRemoteConnectedSkid(
+        rIdx: Int,
+        wx: Float,
+        wyGround: Float,
+        wz: Float,
+        halfW: Float,
+        newAlpha: Float,
+        capSkids: Int
+    ) {
+        if (capSkids <= 0) return
+        if (!remoteSkidActive[rIdx]) {
+            remoteSkidActive[rIdx] = true
+            remoteSkidCenterX[rIdx] = wx
+            remoteSkidCenterZ[rIdx] = wz
+            remoteSkidLeftX[rIdx] = wx
+            remoteSkidLeftZ[rIdx] = wz
+            remoteSkidRightX[rIdx] = wx
+            remoteSkidRightZ[rIdx] = wz
+            remoteSkidY[rIdx] = wyGround + 0.012f
+            remoteSkidAlpha[rIdx] = 0f
+            remoteSkidAlongV[rIdx] = 0f
+            remoteSkidTime[rIdx] = simClock
+            return
+        }
+
+        val dx = wx - remoteSkidCenterX[rIdx]
+        val dz = wz - remoteSkidCenterZ[rIdx]
+        val dist = sqrt(dx * dx + dz * dz)
+        if (dist < 0.16f) return
+        if (dist > 3.8f) {
+            remoteSkidActive[rIdx] = false
+            return
+        }
+
+        val invD = 1f / dist
+        val dirX = dx * invD
+        val dirZ = dz * invD
+        val perpX = -dirZ * halfW
+        val perpZ = dirX * halfW
+
+        val newLeftX = wx - perpX
+        val newLeftZ = wz - perpZ
+        val newRightX = wx + perpX
+        val newRightZ = wz + perpZ
+        val newAlongV = remoteSkidAlongV[rIdx] + dist
+
+        val oldLeftX: Float; val oldLeftZ: Float
+        val oldRightX: Float; val oldRightZ: Float
+        if (remoteSkidAlpha[rIdx] <= 0.001f) {
+            oldLeftX = remoteSkidCenterX[rIdx] - perpX
+            oldLeftZ = remoteSkidCenterZ[rIdx] - perpZ
+            oldRightX = remoteSkidCenterX[rIdx] + perpX
+            oldRightZ = remoteSkidCenterZ[rIdx] + perpZ
+        } else {
+            oldLeftX = remoteSkidLeftX[rIdx]
+            oldLeftZ = remoteSkidLeftZ[rIdx]
+            oldRightX = remoteSkidRightX[rIdx]
+            oldRightZ = remoteSkidRightZ[rIdx]
+        }
+
+        val slot = skidHead % capSkids
+        val base = slot * 6 * SKID_FLOATS_PER_VERT
+        val y0 = remoteSkidY[rIdx]
+        val y1 = wyGround + 0.012f
+        val t0 = remoteSkidTime[rIdx]
+        val t1 = simClock
+        val a0 = remoteSkidAlpha[rIdx]
+        val a1 = newAlpha
+        val v0 = remoteSkidAlongV[rIdx]
+        val v1 = newAlongV
+
+        var o = base
+        fun v(vx: Float, vy: Float, vz: Float, acrossU: Float, alongV: Float, tSpawn: Float, al: Float) {
+            skidData[o++] = vx; skidData[o++] = vy; skidData[o++] = vz
+            skidData[o++] = acrossU
+            skidData[o++] = alongV
+            skidData[o++] = tSpawn
+            skidData[o++] = al
+        }
+        v(oldLeftX, y0, oldLeftZ, 0f, v0, t0, a0)
+        v(oldRightX, y0, oldRightZ, 1f, v0, t0, a0)
+        v(newRightX, y1, newRightZ, 1f, v1, t1, a1)
+        v(oldLeftX, y0, oldLeftZ, 0f, v0, t0, a0)
+        v(newRightX, y1, newRightZ, 1f, v1, t1, a1)
+        v(newLeftX, y1, newLeftZ, 0f, v1, t1, a1)
+        remoteSkidY[rIdx] = y1
+
+        if (slot < skidDirtyMin) skidDirtyMin = slot
+        if (slot > skidDirtyMax) skidDirtyMax = slot
+        skidHead = (slot + 1) % capSkids
+        if (skidCount < capSkids) skidCount++ else skidCount = capSkids
+
+        remoteSkidCenterX[rIdx] = wx
+        remoteSkidCenterZ[rIdx] = wz
+        remoteSkidLeftX[rIdx] = newLeftX
+        remoteSkidLeftZ[rIdx] = newLeftZ
+        remoteSkidRightX[rIdx] = newRightX
+        remoteSkidRightZ[rIdx] = newRightZ
+        remoteSkidAlpha[rIdx] = newAlpha
+        remoteSkidAlongV[rIdx] = newAlongV
+        remoteSkidTime[rIdx] = t1
     }
 
     private fun spawnParticle(
@@ -941,6 +1174,31 @@ void main() {
         GLES30.glBindVertexArray(0)
         GLES30.glDepthMask(true)
         GLES30.glDisable(GLES30.GL_BLEND)
+    }
+
+    /** Отрисовка контактной тени для машины соперника в LAN (1 лёгкий draw call). */
+    fun drawContactShadowOnly(
+        vp: FloatArray,
+        carX: Float, carZ: Float, carYaw: Float,
+        shadowTexId: Int,
+        carY: Float,
+        carGroundY: Float,
+        bodyScaleX: Float = 1.0f,
+        bodyScaleZ: Float = 1.0f,
+        surfaceHeightAt: (Float, Float) -> Float = { _, _ -> carGroundY }
+    ) {
+        drawGroundOverlays(
+            vp = vp,
+            carX = carX, carZ = carZ, carYaw = carYaw,
+            shadowTexId = shadowTexId,
+            hdrOutput = false,
+            drawSkids = false,
+            carY = carY,
+            bodyScaleX = bodyScaleX,
+            bodyScaleZ = bodyScaleZ,
+            carGroundY = carGroundY,
+            surfaceHeightAt = surfaceHeightAt
+        )
     }
 
     fun drawSmoke(
