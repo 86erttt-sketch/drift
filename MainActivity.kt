@@ -678,8 +678,7 @@ class MainActivity : Activity() {
 
         lanDialogStatusView?.let { tv ->
             val ip = lan.getLocalIpAddress()
-            tv.text = "${lan.statusText}
-Ваш IP в сети: $ip"
+            tv.text = "${lan.statusText}\nВаш IP в сети: $ip"
         }
     }
 
@@ -702,8 +701,7 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(8))
         }
         val statusTv = TextView(this).apply {
-            text = "${renderer.lan.statusText}
-Ваш IP в сети: ${renderer.lan.getLocalIpAddress()}"
+            text = "${renderer.lan.statusText}\nВаш IP в сети: ${renderer.lan.getLocalIpAddress()}"
             setTextColor(Color.rgb(156, 226, 248))
             textSize = 12.5f
             typeface = Typeface.MONOSPACE
