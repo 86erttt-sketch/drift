@@ -3221,7 +3221,7 @@ void main() {
         } else if (gameMode == GameMode.GARAGE) {
             if (hud.isNotEmpty()) hud = ""
         } else {
-            val prof = car.physics.activeProfile
+            val prof = selectedCar.physicsProfile
             val rpmSpan = max(1000f, prof.redlineRpm - prof.idleRpm)
             hudSpeedKmh = (car.speed * 3.6f).toInt().coerceAtLeast(0)
             hudRpmNorm = ((car.rpm - prof.idleRpm) / rpmSpan).coerceIn(0f, 1f)
