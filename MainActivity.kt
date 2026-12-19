@@ -21,15 +21,16 @@ import android.widget.TextView
 class MainActivity : Activity() {
     private lateinit var glView: GLSurfaceView
     private lateinit var renderer: GameRenderer
-    private lateinit var hudView: TextView
-    private lateinit var gearHudView: TextView
-    private lateinit var rpmHudView: TextView
-    private lateinit var driftHudView: TextView
+    private lateinit var errorView: TextView
     private lateinit var touchRoot: TouchControlLayer
 
-    private lateinit var camBtn: TextView
-    private lateinit var drvBtn: TextView
-    private lateinit var fxBtn: TextView
+    private lateinit var topLeftHudBox: LinearLayout
+    private lateinit var minimapView: MinimapView
+    private lateinit var speedometerView: SpeedometerView
+
+    private lateinit var camBtn: HudIconButton
+    private lateinit var drvBtn: HudIconButton
+    private lateinit var fxBtn: HudIconButton
     private lateinit var topRightDriveBox: LinearLayout
     private lateinit var leftSteerBox: LinearLayout
     private lateinit var rightPedalBox: LinearLayout
@@ -52,7 +53,8 @@ class MainActivity : Activity() {
     private var lastUiCarId: CarId? = null
     private var lastUiMapId: MapId? = null
     private var lastUiCamMode: CameraMode? = null
-    private var lastHudText: String? = null
+    private var lastTrackVersion: Int = -1
+    private var lastErrorText: String? = null
 
     private val hudUpdater = object : Runnable {
         override fun run() {
@@ -72,23 +74,52 @@ class MainActivity : Activity() {
                 updateGarageMapButton(mapId)
                 lastUiMapId = mapId
             }
-            if (gMode == GameMode.DRIVING) {
-                hudView.text = String.format(java.util.Locale.US, "%03d\nКМ/Ч", renderer.hudSpeedKmh)
-                gearHudView.text = renderer.hudGear
-                val rpm = renderer.hudRpm.coerceIn(0, 9000)
-                val bars = (rpm / 9000f * 12f).toInt().coerceIn(0, 12)
-                rpmHudView.text = "RPM  ${rpm}\n" + "▰".repeat(bars) + "▱".repeat(12 - bars)
-                driftHudView.text = "УГОЛ ЗАНОСА   ${renderer.hudDriftAngle}°"
+
+            val errTxt = renderer.hudError
+            if (errTxt != lastErrorText) {
+                lastErrorText = errTxt
+                if (errTxt != null) {
+                    errorView.text = errTxt
+                    errorView.visibility = View.VISIBLE
+                } else {
+                    errorView.visibility = View.GONE
+                }
             }
+
             if (gMode == GameMode.DRIVING) {
+                val tVer = renderer.hudTrackVersion
+                if (tVer != lastTrackVersion) {
+                    val (xs, zs) = renderer.copyTrackPoints2D()
+                    minimapView.setTrackPolyline(xs, zs)
+                    lastTrackVersion = tVer
+                }
+                minimapView.updateCar(
+                    renderer.hudCarX,
+                    renderer.hudCarZ,
+                    renderer.hudCarHeading,
+                    renderer.hudNearestIdx
+                )
+                speedometerView.updateTelemetry(
+                    speedKmh = renderer.hudSpeedKmh,
+                    rpmNorm = renderer.hudRpmNorm,
+                    gear = renderer.hudGear,
+                    reversing = renderer.hudReversing,
+                    driftDeg = renderer.hudDriftDeg,
+                    lap = renderer.hudLap,
+                    lapTimeSec = renderer.hudLapTimeSec,
+                    bestTimeSec = renderer.hudBestTimeSec
+                )
+
                 val cMode = renderer.orbitalCamera.mode
                 if (cMode != lastUiCamMode) {
-                    camBtn.text = if (cMode == CameraMode.CHASE) "CAM" else cMode.label
+                    camBtn.setBadge(if (cMode == CameraMode.CHASE) "" else cMode.label)
                     drvBtn.visibility = if (cMode == CameraMode.CHASE) View.GONE else View.VISIBLE
                     lastUiCamMode = cMode
                 }
+                handler.postDelayed(this, 33)
+            } else {
+                handler.postDelayed(this, 100)
             }
-            handler.postDelayed(this, 100)
         }
     }
 
@@ -119,17 +150,17 @@ class MainActivity : Activity() {
             when (action) {
                 ControlAction.CAM_PRESET -> {
                     val next = renderer.orbitalCamera.cyclePreset()
-                    camBtn.text = if (next == CameraMode.CHASE) "CAM" else next.label
+                    camBtn.setBadge(if (next == CameraMode.CHASE) "" else next.label)
                     drvBtn.visibility = if (next == CameraMode.CHASE) View.GONE else View.VISIBLE
                 }
                 ControlAction.CAM_DRIVE -> {
                     renderer.orbitalCamera.resetToDriving()
-                    camBtn.text = "CAM"
+                    camBtn.setBadge("")
                     drvBtn.visibility = View.GONE
                 }
                 ControlAction.FX_CYCLE -> {
                     val next = GraphicsSettings.cycleQuality()
-                    fxBtn.text = next.label
+                    fxBtn.setBadge(next.label)
                 }
                 ControlAction.RESET -> {
                     Input.reset = true
@@ -189,75 +220,49 @@ class MainActivity : Activity() {
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
 
-        val hudPanelBg = GradientDrawable().apply {
-            setColor(Color.argb(150, 5, 15, 29))
-            cornerRadius = dp(13).toFloat()
-            setStroke(dp(1), Color.argb(125, 74, 184, 224))
-        }
-        hudView = TextView(this).apply {
-            text = "000\nКМ/Ч"
-            setTextColor(Color.WHITE)
-            textSize = 25f
-            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setLineSpacing(-dp(2).toFloat(), 1f)
-            background = hudPanelBg
-            setPadding(dp(15), dp(7), dp(15), dp(7))
-        }
-
-        gearHudView = TextView(this).apply {
-            text = "1"
-            setTextColor(Color.WHITE)
-            textSize = 27f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                setColor(Color.argb(145, 5, 15, 29)); cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.argb(125, 74, 184, 224))
-            }
-        }
-
-        rpmHudView = TextView(this).apply {
-            text = "RPM  950\n▱▱▱▱▱▱▱▱▱▱▱▱"
-            setTextColor(Color.rgb(125, 211, 245))
+        // Диагностическая строка ошибок (скрыта в обычном режиме)
+        errorView = TextView(this).apply {
+            setTextColor(Color.rgb(255, 110, 110))
             textSize = 12f
             typeface = Typeface.MONOSPACE
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                setColor(Color.argb(138, 5, 15, 29)); cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.argb(105, 74, 184, 224))
-            }
-            setPadding(dp(10), 0, dp(10), 0)
+            setShadowLayer(4f, 1f, 1f, Color.BLACK)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            visibility = View.GONE
         }
+        touchRoot.addView(
+            errorView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply { setMargins(0, dp(6), 0, 0) }
+        )
 
-        val hudTopRow = LinearLayout(this).apply {
+        // Компактный верхний левый HUD: полупрозрачная GPS мини-карта (86dp) + минималистичный спидометр (106x94dp)
+        minimapView = MinimapView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(86), dp(86)).apply {
+                setMargins(0, dp(2), dp(8), 0)
+            }
+        }
+        speedometerView = SpeedometerView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(108), dp(96))
+        }
+        topLeftHudBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(hudView, LinearLayout.LayoutParams(dp(112), dp(68)).apply { rightMargin = dp(7) })
-            addView(gearHudView, LinearLayout.LayoutParams(dp(52), dp(60)).apply { rightMargin = dp(7) })
-            addView(rpmHudView, LinearLayout.LayoutParams(dp(178), dp(52)))
+            gravity = Gravity.TOP
+            addView(minimapView)
+            addView(speedometerView)
         }
-        touchRoot.addView(hudTopRow, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        ).apply { topMargin = dp(12) })
+        touchRoot.addView(
+            topLeftHudBox,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START
+            ).apply { setMargins(dp(12), dp(10), 0, 0) }
+        )
 
-        driftHudView = TextView(this).apply {
-            text = "УГОЛ ЗАНОСА   0°"
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                setColor(Color.argb(135, 5, 15, 29)); cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.argb(120, 74, 184, 224))
-            }
-            setPadding(dp(18), dp(7), dp(18), dp(7))
-        }
-        touchRoot.addView(driftHudView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, dp(38), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = dp(108)
-        })
-
+        // Хелпер для текстовых кнопок 3D-гаража (без изменений!)
         fun makeBtn(
             label: String,
             w: Int,
@@ -265,7 +270,7 @@ class MainActivity : Activity() {
             color: Int,
             action: ControlAction,
             strokeColor: Int = Color.argb(120, 255, 255, 255),
-            alphaVal: Float = 0.74f,
+            alphaVal: Float = 0.86f,
             txtSize: Float? = null
         ): TextView {
             val bg = GradientDrawable().apply {
@@ -287,22 +292,45 @@ class MainActivity : Activity() {
             }.also { touchRoot.registerButton(action, it) }
         }
 
-        // Кнопки режима заезда (исходная раскладка сохранена!)
-        val garOpenBtn = makeBtn("GAR", 56, 44, Color.argb(145, 76, 54, 118), ControlAction.GARAGE_OPEN)
-        drvBtn = makeBtn("DRV", 56, 44, Color.argb(150, 28, 108, 72), ControlAction.CAM_DRIVE).apply {
+        // Хелпер для компактных круглых минималистичных векторных кнопок заезда
+        fun makeHudIconBtn(
+            iconType: HudIconType,
+            sizeDp: Int,
+            action: ControlAction,
+            marginLeft: Int = 4,
+            marginTop: Int = 4,
+            marginRight: Int = 4,
+            marginBottom: Int = 4,
+            initialBadge: String = ""
+        ): HudIconButton {
+            return HudIconButton(this, iconType, initialBadge).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)).apply {
+                    setMargins(dp(marginLeft), dp(marginTop), dp(marginRight), dp(marginBottom))
+                }
+            }.also { touchRoot.registerButton(action, it) }
+        }
+
+        // Верхние правые компактные полупрозрачные кнопки (38dp круги в едином стиле)
+        val resetBtn = makeHudIconBtn(HudIconType.RESTART, 38, ControlAction.RESET, marginLeft = 4, marginRight = 4)
+        camBtn = makeHudIconBtn(HudIconType.CAMERA, 38, ControlAction.CAM_PRESET, marginLeft = 4, marginRight = 4)
+        drvBtn = makeHudIconBtn(HudIconType.DRIVE_CAM, 38, ControlAction.CAM_DRIVE, marginLeft = 4, marginRight = 4).apply {
             visibility = View.GONE
         }
-        camBtn = makeBtn("CAM", 70, 44, Color.argb(135, 36, 66, 98), ControlAction.CAM_PRESET)
-        fxBtn = makeBtn(GraphicsSettings.quality.label, 76, 44, Color.argb(130, 30, 48, 86), ControlAction.FX_CYCLE)
-        val resetBtn = makeBtn("R", 50, 44, Color.argb(130, 80, 30, 30), ControlAction.RESET)
+        fxBtn = makeHudIconBtn(
+            HudIconType.QUALITY, 38, ControlAction.FX_CYCLE,
+            marginLeft = 4, marginRight = 4,
+            initialBadge = GraphicsSettings.quality.label
+        )
+        val garOpenBtn = makeHudIconBtn(HudIconType.GARAGE, 38, ControlAction.GARAGE_OPEN, marginLeft = 4, marginRight = 4)
 
         topRightDriveBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(garOpenBtn)
+            gravity = Gravity.CENTER_VERTICAL
+            addView(resetBtn)
             addView(drvBtn)
             addView(camBtn)
             addView(fxBtn)
-            addView(resetBtn)
+            addView(garOpenBtn)
         }
         touchRoot.addView(
             topRightDriveBox,
@@ -310,13 +338,15 @@ class MainActivity : Activity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.END
-            ).apply { setMargins(0, dp(82), dp(10), 0) }
+            ).apply { setMargins(0, dp(10), dp(12), 0) }
         )
 
+        // Нижние левые компактные круглые стрелки руля (62dp)
         leftSteerBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(makeBtn("‹", 76, 72, Color.argb(150, 5, 18, 32), ControlAction.LEFT, Color.argb(165, 83, 184, 224), txtSize = 34f))
-            addView(makeBtn("›", 76, 72, Color.argb(150, 5, 18, 32), ControlAction.RIGHT, Color.argb(165, 83, 184, 224), txtSize = 34f))
+            gravity = Gravity.BOTTOM
+            addView(makeHudIconBtn(HudIconType.STEER_LEFT, 62, ControlAction.LEFT, marginLeft = 0, marginTop = 0, marginRight = 12, marginBottom = 0))
+            addView(makeHudIconBtn(HudIconType.STEER_RIGHT, 62, ControlAction.RIGHT, marginLeft = 0, marginTop = 0, marginRight = 0, marginBottom = 0))
         }
         touchRoot.addView(
             leftSteerBox,
@@ -324,14 +354,25 @@ class MainActivity : Activity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM or Gravity.START
-            ).apply { setMargins(dp(14), 0, 0, dp(14)) }
+            ).apply { setMargins(dp(16), 0, 0, dp(16)) }
         )
 
+        // Нижний правый L-кластер: Тормоз слева (58dp), Ручник над Газом (54dp) и Газ справа внизу (66dp)
+        val brakeBtn = makeHudIconBtn(HudIconType.BRAKE, 58, ControlAction.BRAKE, marginLeft = 0, marginTop = 0, marginRight = 12, marginBottom = 2)
+        val handbrakeBtn = makeHudIconBtn(HudIconType.HANDBRAKE, 54, ControlAction.DRIFT, marginLeft = 0, marginTop = 0, marginRight = 0, marginBottom = 12)
+        val gasBtn = makeHudIconBtn(HudIconType.GAS, 66, ControlAction.GAS, marginLeft = 0, marginTop = 0, marginRight = 0, marginBottom = 0)
+
+        val rightCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(handbrakeBtn)
+            addView(gasBtn)
+        }
         rightPedalBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(makeBtn("РУЧНИК", 76, 72, Color.argb(150, 5, 18, 32), ControlAction.DRIFT, Color.argb(165, 83, 184, 224), txtSize = 12f))
-            addView(makeBtn("ТОРМОЗ", 72, 72, Color.argb(150, 5, 18, 32), ControlAction.BRAKE, Color.argb(165, 83, 184, 224), txtSize = 11f))
-            addView(makeBtn("ГАЗ", 82, 82, Color.argb(160, 5, 25, 42), ControlAction.GAS, Color.argb(195, 75, 202, 239), txtSize = 15f))
+            gravity = Gravity.BOTTOM
+            addView(brakeBtn)
+            addView(rightCol)
         }
         touchRoot.addView(
             rightPedalBox,
@@ -339,7 +380,7 @@ class MainActivity : Activity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM or Gravity.END
-            ).apply { setMargins(0, 0, dp(14), dp(14)) }
+            ).apply { setMargins(0, 0, dp(16), dp(16)) }
         )
 
         // Компактный интерфейс 3D-гаража (Skyline R34 / Mazda RX-7 FD3S)
@@ -474,10 +515,7 @@ class MainActivity : Activity() {
         topRightDriveBox.visibility = driveVis
         leftSteerBox.visibility = driveVis
         rightPedalBox.visibility = driveVis
-        hudView.visibility = driveVis
-        gearHudView.visibility = driveVis
-        rpmHudView.visibility = driveVis
-        driftHudView.visibility = driveVis
+        topLeftHudBox.visibility = driveVis
 
         garageInfoCard.visibility = garVis
         garagePrevBtn.visibility = garVis

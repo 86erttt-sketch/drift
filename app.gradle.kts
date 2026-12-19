@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 61
-        versionName = "2.28-touge-60fps-thermal-tunnel-fix"
+        versionCode = 62
+        versionName = "2.29-minimalist-hud"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

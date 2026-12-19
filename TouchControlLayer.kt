@@ -93,16 +93,24 @@ class TouchControlLayer(
     private fun hitTestButton(x: Float, y: Float, pad: Int): ControlAction? {
         val ix = x.toInt()
         val iy = y.toInt()
+        var bestAction: ControlAction? = null
+        var bestDist2 = Float.MAX_VALUE
         for (i in 0 until buttons.size) {
             val b = buttons[i]
             if (b.view.visibility != View.VISIBLE) continue
             val r = b.rect
             if (r.width() <= 0 || r.height() <= 0) continue
             if (ix >= r.left - pad && ix <= r.right + pad && iy >= r.top - pad && iy <= r.bottom + pad) {
-                return b.action
+                val dx = x - (r.left + r.right) * 0.5f
+                val dy = y - (r.top + r.bottom) * 0.5f
+                val d2 = dx * dx + dy * dy
+                if (d2 < bestDist2) {
+                    bestDist2 = d2
+                    bestAction = b.action
+                }
             }
         }
-        return null
+        return bestAction
     }
 
     private fun findSlotById(id: Int): Int {
@@ -188,7 +196,13 @@ class TouchControlLayer(
                     break
                 }
             }
-            b.view.alpha = if (pressed) 1.0f else 0.74f
+            val v = b.view
+            if (v is HudIconButton) {
+                v.setPressedVisual(pressed)
+                v.alpha = 1.0f
+            } else {
+                v.alpha = if (pressed) 1.0f else 0.86f
+            }
         }
     }
 
