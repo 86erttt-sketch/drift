@@ -710,6 +710,10 @@ class VehiclePhysics(
 ) {
     private var activeProfile: VehiclePhysicsProfile = VehiclePhysicsProfiles.SKYLINE_R34
 
+    private var tunePowerScale = 1f
+    private var tuneLsdScale = 1f
+    private var tuneSpinShiftDeg = 0f
+
     private var mass = 1480f
     private val gravity = 9.81f
     private var cgHeight = 0.44f
@@ -811,19 +815,43 @@ class VehiclePhysics(
         finalDrive = profile.finalDrive
         handling.copyFrom(profile.handling)
 
-        for (i in 0 until 4) {
-            val cfg = wheels[i].config
-            val isFront = cfg.isSteerable
-            cfg.maxTravel = profile.maxTravel
-            cfg.springStiffness = if (isFront) profile.frontSpringStiffness else profile.rearSpringStiffness
-            cfg.damperCompression = if (isFront) profile.frontDamperCompression else profile.rearDamperCompression
-            cfg.damperRebound = if (isFront) profile.frontDamperRebound else profile.rearDamperRebound
-            cfg.antiRollStiffness = if (isFront) profile.frontAntiRoll else profile.rearAntiRoll
-            cfg.brakeBias = if (isFront) profile.frontBrakeBias else (1f - profile.frontBrakeBias)
-        }
-        staticCompression = computeStaticCompression()
+        for (w in wheels) w.config.maxTravel = profile.maxTravel
+        applyTechTuning(1f, 1f, 0f, 1f, 0f)
         turboBoost = 0f
         engineRpm = profile.idleRpm
+    }
+
+    // Всегда пересчитываем от исходного профиля, включая повторный выбор пресета.
+    fun applyTechTuning(
+        powerScale: Float, stiffnessScale: Float, extraSteerDeg: Float,
+        lsdScale: Float, frontBrakeBiasOverride: Float
+    ) {
+        val p = activeProfile
+        tunePowerScale = powerScale.coerceIn(0.80f, 1.35f)
+        tuneLsdScale = lsdScale.coerceIn(0.60f, 1.60f)
+        val stiffness = stiffnessScale.coerceIn(0.75f, 1.40f)
+        val damping = sqrt(stiffness)
+        val extra = extraSteerDeg.coerceIn(0f, 14f)
+        val bias = if (frontBrakeBiasOverride <= 0f) p.frontBrakeBias
+            else frontBrakeBiasOverride.coerceIn(0.55f, 0.78f)
+
+        val base = p.handling
+        handling.steerLockDeg = (base.steerLockDeg + extra).coerceAtMost(68f)
+        handling.driftCountersteerMaxDeg = (base.driftCountersteerMaxDeg + extra).coerceAtMost(66f)
+        handling.maxSteerLowSpeedDeg = (base.maxSteerLowSpeedDeg + extra * 0.35f).coerceAtMost(48f)
+        tuneSpinShiftDeg = extra * 0.45f
+
+        for (w in wheels) {
+            val cfg = w.config
+            val front = cfg.isSteerable
+            cfg.springStiffness = (if (front) p.frontSpringStiffness else p.rearSpringStiffness) * stiffness
+            cfg.antiRollStiffness = (if (front) p.frontAntiRoll else p.rearAntiRoll) * stiffness
+            cfg.damperCompression = (if (front) p.frontDamperCompression else p.rearDamperCompression) * damping
+            cfg.damperRebound = (if (front) p.frontDamperRebound else p.rearDamperRebound) * damping
+            cfg.brakeBias = if (front) bias else 1f - bias
+        }
+        staticCompression = computeStaticCompression()
+        if (vx * vx + vy * vy + vz * vz < 0.0001f) resetSpringLoads()
     }
 
     fun applyUnderbodyBounds(lx: FloatArray, ly: FloatArray, lz: FloatArray) {
@@ -863,6 +891,10 @@ class VehiclePhysics(
             cfg.radius = m.radius
         }
         staticCompression = computeStaticCompression()
+        resetSpringLoads()
+    }
+
+    private fun resetSpringLoads() {
         for (w in wheels) {
             w.compression = staticCompression
             w.compressionVel = 0f
@@ -922,7 +954,10 @@ class VehiclePhysics(
         }
     }
 
-    private fun computeEngineTorque(rpm: Float, throttle: Float, dt: Float): Float {
+    private fun computeEngineTorque(rpm: Float, throttle: Float, dt: Float): Float =
+        baseEngineTorque(rpm, throttle, dt) * tunePowerScale
+
+    private fun baseEngineTorque(rpm: Float, throttle: Float, dt: Float): Float {
         val p = activeProfile
         if (p.engineTorqueMode == EngineTorqueMode.SKYLINE_RB26) {
             // Оригинальная кривая Skyline GT-R R34 (v2.0/v2.5 без изменений)
@@ -1425,7 +1460,7 @@ class VehiclePhysics(
             }
 
             val tLsd = if (cfg.isDriven) {
-                val lsdGain = if (wheelDriveTorque > 0f) p.lsdLockUnderPower else p.lsdLockCoast
+                val lsdGain = (if (wheelDriveTorque > 0f) p.lsdLockUnderPower else p.lsdLockCoast) * tuneLsdScale
                 (prevOmegas[if (i == 2) 3 else 2] - prevOmegas[i]) * lsdGain
             } else 0f
 
@@ -1487,13 +1522,15 @@ class VehiclePhysics(
             torqueYaw += steerInput * throttleInput * kickWindow * p.throttleDriftTrigger * (p.driftGasYawTorque * 0.62f)
         }
 
-        if (sp > 3.5f && driftSign != 0f && absDriftDeg > p.spinProtStartDeg && !hbActive) {
-            val overFrac = smoothstep(p.spinProtStartDeg, p.spinProtFullDeg, absDriftDeg)
+        val spinStart = p.spinProtStartDeg + tuneSpinShiftDeg
+        if (sp > 3.5f && driftSign != 0f && absDriftDeg > spinStart && !hbActive) {
+            val overFrac = smoothstep(spinStart, p.spinProtFullDeg + tuneSpinShiftDeg, absDriftDeg)
             if (yawRate * driftSign > 0f) {
                 torqueYaw -= yawRate * overFrac * p.spinProtYawDamp
             }
-            if (absDriftDeg > p.spinProtRestoreDeg && !isDeepening) {
-                val extFrac = smoothstep(p.spinProtRestoreDeg, p.spinProtRestoreDeg + 20.0f, absDriftDeg)
+            val restoreStart = p.spinProtRestoreDeg + tuneSpinShiftDeg
+            if (absDriftDeg > restoreStart && !isDeepening) {
+                val extFrac = smoothstep(restoreStart, restoreStart + 20.0f, absDriftDeg)
                 torqueYaw -= driftSign * extFrac * p.spinProtRestoreTorque
             }
         }

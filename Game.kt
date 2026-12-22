@@ -453,6 +453,13 @@ class Car(private val track: Track) {
         physics.applyUnderbodyBounds(spec.underbodyLocalX, spec.underbodyLocalY, spec.underbodyLocalZ)
     }
 
+    fun applyTechTuning(
+        powerScale: Float, stiffnessScale: Float, extraSteerDeg: Float,
+        lsdScale: Float, frontBrakeBiasOverride: Float
+    ) {
+        physics.applyTechTuning(powerScale, stiffnessScale, extraSteerDeg, lsdScale, frontBrakeBiasOverride)
+    }
+
     fun applyWheelMounts(mounts: List<WheelMountSpec>) {
         physics.applyWheelMounts(mounts)
     }

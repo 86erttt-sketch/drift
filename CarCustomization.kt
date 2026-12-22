@@ -126,6 +126,43 @@ internal object DetailPalette {
     )
 }
 
+private enum class TechPreset(
+    val title: String, val power: Int, val stiffness: Int, val steer: Int, val lsd: Int, val bias: Int
+) {
+    STOCK("СТОК", 100, 100, 0, 100, 0),
+    STREET("СТРИТ", 115, 115, 4, 115, 68),
+    DRIFT("ДРИФТ", 125, 125, 10, 145, 72)
+}
+
+class CarTechConfig {
+    var powerPct = 100
+        private set
+    var stiffnessPct = 100
+        private set
+    var extraSteerDeg = 0
+        private set
+    var lsdPct = 100
+        private set
+    var brakeBiasPct = 0
+        private set
+
+    fun set(power: Int, stiffness: Int, steer: Int, lsd: Int, bias: Int) {
+        powerPct = (power.coerceIn(80, 135) + 2) / 5 * 5
+        stiffnessPct = (stiffness.coerceIn(75, 140) + 2) / 5 * 5
+        extraSteerDeg = steer.coerceIn(0, 14)
+        lsdPct = (lsd.coerceIn(60, 160) + 2) / 5 * 5
+        brakeBiasPct = if (bias <= 0) 0 else bias.coerceIn(55, 78)
+    }
+
+    fun copyFrom(src: CarTechConfig) {
+        powerPct = src.powerPct
+        stiffnessPct = src.stiffnessPct
+        extraSteerDeg = src.extraSteerDeg
+        lsdPct = src.lsdPct
+        brakeBiasPct = src.brakeBiasPct
+    }
+}
+
 class CarPaintConfig(
     var isStock: Boolean = true,
     var hue: Float = 216f,
@@ -135,6 +172,7 @@ class CarPaintConfig(
 ) {
     val stance = CarStance()
     val details = CarDetails()
+    val tech = CarTechConfig()
     private val tmpHsv = FloatArray(3)
 
     fun copyFrom(other: CarPaintConfig) {
@@ -145,6 +183,7 @@ class CarPaintConfig(
         finish = other.finish
         stance.copyFrom(other.stance)
         details.copyFrom(other.details)
+        tech.copyFrom(other.tech)
     }
 
     fun toSrgbColorInt(): Int {
@@ -214,6 +253,13 @@ class CarCustomizationStore(context: Context) {
                 val def = defaultConfigFor(carId)
                 val p = carId.name.lowercase()
                 val cfg = configs[carId.index]
+                cfg.tech.set(
+                    prefs.getInt("${p}_power_pct", 100),
+                    prefs.getInt("${p}_stiffness_pct", 100),
+                    prefs.getInt("${p}_steer_deg", 0),
+                    prefs.getInt("${p}_lsd_pct", 100),
+                    prefs.getInt("${p}_brake_bias_pct", 0)
+                )
                 cfg.details.set(
                     prefs.getInt("${p}_rim", 0),
                     prefs.getInt("${p}_caliper", 0),
@@ -241,6 +287,11 @@ class CarCustomizationStore(context: Context) {
             for (carId in CarId.values()) {
                 val p = carId.name.lowercase()
                 val cfg = configs[carId.index]
+                ed.putInt("${p}_power_pct", cfg.tech.powerPct)
+                ed.putInt("${p}_stiffness_pct", cfg.tech.stiffnessPct)
+                ed.putInt("${p}_steer_deg", cfg.tech.extraSteerDeg)
+                ed.putInt("${p}_lsd_pct", cfg.tech.lsdPct)
+                ed.putInt("${p}_brake_bias_pct", cfg.tech.brakeBiasPct)
                 ed.putInt("${p}_rim", cfg.details.rimColorIdx)
                 ed.putInt("${p}_caliper", cfg.details.caliperColorIdx)
                 ed.putInt("${p}_tint", cfg.details.windowTintPct)
@@ -257,6 +308,14 @@ class CarCustomizationStore(context: Context) {
             }
         }
         ed.apply()
+    }
+
+    fun copyTech(carId: CarId, out: CarTechConfig) {
+        synchronized(lock) { out.copyFrom(configs[carId.index].tech) }
+    }
+
+    fun updateTech(carId: CarId, src: CarTechConfig) {
+        synchronized(lock) { configs[carId.index].tech.copyFrom(src) }
     }
 
     fun copyConfig(carId: CarId, out: CarPaintConfig) {
@@ -458,6 +517,7 @@ class HueSliderView(context: Context) : View(context) {
 class CarPaintPanel(
     context: Context,
     private val onLiveChange: (CarId, CarPaintConfig) -> Unit,
+    private val onTechChange: (CarId, CarTechConfig) -> Unit,
     private val onDone: () -> Unit
 ) : ScrollView(context) {
 
@@ -473,6 +533,10 @@ class CarPaintPanel(
     private val tintBar = SeekBar(context)
     private val rimDots = Array(DetailPalette.rims.size) { TextView(context) }
     private val caliperDots = Array(DetailPalette.calipers.size) { TextView(context) }
+    private val techPresets = TechPreset.values()
+    private val presetRow = LinearLayout(context)
+    private val techBars = Array(5) { SeekBar(context) }
+    private val techLabels = Array(5) { TextView(context) }
     private val stanceBars = Array(5) { SeekBar(context) }
     private val stanceLabels = Array(5) { TextView(context) }
     private val previewSwatch: View
@@ -521,8 +585,9 @@ class CarPaintPanel(
         val stancePage = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val tabs = LinearLayout(context).apply { setPadding(0, 0, 0, dp(6)) }
         val detailsPage = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val pages = arrayOf(content, stancePage, detailsPage)
-        val titles = arrayOf("ЦВЕТ", "СТЕНС", "ДЕТАЛИ")
+        val techPage = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val pages = arrayOf(content, stancePage, detailsPage, techPage)
+        val titles = arrayOf("ЦВЕТ", "СТЕНС", "ДЕТАЛИ", "ТЮНИНГ")
         column.addView(tabs)
         for (i in pages.indices) {
             val button = makeActionBtn(titles[i], 0x92334758.toInt(), 0x98131c26.toInt(), 0x99bcdbef.toInt(), 1f) {
@@ -532,12 +597,18 @@ class CarPaintPanel(
                 }
                 scrollTo(0, 0)
             }
+            button.textSize = 10.5f
+            button.setSingleLine(true)
+            button.layoutParams = LinearLayout.LayoutParams(0, dp(30), 1f).apply {
+                setMargins(dp(1), 0, dp(1), 0)
+            }
             button.alpha = if (i == 0) 1f else 0.55f
             tabs.addView(button)
             pages[i].visibility = if (i == 0) View.VISIBLE else View.GONE
             column.addView(pages[i])
         }
         buildDetailsPage(detailsPage)
+        buildTechPage(techPage)
         val names = arrayOf("Посадка", "Развал П", "Развал З", "Вылет П", "Вылет З")
         val tint = ColorStateList.valueOf(Color.rgb(171, 222, 252))
         for (i in names.indices) {
@@ -699,7 +770,9 @@ class CarPaintPanel(
             strokeCol = Color.argb(118, 212, 218, 230),
             weight = 0.9f
         ) {
-            if (detailsPage.visibility == View.VISIBLE) {
+            if (techPage.visibility == View.VISIBLE) {
+                selectTechPreset(TechPreset.STOCK)
+            } else if (detailsPage.visibility == View.VISIBLE) {
                 editCfg.details.set(0, 0, CarDetails.STOCK_TINT)
                 syncDetails()
                 onLiveChange(activeCarId, editCfg)
@@ -762,7 +835,102 @@ class CarPaintPanel(
         scrollTo(0, 0)
         syncStance()
         syncDetails()
+        syncTech()
         syncControlsFromCfg()
+    }
+
+    private fun buildTechPage(page: LinearLayout) {
+        presetRow.setPadding(0, 0, 0, dp(4))
+        for (preset in techPresets) {
+            val button = makeActionBtn(preset.title, 0x98415E72.toInt(), 0xAD142332.toInt(),
+                0xC19BD9FA.toInt(), 1f) { selectTechPreset(preset) }
+            button.textSize = 11f
+            button.setSingleLine(true)
+            presetRow.addView(button)
+        }
+        page.addView(presetRow)
+        val titles = arrayOf("Мощность", "Подвеска", "Выворот", "Дифф LSD", "Тормоза П")
+        val steps = intArrayOf(11, 13, 14, 20, 23)
+        val accent = ColorStateList.valueOf(Color.rgb(171, 222, 252))
+        for (i in techBars.indices) {
+            val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            row.addView(TextView(context).apply {
+                text = titles[i]
+                textSize = 12f
+                typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                setTextColor(Color.WHITE)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(techLabels[i].apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 12f
+                setTextColor(accent)
+            })
+            page.addView(row)
+            val bar = techBars[i]
+            bar.max = steps[i]
+            bar.keyProgressIncrement = 1
+            bar.contentDescription = titles[i]
+            bar.progressTintList = accent
+            bar.thumbTintList = accent
+            bar.setOnTouchListener { v, ev ->
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) v.parent?.requestDisallowInterceptTouchEvent(true)
+                false
+            }
+            bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(bar: SeekBar) {}
+                override fun onStopTrackingTouch(bar: SeekBar) {}
+                override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    val tech = editCfg.tech
+                    // Нулевой маркер заводского баланса не теряется при настройке других узлов.
+                    val bias = if (i == 4) 55 + progress else tech.brakeBiasPct
+                    tech.set(80 + techBars[0].progress * 5, 75 + techBars[1].progress * 5,
+                        techBars[2].progress, 60 + techBars[3].progress * 5, bias)
+                    updateTechLabels()
+                    onTechChange(activeCarId, tech)
+                }
+            })
+            page.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(25)))
+        }
+    }
+
+    private fun selectTechPreset(preset: TechPreset) {
+        editCfg.tech.set(preset.power, preset.stiffness, preset.steer, preset.lsd, preset.bias)
+        syncTech()
+        onTechChange(activeCarId, editCfg.tech)
+    }
+
+    private fun effectiveBrakePct(): Int {
+        val bias = editCfg.tech.brakeBiasPct
+        return if (bias > 0) bias else (CarCatalog.byId(activeCarId).physicsProfile.frontBrakeBias * 100f).roundToInt()
+    }
+
+    private fun syncTech() {
+        val t = editCfg.tech
+        techBars[0].progress = (t.powerPct - 80) / 5
+        techBars[1].progress = (t.stiffnessPct - 75) / 5
+        techBars[2].progress = t.extraSteerDeg
+        techBars[3].progress = (t.lsdPct - 60) / 5
+        techBars[4].progress = effectiveBrakePct() - 55
+        updateTechLabels()
+    }
+
+    private fun updateTechLabels() {
+        val t = editCfg.tech
+        techLabels[0].text = "${t.powerPct}%"
+        techLabels[1].text = "${t.stiffnessPct}%"
+        techLabels[2].text = if (t.extraSteerDeg == 0) "0°" else "+${t.extraSteerDeg}°"
+        techLabels[3].text = "${t.lsdPct}%"
+        val bias = effectiveBrakePct()
+        techLabels[4].text = if (t.brakeBiasPct == 0) "Сток · $bias%" else "$bias%"
+        for (i in techPresets.indices) {
+            val p = techPresets[i]
+            val active = p.power == t.powerPct && p.stiffness == t.stiffnessPct &&
+                p.steer == t.extraSteerDeg && p.lsd == t.lsdPct && p.bias == t.brakeBiasPct
+            val button = presetRow.getChildAt(i)
+            button.isSelected = active
+            button.alpha = if (active) 1f else 0.58f
+        }
     }
 
     private fun buildDetailsPage(page: LinearLayout) {

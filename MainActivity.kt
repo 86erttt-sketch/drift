@@ -24,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
     private lateinit var glView: GLSurfaceView
@@ -603,7 +604,7 @@ class MainActivity : Activity() {
             ).apply { setMargins(0, dp(10), dp(12), 0) }
         )
 
-        // Вкладки цвета, стенса и деталей в 3D-гараже (слева машина остаётся свободной для обзора 360°!)
+        // Вкладки цвета, стенса, деталей и технического тюнинга в 3D-гараже (слева машина остаётся свободной для обзора 360°!)
         carPaintPanel = CarPaintPanel(
             context = this,
             onLiveChange = { cId, cfg ->
@@ -611,13 +612,18 @@ class MainActivity : Activity() {
                 renderer.notifyCarTuningChanged()
                 syncGaragePaintAccent(cId, cfg)
             },
+            onTechChange = { id, tech ->
+                renderer.carCustomization.updateTech(id, tech)
+                renderer.notifyTechTuningChanged()
+                if (id == renderer.selectedCar.id) updatePowerChips(CarCatalog.byId(id), tech.powerPct)
+            },
             onDone = {
                 closePaintPanel(save = true)
             }
         )
         touchRoot.addView(
             carPaintPanel,
-            FrameLayout.LayoutParams(dp(248), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.END).apply {
+            FrameLayout.LayoutParams(dp(256), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.END).apply {
                 setMargins(0, dp(10), dp(12), dp(10))
             }
         )
@@ -763,6 +769,13 @@ class MainActivity : Activity() {
         garagePaintBtn.setAccentColor(col)
     }
 
+    private fun updatePowerChips(spec: CarSpec, powerPct: Int) {
+        val hp = (spec.powerHp * powerPct / 100f).roundToInt()
+        val nm = (spec.torqueNm * powerPct / 100f).roundToInt()
+        garageHpPill.text = "$hp л.с."
+        garageNmPill.text = "$nm Нм"
+    }
+
     private fun updateGarageCard(spec: CarSpec) {
         renderer.carCustomization.copyConfig(spec.id, uiPaintTmp)
         syncGaragePaintAccent(spec.id, uiPaintTmp)
@@ -772,8 +785,7 @@ class MainActivity : Activity() {
         garageTitleView.text = spec.displayName
         garageSubView.text = "${spec.subtitle}  •  ${spec.year}"
         garageSpecView.text = spec.engineSpec
-        garageHpPill.text = "${spec.powerHp} л.с."
-        garageNmPill.text = "${spec.torqueNm} Нм"
+        updatePowerChips(spec, uiPaintTmp.tech.powerPct)
         garageKgPill.text = "${spec.weightKg} кг"
         garageDriveTagPill.text = spec.driveLabel
 

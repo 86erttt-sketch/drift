@@ -49,6 +49,8 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     val lan = LocalMultiplayer(context)
     val carCustomization = CarCustomizationStore(context)
     @Volatile private var tuningDirty: Boolean = true
+    @Volatile private var techTuningDirty: Boolean = true
+    private val localTech = CarTechConfig()
     private val tmpPaintCfg = CarPaintConfig()
     private val tmpPaintLin = FloatArray(3)
 
@@ -352,6 +354,20 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
         lan.joinRoom(code, hostIpOptional)
     }
 
+    fun notifyTechTuningChanged() {
+        techTuningDirty = true
+    }
+
+    private fun applyLocalTech(carId: CarId) {
+        techTuningDirty = false
+        carCustomization.copyTech(carId, localTech)
+        car.applyTechTuning(
+            localTech.powerPct / 100f, localTech.stiffnessPct / 100f,
+            localTech.extraSteerDeg.toFloat(), localTech.lsdPct / 100f,
+            localTech.brakeBiasPct / 100f
+        )
+    }
+
     fun notifyCarTuningChanged() {
         tuningDirty = true
     }
@@ -453,6 +469,7 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
         sparksEffect.reset()
         exhaustFlame.reset()
         tuningDirty = false
+        applyLocalTech(spec.id)
         applyActiveTuningTo(carAssembly, spec.id)
         carAssembly?.syncFromPhysics(car.physics, braking = false, reversing = false, headlightsOn = true, dt = 0.016f)
     }
@@ -3001,6 +3018,7 @@ void main() {
             orbitalCamera.resetToDriving(car.h)
         }
 
+        if (techTuningDirty) applyLocalTech(carAssembly?.carId ?: selectedCar.id)
         if (tuningDirty) {
             tuningDirty = false
             applyActiveTuningTo(carAssembly, selectedCar.id)
