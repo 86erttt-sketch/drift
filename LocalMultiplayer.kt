@@ -54,13 +54,14 @@ class RemoteCarPose {
     var paintG: Int = 255
     var paintB: Int = 255
     val stance = CarStance()
+    val details = CarDetails()
 }
 
 /**
  * Локальный LAN-мультиплеер Shutoku Drift на чистых UDP-сокетах (2–4 игрока, без внешних серверов):
  * - Работает по общему Wi-Fi роутеру или через точку доступа одного из телефонов
  * - Подключение по 4-значному коду комнаты (автопоиск broadcast + subnet + шлюз точки доступа + запасной ручной IP)
- * - Компактный бинарный протокол (71 байт/пакет, 30 Гц) + плавная интерполяция с микробуфером 65 мс
+ * - Компактный бинарный протокол (73 байт/пакет, 30 Гц) + плавная интерполяция с микробуфером 65 мс
  * - Один лёгкий фоновый поток на сокет, 0 аллокаций в игровом цикле рендера
  */
 class LocalMultiplayer(context: Context) {
@@ -73,7 +74,7 @@ class LocalMultiplayer(context: Context) {
         private const val PKT_STATE: Byte = 3
         private const val PKT_LEAVE: Byte = 4
 
-        private const val STATE_PKT_SIZE = 71
+        private const val STATE_PKT_SIZE = 73
         private const val SEND_INTERVAL_NS = 33_333_333L // 30 Гц
         private const val DISCOVER_INTERVAL_NS = 350_000_000L
         private const val PEER_TIMEOUT_NS = 3_800_000_000L
@@ -121,6 +122,7 @@ class LocalMultiplayer(context: Context) {
         var paintG = 255
         var paintB = 255
         val stance = CarStance()
+        val details = CarDetails()
 
         fun reset() {
             active = false
@@ -135,6 +137,7 @@ class LocalMultiplayer(context: Context) {
             paintFinish = PaintFinish.METALLIC
             paintR = 255; paintG = 255; paintB = 255
             stance.set(0, 0, 0, 0, 0)
+            details.set(0, 0, CarDetails.STOCK_TINT)
         }
     }
 
@@ -180,6 +183,7 @@ class LocalMultiplayer(context: Context) {
     private var locPaintG = 255
     private var locPaintB = 255
     private val locStance = CarStance()
+    private val locDetails = CarDetails()
 
     @Volatile private var running = false
     private var workerThread: Thread? = null
@@ -289,7 +293,8 @@ class LocalMultiplayer(context: Context) {
         paintIsStock: Boolean = true,
         paintFinishId: Int = 0,
         paintColorInt: Int = 0xFFFFFF,
-        stance: CarStance
+        stance: CarStance,
+        details: CarDetails
     ) {
         if (mode == LanMode.OFF) return
         synchronized(stateLock) {
@@ -315,6 +320,7 @@ class LocalMultiplayer(context: Context) {
             locPaintG = (paintColorInt ushr 8) and 0xFF
             locPaintB = paintColorInt and 0xFF
             locStance.copyFrom(stance)
+            locDetails.copyFrom(details)
         }
     }
 
@@ -352,6 +358,7 @@ class LocalMultiplayer(context: Context) {
                 dst.paintG = p.paintG
                 dst.paintB = p.paintB
                 dst.stance.copyFrom(p.stance)
+                dst.details.copyFrom(p.details)
 
                 val renderTimeNs = nowNs - (INTERP_DELAY_SEC * 1_000_000_000f).toLong()
                 val spanNs = (p.targetTimeNs - p.prevTimeNs).coerceAtLeast(1_000_000L)
@@ -601,7 +608,7 @@ class LocalMultiplayer(context: Context) {
             }
 
             PKT_STATE -> {
-                if (len != STATE_PKT_SIZE) return
+                if (len < STATE_PKT_SIZE) return
                 val senderSlot = bb.get().toInt() and 0xFF
                 val carIdx = bb.get().toInt() and 0xFF
                 val mapIdx = bb.get().toInt() and 0xFF
@@ -624,6 +631,8 @@ class LocalMultiplayer(context: Context) {
                 val rearSteps = bb.get().toInt() and 0xFF
                 val frontMm = bb.get().toInt()
                 val rearMm = bb.get().toInt()
+                val detailsColorsByte = bb.get().toInt() and 0xFF
+                val windowTintByte = bb.get().toInt() and 0xFF
                 if (bb.position() != STATE_PKT_SIZE) return
 
                 if (senderSlot !in 0 until MAX_PLAYERS) return
@@ -669,6 +678,7 @@ class LocalMultiplayer(context: Context) {
                     p.paintG = pG
                     p.paintB = pB
                     p.stance.set(rideMm, frontSteps, rearSteps, frontMm, rearMm)
+                    p.details.set(detailsColorsByte and 0x0F, detailsColorsByte ushr 4, windowTintByte)
 
                     val jumpDistSq = (x - p.tx) * (x - p.tx) + (z - p.tz) * (z - p.tz)
                     if (!p.active || jumpDistSq > 400f) {
@@ -815,6 +825,10 @@ class LocalMultiplayer(context: Context) {
             txBuf.put(locStance.rearSteps.toByte())
             txBuf.put(locStance.frontOffsetMm.toByte())
             txBuf.put(locStance.rearOffsetMm.toByte())
+            val detailsColorsByte = (locDetails.rimColorIdx and 0x0F) or
+                ((locDetails.caliperColorIdx and 0x0F) shl 4)
+            txBuf.put(detailsColorsByte.toByte())
+            txBuf.put(locDetails.windowTintPct.toByte())
             check(txBuf.position() == STATE_PKT_SIZE)
             locFlamePeak = 0f
         }

@@ -360,6 +360,8 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
         carCustomization.copyConfig(carId, tmpPaintCfg)
         if (asm == null) return
         tmpPaintCfg.stance.applyTo(asm)
+        val details = tmpPaintCfg.details
+        asm.applyDetails(details.rimColorIdx, details.caliperColorIdx, details.windowTintPct, texManager.whiteTexId)
         if (tmpPaintCfg.isStock) {
             asm.applyPaint(true, 1f, 1f, 1f, PaintFinish.METALLIC, texManager.whiteTexId)
         } else {
@@ -3075,7 +3077,8 @@ void main() {
                 paintIsStock = tmpPaintCfg.isStock,
                 paintFinishId = tmpPaintCfg.finish.id,
                 paintColorInt = tmpPaintCfg.toSrgbColorInt(),
-                stance = tmpPaintCfg.stance
+                stance = tmpPaintCfg.stance,
+                details = tmpPaintCfg.details
             )
             remotePoseCount = if (gameMode == GameMode.DRIVING) lan.sampleRemotePoses(remotePoses) else 0
             synchronized(remoteCopyLock) {
@@ -3405,6 +3408,8 @@ void main() {
                         whiteTexId = texManager.whiteTexId
                     )
                     rp.stance.applyTo(rAsm)
+                    val details = rp.details
+                    rAsm.applyDetails(details.rimColorIdx, details.caliperColorIdx, details.windowTintPct, texManager.whiteTexId)
                     rAsm.syncFromNetwork(
                         x = rp.x, y = rp.y, z = rp.z,
                         yawRad = rp.yaw, pitchRad = rp.pitch, rollRad = rp.roll,

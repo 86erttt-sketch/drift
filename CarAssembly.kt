@@ -77,9 +77,85 @@ class CarAssembly private constructor(
     val wheelRigs: Array<WheelRig>,
     val opaqueDrawList: List<DrawItem>,
     val transparentDrawList: List<DrawItem>,
-    private val ownedTexIds: IntArray
+    private val ownedTexIds: IntArray,
+    rimMaterial: MaterialRuntime,
+    caliperMaterial: MaterialRuntime,
+    cabinMaterial: MaterialRuntime
 ) {
     val wheelMounts: List<WheelMountSpec> = wheelRigs.map { it.mountSpec }
+
+    // Снимок только изменяемых полей. Карты нормалей и AO остаются заводскими.
+    private class DetailSlot(private val mat: MaterialRuntime) {
+        private val color = mat.baseColor.copyOf()
+        private val tex = mat.textureId
+        private val textured = mat.hasTexture
+        private val mr = mat.hasMetallicRoughnessTex
+        private val ccMap = mat.hasClearcoatRoughnessTex
+        private val metal = mat.metallic
+        private val rough = mat.roughness
+        private val coat = mat.clearcoat
+        private val coatRough = mat.clearcoatRoughness
+        private val opacity = mat.opacity
+
+        private fun restore() {
+            System.arraycopy(color, 0, mat.baseColor, 0, 3)
+            mat.textureId = tex
+            mat.hasTexture = textured
+            mat.hasMetallicRoughnessTex = mr
+            mat.hasClearcoatRoughnessTex = ccMap
+            mat.metallic = metal
+            mat.roughness = rough
+            mat.clearcoat = coat
+            mat.clearcoatRoughness = coatRough
+            mat.opacity = opacity
+        }
+
+        fun finish(index: Int, palette: Array<DetailFinish>, whiteTexId: Int) {
+            if (index <= 0 || index >= palette.size) {
+                restore()
+                return
+            }
+            val preset = palette[index]
+            mat.textureId = whiteTexId
+            mat.hasTexture = false
+            mat.hasMetallicRoughnessTex = false
+            mat.hasClearcoatRoughnessTex = false
+            mat.baseColor[0] = preset.red
+            mat.baseColor[1] = preset.green
+            mat.baseColor[2] = preset.blue
+            mat.metallic = preset.metal
+            mat.roughness = preset.rough
+            mat.clearcoat = preset.coat
+            mat.clearcoatRoughness = preset.coatRough
+        }
+
+        fun tint(percent: Int) {
+            if (percent !in 0..100) {
+                restore()
+                return
+            }
+            val t = percent * 0.01f
+            val light = (1f - t) * (1f - t)
+            mat.opacity = 0.22f + 0.72f * t
+            mat.baseColor[0] = 0.0007f + 0.043f * light
+            mat.baseColor[1] = 0.0010f + 0.062f * light
+            mat.baseColor[2] = 0.0016f + 0.090f * light
+            // Сохраняем исходную зеркальную плёнку и шероховатость стекла.
+        }
+    }
+
+    // В каждой модели все четыре колеса используют одну пару материалов.
+    private val rimSlot = DetailSlot(rimMaterial)
+    private val caliperSlot = DetailSlot(caliperMaterial)
+    private val glassSlot = DetailSlot(cabinMaterial)
+    private val rimFinishes = DetailPalette.rims
+    private val caliperFinishes = DetailPalette.calipers
+
+    fun applyDetails(rimColorIdx: Int, caliperColorIdx: Int, windowTintPct: Int, whiteTexId: Int) {
+        rimSlot.finish(rimColorIdx, rimFinishes, whiteTexId)
+        caliperSlot.finish(caliperColorIdx, caliperFinishes, whiteTexId)
+        glassSlot.tint(windowTintPct)
+    }
 
     private class PaintMaterialSlot(
         val mat: MaterialRuntime,
@@ -669,12 +745,15 @@ class CarAssembly private constructor(
                 }
             }
 
+            // Независимый материал дисков, без повторной загрузки текстур в VRAM.
+            val rimDef = model.materials.first { it.name.equals("material", ignoreCase = true) }
+            val rimMat = buildSkylineMaterial(rimDef, glTexIds, texManager.whiteTexId, paintMrTexId, paintNmTexId)
             val finalRigs = Array(4) { idx ->
                 val bucket = corners[idx]
                 if (bucket.tirePrims.isEmpty() || bucket.rimPrims.isEmpty()) {
                     throw IllegalStateException("Отсутствует меш шины или диска для колеса ${bucket.id} в skyline_r34.glb")
                 }
-                val rig = buildSkylineWheelRig(bucket, runtimeMats, fallbackMat, caliperMat)
+                val rig = buildSkylineWheelRig(bucket, runtimeMats, fallbackMat, caliperMat, rimMat)
                 rootNode.addChild(rig.mountNode)
                 rig
             }
@@ -687,6 +766,9 @@ class CarAssembly private constructor(
 
             return CarAssembly(
                 carId = CarId.SKYLINE_R34,
+                rimMaterial = rimMat,
+                caliperMaterial = caliperMat,
+                cabinMaterial = runtimeMats.first { it.name.equals("glass", true) },
                 rootNode = rootNode,
                 chassisGroup = chassisGroup,
                 headlightsGroup = headlightsGroup,
@@ -715,7 +797,8 @@ class CarAssembly private constructor(
             bucket: SkylineWheelCorner,
             runtimeMats: Array<MaterialRuntime>,
             fallbackMat: MaterialRuntime,
-            caliperMat: MaterialRuntime
+            caliperMat: MaterialRuntime,
+            rimMat: MaterialRuntime
         ): WheelRig {
             val unTiltDeg = -bucket.camberDeg
             val radPos = Math.toRadians(bucket.camberDeg.toDouble())
@@ -769,8 +852,7 @@ class CarAssembly private constructor(
 
             for (rp in bucket.rimPrims) {
                 val c = MeshGeometryUtils.bakeGroundRotZAndRecenter(rp, SKYLINE_GROUND_SHIFT_Y, unTiltDeg, hubUX, hubUY, hubUZ)
-                val mat = runtimeMats.getOrNull(c.materialIndex) ?: fallbackMat
-                spinNode.addPart(IndexedMesh(c.vertices, c.indices), mat)
+                spinNode.addPart(IndexedMesh(c.vertices, c.indices), rimMat)
             }
             for (tp in bucket.tirePrims) {
                 val c = MeshGeometryUtils.bakeGroundRotZAndRecenter(tp, SKYLINE_GROUND_SHIFT_Y, unTiltDeg, hubUX, hubUY, hubUZ)
@@ -1437,6 +1519,9 @@ class CarAssembly private constructor(
 
             return CarAssembly(
                 carId = CarId.TOYOTA_SUPRA,
+                rimMaterial = rimSpokeAlloyMat,
+                caliperMaterial = brakeCaliperRedMat,
+                cabinMaterial = supraCabinGlassMat,
                 rootNode = rootNode,
                 chassisGroup = chassisGroup,
                 headlightsGroup = headlightsGroup,
@@ -2293,6 +2378,9 @@ class CarAssembly private constructor(
 
             return CarAssembly(
                 carId = CarId.DODGE_CHALLENGER,
+                rimMaterial = runtimeMats.first { it.name.equals("rim_c1", true) },
+                caliperMaterial = runtimeMats.first { it.name.equals("phong4", true) },
+                cabinMaterial = runtimeMats.first { it.name.equals("windwos", true) },
                 rootNode = rootNode,
                 chassisGroup = chassisGroup,
                 headlightsGroup = headlightsGroup,

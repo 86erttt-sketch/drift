@@ -69,6 +69,63 @@ class CarStance {
     }
 }
 
+class CarDetails {
+    var rimColorIdx = 0
+        private set
+    var caliperColorIdx = 0
+        private set
+    var windowTintPct = STOCK_TINT
+        private set
+
+    fun set(rim: Int, caliper: Int, tint: Int) {
+        rimColorIdx = if (rim in 0..10) rim else 0
+        caliperColorIdx = if (caliper in 0..8) caliper else 0
+        windowTintPct = if (tint in 0..100 && tint % 5 == 0) tint else STOCK_TINT
+    }
+
+    fun copyFrom(other: CarDetails) {
+        set(other.rimColorIdx, other.caliperColorIdx, other.windowTintPct)
+    }
+
+    companion object {
+        const val STOCK_TINT = 255
+    }
+}
+
+// Цвет интерфейса и линейные компоненты PBR рассчитываются один раз.
+internal class DetailFinish(
+    val label: String, rgb: Int, val metal: Float = 0.18f,
+    val rough: Float = 0.20f, val coat: Float = 0.90f, val coatRough: Float = 0.055f
+) {
+    val swatch = rgb or Color.BLACK
+    val red = CarPaintConfig.srgbByteToLinear(rgb ushr 16)
+    val green = CarPaintConfig.srgbByteToLinear(rgb ushr 8)
+    val blue = CarPaintConfig.srgbByteToLinear(rgb)
+}
+
+internal object DetailPalette {
+    private val stock = DetailFinish("Сток", 0x526071)
+    val rims = arrayOf(
+        stock,
+        DetailFinish("Полированный хром", 0xEBF4FF, 0.99f, 0.065f, 0.40f, 0.035f),
+        DetailFinish("Серебро металлик", 0xBCC5CF, 0.88f, 0.23f, 0.38f),
+        DetailFinish("Титан / графит", 0x666E79, 0.86f, 0.27f, 0.32f),
+        DetailFinish("Чёрный глянец", 0x171A20, 0.28f, 0.14f, 0.96f),
+        DetailFinish("Чёрный мат", 0x27292D, 0.10f, 0.78f, 0.04f, 0.52f),
+        DetailFinish("Белый глянец", 0xFAFAF8, 0.10f, 0.17f, 0.95f),
+        DetailFinish("TE37 Bronze", 0xAD7444, 0.84f, 0.32f, 0.30f, 0.12f),
+        DetailFinish("BBS Gold", 0xF5BA43, 0.94f, 0.18f, 0.56f),
+        DetailFinish("Красный металлик", 0xE42A36, 0.68f, 0.21f, 0.80f),
+        DetailFinish("Синий металлик", 0x2662EF, 0.70f, 0.20f, 0.82f)
+    )
+    val calipers = arrayOf(
+        stock, DetailFinish("Brembo красный", 0xFF2025), DetailFinish("Ярко-жёлтый", 0xFFEA16),
+        DetailFinish("Оранжевый", 0xFF740D), DetailFinish("Кислотно-зелёный", 0xA1FF16),
+        DetailFinish("Синий", 0x186AFF), DetailFinish("Фиолетовый", 0xAD43FF),
+        DetailFinish("Белый", 0xFFFFFF), DetailFinish("Чёрный глянец", 0x191B20)
+    )
+}
+
 class CarPaintConfig(
     var isStock: Boolean = true,
     var hue: Float = 216f,
@@ -77,6 +134,7 @@ class CarPaintConfig(
     var finish: PaintFinish = PaintFinish.METALLIC
 ) {
     val stance = CarStance()
+    val details = CarDetails()
     private val tmpHsv = FloatArray(3)
 
     fun copyFrom(other: CarPaintConfig) {
@@ -86,6 +144,7 @@ class CarPaintConfig(
         value = other.value
         finish = other.finish
         stance.copyFrom(other.stance)
+        details.copyFrom(other.details)
     }
 
     fun toSrgbColorInt(): Int {
@@ -155,6 +214,11 @@ class CarCustomizationStore(context: Context) {
                 val def = defaultConfigFor(carId)
                 val p = carId.name.lowercase()
                 val cfg = configs[carId.index]
+                cfg.details.set(
+                    prefs.getInt("${p}_rim", 0),
+                    prefs.getInt("${p}_caliper", 0),
+                    prefs.getInt("${p}_tint", CarDetails.STOCK_TINT)
+                )
                 cfg.stance.set(
                     prefs.getInt("${p}_ride_mm", 0),
                     prefs.getInt("${p}_front_half_deg", 0),
@@ -177,6 +241,9 @@ class CarCustomizationStore(context: Context) {
             for (carId in CarId.values()) {
                 val p = carId.name.lowercase()
                 val cfg = configs[carId.index]
+                ed.putInt("${p}_rim", cfg.details.rimColorIdx)
+                ed.putInt("${p}_caliper", cfg.details.caliperColorIdx)
+                ed.putInt("${p}_tint", cfg.details.windowTintPct)
                 ed.putInt("${p}_ride_mm", cfg.stance.rideHeightMm)
                 ed.putInt("${p}_front_half_deg", cfg.stance.frontSteps)
                 ed.putInt("${p}_rear_half_deg", cfg.stance.rearSteps)
@@ -400,6 +467,12 @@ class CarPaintPanel(
     private var activeCarId: CarId = CarId.SKYLINE_R34
     private val editCfg = CarPaintConfig()
 
+    private val rimLabel = TextView(context)
+    private val caliperLabel = TextView(context)
+    private val tintLabel = TextView(context)
+    private val tintBar = SeekBar(context)
+    private val rimDots = Array(DetailPalette.rims.size) { TextView(context) }
+    private val caliperDots = Array(DetailPalette.calipers.size) { TextView(context) }
     private val stanceBars = Array(5) { SeekBar(context) }
     private val stanceLabels = Array(5) { TextView(context) }
     private val previewSwatch: View
@@ -447,21 +520,24 @@ class CarPaintPanel(
         val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val stancePage = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val tabs = LinearLayout(context).apply { setPadding(0, 0, 0, dp(6)) }
-        fun tab(label: String, page: View, other: View): TextView {
-            return makeActionBtn(label, 0x92334758.toInt(), 0x98131c26.toInt(), 0x99bcdbef.toInt(), 1f) {
-                page.visibility = View.VISIBLE
-                other.visibility = View.GONE
-                tabs.getChildAt(0).alpha = if (page === content) 1f else 0.55f
-                tabs.getChildAt(1).alpha = if (page === stancePage) 1f else 0.55f
+        val detailsPage = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val pages = arrayOf(content, stancePage, detailsPage)
+        val titles = arrayOf("ЦВЕТ", "СТЕНС", "ДЕТАЛИ")
+        column.addView(tabs)
+        for (i in pages.indices) {
+            val button = makeActionBtn(titles[i], 0x92334758.toInt(), 0x98131c26.toInt(), 0x99bcdbef.toInt(), 1f) {
+                for (j in pages.indices) {
+                    pages[j].visibility = if (j == i) View.VISIBLE else View.GONE
+                    tabs.getChildAt(j).alpha = if (j == i) 1f else 0.55f
+                }
                 scrollTo(0, 0)
             }
+            button.alpha = if (i == 0) 1f else 0.55f
+            tabs.addView(button)
+            pages[i].visibility = if (i == 0) View.VISIBLE else View.GONE
+            column.addView(pages[i])
         }
-        tabs.addView(tab("ЦВЕТ", content, stancePage))
-        tabs.addView(tab("СТЕНС", stancePage, content).apply { alpha = 0.55f })
-        stancePage.visibility = View.GONE
-        column.addView(tabs)
-        column.addView(content)
-        column.addView(stancePage)
+        buildDetailsPage(detailsPage)
         val names = arrayOf("Посадка", "Развал П", "Развал З", "Вылет П", "Вылет З")
         val tint = ColorStateList.valueOf(Color.rgb(171, 222, 252))
         for (i in names.indices) {
@@ -623,7 +699,11 @@ class CarPaintPanel(
             strokeCol = Color.argb(118, 212, 218, 230),
             weight = 0.9f
         ) {
-            if (stancePage.visibility == View.VISIBLE) {
+            if (detailsPage.visibility == View.VISIBLE) {
+                editCfg.details.set(0, 0, CarDetails.STOCK_TINT)
+                syncDetails()
+                onLiveChange(activeCarId, editCfg)
+            } else if (stancePage.visibility == View.VISIBLE) {
                 editCfg.stance.set(0, 0, 0, 0, 0)
                 syncStance()
                 onLiveChange(activeCarId, editCfg)
@@ -681,7 +761,115 @@ class CarPaintPanel(
         editCfg.copyFrom(currentCfg)
         scrollTo(0, 0)
         syncStance()
+        syncDetails()
         syncControlsFromCfg()
+    }
+
+    private fun buildDetailsPage(page: LinearLayout) {
+        val accent = Color.rgb(171, 222, 252)
+        fun heading(title: String, value: TextView) {
+            val row = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(3), dp(4), dp(3), dp(3))
+            }
+            row.addView(TextView(context).apply {
+                text = title
+                textSize = 11f
+                typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                setTextColor(Color.WHITE)
+            })
+            value.setTextColor(accent)
+            value.textSize = 11.5f
+            value.gravity = Gravity.END
+            value.typeface = Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+            row.addView(value, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            page.addView(row)
+        }
+        fun grid(dots: Array<TextView>, palette: Array<DetailFinish>, rims: Boolean) {
+            val cols = (dots.size + 1) / 2
+            for (r in 0..1) {
+                val row = LinearLayout(context).apply { gravity = Gravity.CENTER }
+                for (i in r * cols until min(dots.size, (r + 1) * cols)) {
+                    val dot = dots[i]
+                    dot.contentDescription = palette[i].label
+                    dot.gravity = Gravity.CENTER
+                    dot.setTextColor(Color.WHITE)
+                    dot.textSize = 13f
+                    if (i == 0) dot.text = "↺"
+                    dot.background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(palette[i].swatch)
+                    }
+                    val cell = android.widget.FrameLayout(context)
+                    cell.addView(dot, android.widget.FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+                    cell.contentDescription = palette[i].label
+                    cell.setOnClickListener {
+                        val d = editCfg.details
+                        if (rims) d.set(i, d.caliperColorIdx, d.windowTintPct)
+                        else d.set(d.rimColorIdx, i, d.windowTintPct)
+                        syncDetails()
+                        onLiveChange(activeCarId, editCfg)
+                    }
+                    row.addView(cell, LinearLayout.LayoutParams(dp(36), dp(34)))
+                }
+                page.addView(row)
+            }
+        }
+        heading("ДИСКИ", rimLabel)
+        grid(rimDots, DetailPalette.rims, true)
+        heading("СУППОРТЫ", caliperLabel)
+        grid(caliperDots, DetailPalette.calipers, false)
+        heading("ТОНИРОВКА", tintLabel)
+        tintBar.max = 20
+        tintBar.contentDescription = "Тонировка"
+        tintBar.progressTintList = ColorStateList.valueOf(accent)
+        tintBar.thumbTintList = tintBar.progressTintList
+        tintBar.setOnTouchListener { v, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) v.parent?.requestDisallowInterceptTouchEvent(true)
+            false
+        }
+        tintBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onStartTrackingTouch(bar: SeekBar) {}
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                if (editCfg.details.windowTintPct == CarDetails.STOCK_TINT) changeTint(bar.progress)
+            }
+            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                if (fromUser) changeTint(progress)
+            }
+        })
+        page.addView(tintBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)))
+    }
+
+    private fun changeTint(progress: Int) {
+        val d = editCfg.details
+        d.set(d.rimColorIdx, d.caliperColorIdx, progress * 5)
+        tintLabel.text = "${d.windowTintPct}%"
+        onLiveChange(activeCarId, editCfg)
+    }
+
+    private fun syncDetails() {
+        val d = editCfg.details
+        fun highlight(dots: Array<TextView>, index: Int) {
+            for (i in dots.indices) {
+                val active = i == index
+                dots[i].isSelected = active
+                if (i != 0) {
+                    val swatch = if (dots === rimDots) DetailPalette.rims[i] else DetailPalette.calipers[i]
+                    dots[i].setTextColor(if (swatch.green > 0.4f) Color.BLACK else Color.WHITE)
+                    dots[i].text = if (active) "✓" else ""
+                }
+                (dots[i].background as GradientDrawable).setStroke(
+                    dp(if (active) 3 else 1), if (active) Color.WHITE else 0x777C8D9D
+                )
+            }
+        }
+        highlight(rimDots, d.rimColorIdx)
+        highlight(caliperDots, d.caliperColorIdx)
+        rimLabel.text = DetailPalette.rims[d.rimColorIdx].label
+        caliperLabel.text = DetailPalette.calipers[d.caliperColorIdx].label
+        val stock = d.windowTintPct == CarDetails.STOCK_TINT
+        tintBar.progress = if (stock) 12 else d.windowTintPct / 5
+        tintLabel.text = if (stock) "Сток" else "${d.windowTintPct}%"
     }
 
     private fun syncStance() {

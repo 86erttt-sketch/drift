@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 73
-        versionName = "2.35-car-stance-tuning"
+        versionCode = 74
+        versionName = "2.36-wheels-tint-tuning"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
