@@ -14,6 +14,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
+import android.content.res.ColorStateList
 import android.widget.TextView
 import java.util.Locale
 import kotlin.math.max
@@ -32,6 +34,41 @@ enum class PaintFinish(val id: Int, val label: String) {
     }
 }
 
+// Целые шаги совпадают с дискретностью ползунков и форматом LAN.
+class CarStance {
+    var rideHeightMm = 0
+        private set
+    var frontSteps = 0
+        private set
+    var rearSteps = 0
+        private set
+    var frontOffsetMm = 0
+        private set
+    var rearOffsetMm = 0
+        private set
+    val frontCamberDeg get() = frontSteps * -0.5f
+    val rearCamberDeg get() = rearSteps * -0.5f
+    val rideHeightM get() = rideHeightMm * 0.001f
+    val frontOffsetM get() = frontOffsetMm * 0.001f
+    val rearOffsetM get() = rearOffsetMm * 0.001f
+
+    fun set(ride: Int, front: Int, rear: Int, frontMm: Int, rearMm: Int) {
+        rideHeightMm = ride.coerceIn(-55, 35)
+        frontSteps = front.coerceIn(0, 24)
+        rearSteps = rear.coerceIn(0, 24)
+        frontOffsetMm = frontMm.coerceIn(-15, 35)
+        rearOffsetMm = rearMm.coerceIn(-15, 35)
+    }
+
+    fun copyFrom(src: CarStance) {
+        set(src.rideHeightMm, src.frontSteps, src.rearSteps, src.frontOffsetMm, src.rearOffsetMm)
+    }
+
+    fun applyTo(assembly: CarAssembly) {
+        assembly.applyStance(rideHeightM, frontCamberDeg, rearCamberDeg, frontOffsetM, rearOffsetM)
+    }
+}
+
 class CarPaintConfig(
     var isStock: Boolean = true,
     var hue: Float = 216f,
@@ -39,6 +76,7 @@ class CarPaintConfig(
     var value: Float = 0.84f,
     var finish: PaintFinish = PaintFinish.METALLIC
 ) {
+    val stance = CarStance()
     private val tmpHsv = FloatArray(3)
 
     fun copyFrom(other: CarPaintConfig) {
@@ -47,6 +85,7 @@ class CarPaintConfig(
         sat = other.sat
         value = other.value
         finish = other.finish
+        stance.copyFrom(other.stance)
     }
 
     fun toSrgbColorInt(): Int {
@@ -116,6 +155,13 @@ class CarCustomizationStore(context: Context) {
                 val def = defaultConfigFor(carId)
                 val p = carId.name.lowercase()
                 val cfg = configs[carId.index]
+                cfg.stance.set(
+                    prefs.getInt("${p}_ride_mm", 0),
+                    prefs.getInt("${p}_front_half_deg", 0),
+                    prefs.getInt("${p}_rear_half_deg", 0),
+                    prefs.getInt("${p}_front_mm", 0),
+                    prefs.getInt("${p}_rear_mm", 0)
+                )
                 cfg.isStock = prefs.getBoolean("${p}_stock", true)
                 cfg.hue = prefs.getFloat("${p}_h", def.hue).coerceIn(0f, 360f)
                 cfg.sat = prefs.getFloat("${p}_s", def.sat).coerceIn(0f, 1f)
@@ -131,6 +177,11 @@ class CarCustomizationStore(context: Context) {
             for (carId in CarId.values()) {
                 val p = carId.name.lowercase()
                 val cfg = configs[carId.index]
+                ed.putInt("${p}_ride_mm", cfg.stance.rideHeightMm)
+                ed.putInt("${p}_front_half_deg", cfg.stance.frontSteps)
+                ed.putInt("${p}_rear_half_deg", cfg.stance.rearSteps)
+                ed.putInt("${p}_front_mm", cfg.stance.frontOffsetMm)
+                ed.putInt("${p}_rear_mm", cfg.stance.rearOffsetMm)
                 ed.putBoolean("${p}_stock", cfg.isStock)
                 ed.putFloat("${p}_h", cfg.hue)
                 ed.putFloat("${p}_s", cfg.sat)
@@ -349,6 +400,8 @@ class CarPaintPanel(
     private var activeCarId: CarId = CarId.SKYLINE_R34
     private val editCfg = CarPaintConfig()
 
+    private val stanceBars = Array(5) { SeekBar(context) }
+    private val stanceLabels = Array(5) { TextView(context) }
     private val previewSwatch: View
     private val hexLabel: TextView
     private val satValView: SatValSquareView
@@ -385,10 +438,69 @@ class CarPaintPanel(
         }
         background = bg
 
-        val content = LinearLayout(context).apply {
+        val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(9), dp(10), dp(9))
             isClickable = true
+        }
+
+        val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val stancePage = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val tabs = LinearLayout(context).apply { setPadding(0, 0, 0, dp(6)) }
+        fun tab(label: String, page: View, other: View): TextView {
+            return makeActionBtn(label, 0x92334758.toInt(), 0x98131c26.toInt(), 0x99bcdbef.toInt(), 1f) {
+                page.visibility = View.VISIBLE
+                other.visibility = View.GONE
+                tabs.getChildAt(0).alpha = if (page === content) 1f else 0.55f
+                tabs.getChildAt(1).alpha = if (page === stancePage) 1f else 0.55f
+                scrollTo(0, 0)
+            }
+        }
+        tabs.addView(tab("ЦВЕТ", content, stancePage))
+        tabs.addView(tab("СТЕНС", stancePage, content).apply { alpha = 0.55f })
+        stancePage.visibility = View.GONE
+        column.addView(tabs)
+        column.addView(content)
+        column.addView(stancePage)
+        val names = arrayOf("Посадка", "Развал П", "Развал З", "Вылет П", "Вылет З")
+        val tint = ColorStateList.valueOf(Color.rgb(171, 222, 252))
+        for (i in names.indices) {
+            val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            row.addView(TextView(context).apply {
+                text = names[i]
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(stanceLabels[i].apply {
+                textSize = 12f
+                typeface = Typeface.MONOSPACE
+                setTextColor(tint)
+            })
+            stancePage.addView(row)
+            val bar = stanceBars[i]
+            bar.max = when (i) { 0 -> 90; 1, 2 -> 24; else -> 50 }
+            bar.contentDescription = names[i]
+            bar.progressTintList = tint
+            bar.thumbTintList = tint
+            bar.setOnTouchListener { view, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                false
+            }
+            bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    editCfg.stance.set(stanceBars[0].progress - 55, stanceBars[1].progress,
+                        stanceBars[2].progress, stanceBars[3].progress - 15, stanceBars[4].progress - 15)
+                    updateStanceLabel(i)
+                    onLiveChange(activeCarId, editCfg)
+                }
+                override fun onStartTrackingTouch(bar: SeekBar) {}
+                override fun onStopTrackingTouch(bar: SeekBar) {}
+            })
+            stancePage.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(29)))
         }
 
         // 1. Заголовок + живой индикатор цвета и HEX
@@ -511,8 +623,14 @@ class CarPaintPanel(
             strokeCol = Color.argb(118, 212, 218, 230),
             weight = 0.9f
         ) {
-            editCfg.isStock = true
-            notifyLive()
+            if (stancePage.visibility == View.VISIBLE) {
+                editCfg.stance.set(0, 0, 0, 0, 0)
+                syncStance()
+                onLiveChange(activeCarId, editCfg)
+            } else {
+                editCfg.isStock = true
+                notifyLive()
+            }
         }
         val doneBtn = makeActionBtn(
             label = "ГОТОВО",
@@ -525,9 +643,8 @@ class CarPaintPanel(
         }
         bottomRow.addView(stockBtn)
         bottomRow.addView(doneBtn)
-        content.addView(bottomRow)
-
-        addView(content)
+        column.addView(bottomRow)
+        addView(column)
     }
 
     private fun makeActionBtn(
@@ -562,7 +679,29 @@ class CarPaintPanel(
     fun bindCar(carId: CarId, currentCfg: CarPaintConfig) {
         activeCarId = carId
         editCfg.copyFrom(currentCfg)
+        scrollTo(0, 0)
+        syncStance()
         syncControlsFromCfg()
+    }
+
+    private fun syncStance() {
+        val st = editCfg.stance
+        stanceBars[0].progress = st.rideHeightMm + 55
+        stanceBars[1].progress = st.frontSteps
+        stanceBars[2].progress = st.rearSteps
+        stanceBars[3].progress = st.frontOffsetMm + 15
+        stanceBars[4].progress = st.rearOffsetMm + 15
+        for (i in stanceBars.indices) updateStanceLabel(i)
+    }
+
+    private fun updateStanceLabel(i: Int) {
+        val value = stanceBars[i].progress
+        stanceLabels[i].text = if (i == 1 || i == 2) {
+            if (value == 0) "0.0°" else "-${value * 0.5f}°"
+        } else {
+            val mm = value - (if (i == 0) 55 else 15)
+            if (mm > 0) "+$mm мм" else "$mm мм"
+        }
     }
 
     private fun syncControlsFromCfg() {

@@ -28,6 +28,13 @@ enum class GameMode {
 class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private val track = Track()
     private val car = Car(track)
+    private val localRoadHeight: (Float, Float) -> Float = { x, z ->
+        track.surfaceHeightNear(x, z, car.nearestIdx)
+    }
+    private var remoteRoadIndex = 0
+    private val remoteRoadHeight: (Float, Float) -> Float = { x, z ->
+        track.surfaceHeightNear(x, z, remoteRoadIndex)
+    }
     private val sound = SoundEngine()
     private val texManager = TextureManager()
     val orbitalCamera = OrbitalCamera()
@@ -41,7 +48,7 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private val tougeForest = TougeForestRenderer()
     val lan = LocalMultiplayer(context)
     val carCustomization = CarCustomizationStore(context)
-    @Volatile private var paintDirty: Boolean = true
+    @Volatile private var tuningDirty: Boolean = true
     private val tmpPaintCfg = CarPaintConfig()
     private val tmpPaintLin = FloatArray(3)
 
@@ -345,13 +352,14 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
         lan.joinRoom(code, hostIpOptional)
     }
 
-    fun notifyCarPaintChanged() {
-        paintDirty = true
+    fun notifyCarTuningChanged() {
+        tuningDirty = true
     }
 
-    private fun applyActivePaintTo(asm: CarAssembly?, carId: CarId) {
-        if (asm == null) return
+    private fun applyActiveTuningTo(asm: CarAssembly?, carId: CarId) {
         carCustomization.copyConfig(carId, tmpPaintCfg)
+        if (asm == null) return
+        tmpPaintCfg.stance.applyTo(asm)
         if (tmpPaintCfg.isStock) {
             asm.applyPaint(true, 1f, 1f, 1f, PaintFinish.METALLIC, texManager.whiteTexId)
         } else {
@@ -442,8 +450,8 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
         driftEffects.reset()
         sparksEffect.reset()
         exhaustFlame.reset()
-        applyActivePaintTo(carAssembly, spec.id)
-        paintDirty = false
+        tuningDirty = false
+        applyActiveTuningTo(carAssembly, spec.id)
         carAssembly?.syncFromPhysics(car.physics, braking = false, reversing = false, headlightsOn = true, dt = 0.016f)
     }
 
@@ -2472,14 +2480,14 @@ void main() {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ct.roadPbrRough)
 
         val spc = selectedCar
-        val headY = spc.headlightY + car.y
+        val headY = spc.headlightY + car.y + tmpPaintCfg.stance.rideHeightM
         val beamPitchY = (-0.018f - sin(car.physics.pitch)).coerceIn(-0.18f, 0.14f)
         GLES30.glUniform3f(wHeadL, car.x + fx * spc.headlightZ + lx * spc.headlightHalfX, headY, car.z + fz * spc.headlightZ + lz * spc.headlightHalfX)
         GLES30.glUniform3f(wHeadR, car.x + fx * spc.headlightZ - lx * spc.headlightHalfX, headY, car.z + fz * spc.headlightZ - lz * spc.headlightHalfX)
         GLES30.glUniform3f(wHeadDir, fx, beamPitchY, fz)
         GLES30.glUniform3f(wHeadLeft, lx, 0f, lz)
 
-        GLES30.glUniform3f(wTailPos, car.x + fx * spc.taillightZ, spc.taillightY + car.y, car.z + fz * spc.taillightZ)
+        GLES30.glUniform3f(wTailPos, car.x + fx * spc.taillightZ, spc.taillightY + car.y + tmpPaintCfg.stance.rideHeightM, car.z + fz * spc.taillightZ)
         GLES30.glUniform1f(wBrake, if (car.isBraking) 1f else 0f)
         GLES30.glUniform1f(wReverse, if (car.isReversing) 1f else 0f)
         GLES30.glUniform3f(wFlamePos, exhaustFlame.worldTipX, exhaustFlame.worldTipY, exhaustFlame.worldTipZ)
@@ -2991,9 +2999,11 @@ void main() {
             orbitalCamera.resetToDriving(car.h)
         }
 
-        if (paintDirty) {
-            paintDirty = false
-            applyActivePaintTo(carAssembly, selectedCar.id)
+        if (tuningDirty) {
+            tuningDirty = false
+            applyActiveTuningTo(carAssembly, selectedCar.id)
+            shadowCacheDirty = true
+            lightsCacheDirty = true
         }
 
         if (gameMode == GameMode.GARAGE) {
@@ -3040,7 +3050,7 @@ void main() {
                 carId = selectedCar.id
             )
 
-            driftEffects.update(dt, car.physics, quality) { wx, wz -> track.surfaceHeightNear(wx, wz, car.nearestIdx) }
+            driftEffects.update(dt, car.physics, quality, localRoadHeight)
             sparksEffect.update(dt, car.physics)
         }
 
@@ -3062,9 +3072,10 @@ void main() {
                 smokeIntensity = if (gameMode == GameMode.DRIVING) driftEffects.localSmokeIntensity else 0f,
                 flameIntensity = if (gameMode == GameMode.DRIVING) exhaustFlame.flameIntensity else 0f,
                 flameLength = exhaustFlame.currentFlameLength,
-                paintIsStock = run { carCustomization.copyConfig(selectedCar.id, tmpPaintCfg); tmpPaintCfg.isStock },
+                paintIsStock = tmpPaintCfg.isStock,
                 paintFinishId = tmpPaintCfg.finish.id,
-                paintColorInt = tmpPaintCfg.toSrgbColorInt()
+                paintColorInt = tmpPaintCfg.toSrgbColorInt(),
+                stance = tmpPaintCfg.stance
             )
             remotePoseCount = if (gameMode == GameMode.DRIVING) lan.sampleRemotePoses(remotePoses) else 0
             synchronized(remoteCopyLock) {
@@ -3091,6 +3102,7 @@ void main() {
                         CarId.TOYOTA_SUPRA -> -1.28f
                         else -> -1.34f
                     }
+                    remoteRoadIndex = if (track.hasElevation) track.nearest(rp.x, rp.z) else 0
                     driftEffects.emitRemoteDrift(
                         dt = dt,
                         slot = rp.slot,
@@ -3104,7 +3116,7 @@ void main() {
                         smokeIntensity = rp.smokeIntensity,
                         braking = rp.braking,
                         quality = quality,
-                        surfaceHeightAt = { wx, wz -> track.surfaceHeight(wx, wz) }
+                        surfaceHeightAt = remoteRoadHeight
                     )
                 }
             }
@@ -3199,12 +3211,12 @@ void main() {
                 val mFx = sin(car.h); val mFz = cos(car.h)
                 val mLx = mFz; val mLz = -mFx
                 val mSpc = selectedCar
-                val mHeadY = mSpc.headlightY + car.y
+                val mHeadY = mSpc.headlightY + car.y + tmpPaintCfg.stance.rideHeightM
                 GLES30.glUniform3f(mHeadL, car.x + mFx * mSpc.headlightZ + mLx * mSpc.headlightHalfX, mHeadY, car.z + mFz * mSpc.headlightZ + mLz * mSpc.headlightHalfX)
                 GLES30.glUniform3f(mHeadR, car.x + mFx * mSpc.headlightZ - mLx * mSpc.headlightHalfX, mHeadY, car.z + mFz * mSpc.headlightZ - mLz * mSpc.headlightHalfX)
                 GLES30.glUniform3f(mHeadDir, mFx, 0f, mFz)
                 GLES30.glUniform3f(mHeadLeft, mLx, 0f, mLz)
-                GLES30.glUniform3f(mTailPos, car.x + mFx * mSpc.taillightZ, mSpc.taillightY + car.y, car.z + mFz * mSpc.taillightZ)
+                GLES30.glUniform3f(mTailPos, car.x + mFx * mSpc.taillightZ, mSpc.taillightY + car.y + tmpPaintCfg.stance.rideHeightM, car.z + mFz * mSpc.taillightZ)
                 GLES30.glUniform1f(mBrake, if (car.isBraking) 1f else 0f)
                 GLES30.glUniform3f(mFlamePos, exhaustFlame.worldTipX, exhaustFlame.worldTipY, exhaustFlame.worldTipZ)
                 GLES30.glUniform1f(mFlameInt, exhaustFlame.flameIntensity)
@@ -3265,7 +3277,7 @@ void main() {
                 val fFx = sin(car.h); val fFz = cos(car.h)
                 val fLx = fFz; val fLz = -fFx
                 val fSpc = selectedCar
-                val fHeadY = fSpc.headlightY + car.y
+                val fHeadY = fSpc.headlightY + car.y + tmpPaintCfg.stance.rideHeightM
                 val fBeamPitchY = (-0.018f - sin(car.physics.pitch)).coerceIn(-0.18f, 0.14f)
                 tougeForest.prepareVisible(ex, ey, ez, frustum, quality)
                 tougeForest.draw(
@@ -3302,15 +3314,15 @@ void main() {
                 shadowTexId = ct.carShadowTex,
                 hdrOutput = sceneHdr,
                 drawSkids = quality.skidMarks,
-                carY = car.y,
-                wheelFrontX = kotlin.math.abs(wFl.mountX),
+                carY = car.y + tmpPaintCfg.stance.rideHeightM,
+                wheelFrontX = kotlin.math.abs(wFl.mountX) + tmpPaintCfg.stance.frontOffsetM,
                 wheelFrontZ = wFl.mountZ,
-                wheelRearX = kotlin.math.abs(wRl.mountX),
+                wheelRearX = kotlin.math.abs(wRl.mountX) + tmpPaintCfg.stance.rearOffsetM,
                 wheelRearZ = wRl.mountZ,
                 bodyScaleX = shScaleX,
                 bodyScaleZ = shScaleZ,
                 carGroundY = car.groundY,
-                surfaceHeightAt = { wx, wz -> track.surfaceHeightNear(wx, wz, car.nearestIdx) }
+                surfaceHeightAt = localRoadHeight
             )
 
             // Лёгкие контактные тени под машинами соперников в LAN
@@ -3321,17 +3333,19 @@ void main() {
                     val rdx = rp.x - ex; val rdz = rp.z - ez
                     if (rdx * rdx + rdz * rdz > 220f * 220f) continue
                     if (!frustum.isSphereVisible(rp.x, rp.y + 0.8f, rp.z, 3.5f)) continue
-                    val rGroundY = track.surfaceHeight(rp.x, rp.z)
+                    remoteRoadIndex = if (track.hasElevation) track.nearest(rp.x, rp.z) else 0
+                    val rGroundY = track.surfaceHeightNear(rp.x, rp.z, remoteRoadIndex)
                     val rScX = if (rp.carId == CarId.DODGE_CHALLENGER) 1.14f else 1.0f
                     val rScZ = if (rp.carId == CarId.DODGE_CHALLENGER) 1.12f else 1.0f
                     driftEffects.drawContactShadowOnly(
                         vp = vp,
                         carX = rp.x, carZ = rp.z, carYaw = rp.yaw,
                         shadowTexId = ct.carShadowTex,
-                        carY = rp.y,
+                        carY = rp.y + rp.stance.rideHeightM,
                         carGroundY = rGroundY,
                         bodyScaleX = rScX,
-                        bodyScaleZ = rScZ
+                        bodyScaleZ = rScZ,
+                        surfaceHeightAt = remoteRoadHeight
                     )
                 }
             }
@@ -3360,7 +3374,7 @@ void main() {
             }
 
             if (assembly != null) {
-                System.arraycopy(assembly.rootNode.worldMatrix, 0, localRootMatrixCopy, 0, 16)
+                System.arraycopy(assembly.chassisGroup.worldMatrix, 0, localRootMatrixCopy, 0, 16)
                 GLES30.glUniform1f(mReceiveHeadlight, 0f)
                 if (!isFpvFrame) {
                     drawModelList(assembly.opaqueDrawList, transparentPass = false, camX = ex, camY = ey, camZ = ez, isLocalCar = true)
@@ -3390,13 +3404,14 @@ void main() {
                         finish = rp.paintFinish,
                         whiteTexId = texManager.whiteTexId
                     )
+                    rp.stance.applyTo(rAsm)
                     rAsm.syncFromNetwork(
                         x = rp.x, y = rp.y, z = rp.z,
                         yawRad = rp.yaw, pitchRad = rp.pitch, rollRad = rp.roll,
                         steerRad = rp.steerRad, wheelSpinRad = rp.wheelSpinRad,
                         braking = rp.braking, reversing = rp.reversing, headlightsOn = rp.headlightsOn
                     )
-                    System.arraycopy(rAsm.rootNode.worldMatrix, 0, remoteRootMatrices[ri], 0, 16)
+                    System.arraycopy(rAsm.chassisGroup.worldMatrix, 0, remoteRootMatrices[ri], 0, 16)
                     remoteRendered[ri] = true
 
                     val rGroundY = if (track.hasElevation) track.surfaceHeight(rp.x, rp.z) else 0f
@@ -3407,7 +3422,7 @@ void main() {
                     drawModelList(rAsm.transparentDrawList, transparentPass = true, camX = ex, camY = ey, camZ = ez, isLocalCar = false)
                 }
                 if (sharedLocalTouched && assembly != null) {
-                    applyActivePaintTo(assembly, selectedCar.id)
+                    applyActiveTuningTo(assembly, selectedCar.id)
                     assembly.syncFromPhysics(car.physics, car.isBraking, car.isReversing, headlightsOn = true, dt = 0f)
                 }
             }
@@ -3444,7 +3459,7 @@ void main() {
             val cLx = cFz; val cLz = -cFx
             val sSpc = selectedCar
             val tailBaseX = car.x + cFx * sSpc.taillightZ
-            val tailBaseY = sSpc.taillightY + car.y
+            val tailBaseY = sSpc.taillightY + car.y + tmpPaintCfg.stance.rideHeightM
             val tailBaseZ = car.z + cFz * sSpc.taillightZ
             driftEffects.drawSmoke(
                 vp = vp,

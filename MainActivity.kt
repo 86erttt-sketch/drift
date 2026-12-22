@@ -603,12 +603,12 @@ class MainActivity : Activity() {
             ).apply { setMargins(0, dp(10), dp(12), 0) }
         )
 
-        // Боковая панель покраски кузова в 3D-гараже (слева машина остаётся свободной для обзора 360°!)
+        // Вкладки цвета и стенса в 3D-гараже (слева машина остаётся свободной для обзора 360°!)
         carPaintPanel = CarPaintPanel(
             context = this,
             onLiveChange = { cId, cfg ->
                 renderer.carCustomization.updateConfig(cId, cfg)
-                renderer.notifyCarPaintChanged()
+                renderer.notifyCarTuningChanged()
                 syncGaragePaintAccent(cId, cfg)
             },
             onDone = {
@@ -617,7 +617,7 @@ class MainActivity : Activity() {
         )
         touchRoot.addView(
             carPaintPanel,
-            FrameLayout.LayoutParams(dp(226), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.END).apply {
+            FrameLayout.LayoutParams(dp(232), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.END).apply {
                 setMargins(0, dp(10), dp(12), dp(10))
             }
         )

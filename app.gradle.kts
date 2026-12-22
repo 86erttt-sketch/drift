@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 72
-        versionName = "2.34.1-textskew-fix"
+        versionCode = 73
+        versionName = "2.35-car-stance-tuning"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

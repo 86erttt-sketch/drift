@@ -12,6 +12,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.roundToInt
 
 class WheelRig(
     val id: WheelId,
@@ -22,7 +23,41 @@ class WheelRig(
     val spinNode: SceneNode,
     val rotorNode: SceneNode,
     val staticCamberDeg: Float
-)
+) {
+    private val side = if (mountSpec.mountX > 0f) 1f else -1f
+    private val support = FloatArray(25)
+    var camberDeg = staticCamberDeg
+        private set
+
+    // При загрузке измеряем огибающую вращения шины вокруг X для каждого шага.
+    // Высота опоры не зависит от текущей фазы вращения колеса.
+    fun includeTire(vertices: FloatArray) {
+        val radii = FloatArray(vertices.size / 8)
+        for (i in radii.indices) {
+            val y = vertices[i * 8 + 1]
+            val z = vertices[i * 8 + 2]
+            radii[i] = sqrt(y * y + z * z)
+        }
+        for (step in support.indices) {
+            val rad = Math.toRadians((staticCamberDeg + side * step * 0.5f).toDouble())
+            val c = cos(rad).toFloat()
+            val s = sin(rad).toFloat()
+            var depth = support[step]
+            for (i in radii.indices) {
+                depth = max(depth, radii[i] * c - vertices[i * 8] * s)
+            }
+            support[step] = depth
+        }
+    }
+
+    fun tune(extraDeg: Float, offsetM: Float) {
+        val step = (-2f * extraDeg).roundToInt().coerceIn(0, 24)
+        // Rz поворачивает верх (+Y) в сторону -X при положительном угле.
+        camberDeg = staticCamberDeg + side * step * 0.5f
+        val lift = support[step] - support[0]
+        mountNode.setPosition(mountSpec.mountX + side * offsetM, mountSpec.mountY + lift, mountSpec.mountZ)
+    }
+}
 
 /**
  * Иерархическая 3D-сборка автомобилей Shutoku Drift (ровно 2 оригинальные модели):
@@ -194,6 +229,26 @@ class CarAssembly private constructor(
         !isHiddenInternal
     }.ifEmpty { opaqueDrawList }
 
+    fun applyStance(
+        rideHeightM: Float, frontCamberExtraDeg: Float, rearCamberExtraDeg: Float,
+        frontOffsetM: Float, rearOffsetM: Float
+    ) {
+        // Сдвигаем все неколёсные группы в локальной системе кузова.
+        // Корень остаётся в физической позе даже при pitch/roll на перевале.
+        chassisGroup.setPosition(0f, rideHeightM, 0f)
+        headlightsGroup.setPosition(0f, rideHeightM, 0f)
+        taillightsGroup.setPosition(0f, rideHeightM, 0f)
+        brakeLightsGroup.setPosition(0f, rideHeightM, 0f)
+        reverseLightsGroup.setPosition(0f, rideHeightM, 0f)
+        for (rig in wheelRigs) {
+            if (rig.id == WheelId.FL || rig.id == WheelId.FR) {
+                rig.tune(frontCamberExtraDeg, frontOffsetM)
+            } else {
+                rig.tune(rearCamberExtraDeg, rearOffsetM)
+            }
+        }
+    }
+
     fun syncFromPhysics(
         vehicle: VehiclePhysics,
         braking: Boolean,
@@ -215,7 +270,7 @@ class CarAssembly private constructor(
             val spinDeg = Math.toDegrees(ws.spinAngle.toDouble()).toFloat()
 
             rig.knuckleNode.setPosition(0f, ws.suspensionOffsetY, 0f)
-            rig.knuckleNode.setRotationDeg(0f, steerDeg, rig.staticCamberDeg)
+            rig.knuckleNode.setRotationDeg(0f, steerDeg, rig.camberDeg)
             rig.spinNode.setRotationDeg(spinDeg, 0f, 0f)
         }
 
@@ -249,7 +304,7 @@ class CarAssembly private constructor(
             val rig = wheelRigs[i]
             val isFront = (rig.id == WheelId.FL || rig.id == WheelId.FR)
             rig.knuckleNode.setPosition(0f, 0f, 0f)
-            rig.knuckleNode.setRotationDeg(0f, if (isFront) steerDeg else 0f, rig.staticCamberDeg)
+            rig.knuckleNode.setRotationDeg(0f, if (isFront) steerDeg else 0f, rig.camberDeg)
             rig.spinNode.setRotationDeg(spinDeg, 0f, 0f)
         }
         applyLightEmissives(
@@ -710,6 +765,7 @@ class CarAssembly private constructor(
             val caliperNode = knuckleNode.addChild(SceneNode("caliper_${bucket.id.name}"))
             val spinNode = knuckleNode.addChild(SceneNode("wheelSpin_${bucket.id.name}"))
             val rotorNode = spinNode.addChild(SceneNode("rotor_${bucket.id.name}"))
+            val rig = WheelRig(bucket.id, mountSpec, mountNode, knuckleNode, caliperNode, spinNode, rotorNode, bucket.camberDeg)
 
             for (rp in bucket.rimPrims) {
                 val c = MeshGeometryUtils.bakeGroundRotZAndRecenter(rp, SKYLINE_GROUND_SHIFT_Y, unTiltDeg, hubUX, hubUY, hubUZ)
@@ -718,6 +774,7 @@ class CarAssembly private constructor(
             }
             for (tp in bucket.tirePrims) {
                 val c = MeshGeometryUtils.bakeGroundRotZAndRecenter(tp, SKYLINE_GROUND_SHIFT_Y, unTiltDeg, hubUX, hubUY, hubUZ)
+                rig.includeTire(c.vertices)
                 val mat = runtimeMats.getOrNull(c.materialIndex) ?: fallbackMat
                 spinNode.addPart(IndexedMesh(c.vertices, c.indices), mat)
             }
@@ -726,7 +783,7 @@ class CarAssembly private constructor(
                 caliperNode.addPart(IndexedMesh(c.vertices, c.indices), caliperMat)
             }
 
-            return WheelRig(bucket.id, mountSpec, mountNode, knuckleNode, caliperNode, spinNode, rotorNode, bucket.camberDeg)
+            return rig
         }
 
         private fun buildSkylineMaterial(
@@ -1510,6 +1567,7 @@ class CarAssembly private constructor(
             val caliperNode = knuckleNode.addChild(SceneNode("caliper_${bucket.id.name}"))
             val spinNode = knuckleNode.addChild(SceneNode("wheelSpin_${bucket.id.name}"))
             val rotorNode = spinNode.addChild(SceneNode("rotor_${bucket.id.name}"))
+            val rig = WheelRig(bucket.id, mountSpec, mountNode, knuckleNode, caliperNode, spinNode, rotorNode, exactCamberDeg)
 
             // Разделяем диск на полированную полку (r > 0.215 м) и серебристые спицы — строго концентрично вокруг точной ступицы!
             for ((rp, _) in bucket.rimPrims) {
@@ -1522,6 +1580,7 @@ class CarAssembly private constructor(
             }
             for ((tp, mat) in bucket.tirePrims) {
                 val c = MeshGeometryUtils.bakeMatrix4(tp, invWheelRigid)
+                rig.includeTire(c.vertices)
                 spinNode.addPart(IndexedMesh(c.vertices, c.indices), mat)
             }
             for ((rotP, mat) in bucket.rotorPrims) {
@@ -1533,7 +1592,7 @@ class CarAssembly private constructor(
                 caliperNode.addPart(IndexedMesh(c.vertices, c.indices), mat)
             }
 
-            return WheelRig(bucket.id, mountSpec, mountNode, knuckleNode, caliperNode, spinNode, rotorNode, exactCamberDeg)
+            return rig
         }
 
         private fun buildSupraMaterial(
@@ -2360,6 +2419,7 @@ class CarAssembly private constructor(
             val caliperNode = knuckleNode.addChild(SceneNode("caliper_${bucket.id.name}"))
             val spinNode = knuckleNode.addChild(SceneNode("wheelSpin_${bucket.id.name}"))
             val rotorNode = spinNode.addChild(SceneNode("rotor_${bucket.id.name}"))
+            val rig = WheelRig(bucket.id, mountSpec, mountNode, knuckleNode, caliperNode, spinNode, rotorNode, exactCamberDeg)
 
             for ((rp, mat) in bucket.rimPrims) {
                 val c = MeshGeometryUtils.bakeMatrix4(rp, invWheelRigid)
@@ -2367,6 +2427,7 @@ class CarAssembly private constructor(
             }
             for ((tp, mat) in bucket.tirePrims) {
                 val c = MeshGeometryUtils.bakeMatrix4(tp, invWheelRigid)
+                rig.includeTire(c.vertices)
                 spinNode.addPart(IndexedMesh(c.vertices, c.indices), mat)
             }
             for ((rotP, mat) in bucket.rotorPrims) {
@@ -2378,7 +2439,7 @@ class CarAssembly private constructor(
                 caliperNode.addPart(IndexedMesh(c.vertices, c.indices), mat)
             }
 
-            return WheelRig(bucket.id, mountSpec, mountNode, knuckleNode, caliperNode, spinNode, rotorNode, exactCamberDeg)
+            return rig
         }
 
         private fun buildChallengerMaterial(
