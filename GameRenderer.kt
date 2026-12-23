@@ -93,6 +93,8 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private var wNormalDetail = 0
     private var wRoadNormal = 0
     private var wRoadRough = 0
+    private var wRoadWear = 0
+    private var wRoadPortals = 0
     private var wUseRoadPbr = 0
     private var wWetEnabled = 0
     private var wMicroDetail = 0
@@ -579,7 +581,14 @@ layout(location = 2) in vec2 aUv;
 out vec3 vWorld;
 out vec3 vNrm;
 out vec2 vUv;
+out highp vec2 vRoad;
+flat out highp float vWallKey;
+uniform highp vec4 uRoadPortals;
 void main() {
+    vec2 inside = min(vec2(aUv.y) - uRoadPortals.xz, uRoadPortals.yw - vec2(aUv.y));
+    // Координата плоскости стены постоянна на всём фасаде, в том числе на угловых секциях.
+    vWallKey = floor(dot(aNrm, aPos) * 2.0 + 0.5) + dot(aNrm.xz, vec2(71.0, 43.0));
+    vRoad = vec2(abs(aUv.x), smoothstep(-2.0, 12.0, max(inside.x, inside.y)));
     vWorld = aPos;
     vNrm = aNrm;
     vUv = aUv;
@@ -600,7 +609,11 @@ uniform sampler2D uAlbedo;
 uniform sampler2D uAux;
 uniform sampler2D uNormalDetail;
 uniform sampler2D uRoadNormal;
+in highp vec2 vRoad;
+flat in highp float vWallKey;
+uniform highp vec4 uRoadPortals;
 uniform sampler2D uRoadRough;
+uniform sampler2D uRoadWear;
 uniform float uUseRoadPbr;
 uniform float uWetEnabled;
 uniform float uMicroDetail;
@@ -716,22 +729,9 @@ vec3 decodeFixtureColor(float codeU) {
 
 ${NightShader.BEAM}
 
-// Два масштаба мировых пятен и более сухие колеи. Ширина колеи
-// зависит от ширины полосы. Вода не перемещается вслед за камерой.
-float roadWater(float u, vec3 large, vec3 small, float pore, float paint) {
-    if (uWetEnabled < 0.5) return 0.0;
-    float edge = 1.0 - smoothstep(0.02, 0.16, min(u, 1.0 - u));
-    float lane = abs(fract(u * 4.0) - 0.5);
-    float wheel = abs(lane - mix(0.15, 0.22, uIsTouge) + (small.g - 0.5) * 0.035);
-    float swept = 1.0 - smoothstep(0.018, 0.077, wheel);
-    float field = dot(vec2(large.r, small.r), vec2(0.57, 0.43));
-    float depth = field + (small.g - 0.5) * 0.12 + 0.13 * pore + edge * 0.12 - swept * 0.064;
-    float pool = smoothstep(0.405, 0.72, depth);
-    float film = 0.13 + 0.47 * field + 0.09 * edge - 0.085 * swept;
-    float wet = mix(film, 0.96, pool) + pore * 0.08;
-    // На перевале больше видимой крошки, внутри тоннеля остаётся тонкая плёнка.
-    return min(0.97, wet) * (1.0 - 0.16 * uIsTouge) * (1.0 - 0.76 * uTunnelFactor)
-        * (1.0 - 0.43 * paint);
+// Покрытие пикселя узкой полосой, включая случай, когда видны сразу оба края.
+float roadStripe(float d, float halfWidth, float aa) {
+    return clamp((halfWidth + aa - abs(d)) / (2.0 * aa), 0.0, min(1.0, halfWidth / aa));
 }
 
 // Узкая поперечная и широкая продольная составляющие блика.
@@ -790,124 +790,94 @@ void main() {
     vec3 planeN = n;
 
     if (uMatType == 0) {
+        // У площадок перед зданиями UV в [0,1]. Исключаем их из дорожного профиля.
+        float trackMask = step(2.0, vRoad.x);
+        vec2 metres = mix(vWorld.xz, vUv, trackMask);
+        float d = metres.x;
+        float s = metres.y;
+        float ax = abs(d);
+        float hw = max(vRoad.x, 6.2);
+        float cover = vRoad.y * trackMask;
+        float edge = mix(min(8.50, hw - 1.05), 3.85 + (hw - 6.2) * 0.32, uIsTouge);
+        float laneW = edge * mix(0.5, 1.0, uIsTouge);
+        float aa = max(0.002, fwidth(d) * 0.55);
+        float ds = max(0.005, fwidth(s) * 0.55);
+        vec2 roadUv = metres / mix(6.0, 4.8, uIsTouge);
+        vec3 alb = texture(uAlbedo, roadUv).rgb;
         vec3 macroA = texture(uAux, vWorld.xz * 0.0078).rgb;
         vec3 macroB = texture(uAux, vWorld.xz * 0.025 + vec2(0.41, 0.73)).rgb;
+        float pbrRough = (uUseRoadPbr > 0.5) ? texture(uRoadRough, roadUv).r : 0.76;
+        vec2 wear = texture(uRoadWear, vec2(d / 24.0 + 0.5, s / 48.0)).rg;
+        float grainFade = 1.0 - smoothstep(6.0, 32.0, camDist);
+        float grit = (pbrRough - 0.72) * 4.2 + (alb.g - 0.275) * 2.6;
+        surfaceGrain = 1.0 - clamp(grit, -0.58, 0.62) * grainFade;
 
-        if (uUseRoadPbr > 0.5) {
-            // Бесшовный PBR-материал мокрого асфальта (2048x2048, масштаб ~6м x 6м = 1:1 к реальному полотну)
-            vec2 roadUv = vUv * vec2(mix(3.5, 2.25, uIsTouge), 4.0);
-            vec3 albTex = texture(uAlbedo, roadUv).rgb;
-            float pbrRough = texture(uRoadRough, roadUv).r;
-            // Крошка разрывает отражения рядом с камерой. Мипы и плавное
-            // затухание исключают искрение мелких деталей вдали.
-            float grit = (pbrRough - 0.72) * 4.2 + (albTex.g - 0.275) * 2.6;
-            float grainFade = 1.0 - smoothstep(6.0, 32.0, camDist);
-            surfaceGrain = 1.0 - clamp(grit, -0.58, 0.62) * grainFade;
+        // Парные следы шин в каждой полосе, с небольшим поперечным разбросом.
+        float laneDist = abs(mod(ax, laneW) - 0.5 * laneW);
+        float wheel = abs(laneDist - 0.77 + (macroB.g - 0.5) * 0.24);
+        float shoulder = smoothstep(edge - 0.23, edge + 0.40, ax);
+        float swept = (1.0 - smoothstep(0.08, 0.37, wheel)) * (1.0 - shoulder) * trackMask;
+        float margin = hw - ax;
+        float dirt = (1.0 - smoothstep(0.06, 0.94, margin + (macroB.g - 0.5) * 0.6)) * trackMask;
+        float joinDist = mod(d + 0.5 * laneW, laneW) - 0.5 * laneW;
+        float joint = roadStripe(joinDist - 0.18 + 0.09 * (macroB.g - 0.5), 0.021, aa) * (1.0 - shoulder);
+        float kerb = roadStripe(margin - 0.43, 0.028, aa);
+        float seam = max(joint, kerb) * trackMask;
+        float drain = (1.0 - smoothstep(0.41 - aa, 0.44 + aa, margin)) * trackMask * (1.0 - uIsTouge);
+        float repair = wear.r * smoothstep(0.24, 0.65, macroA.g);
+        float crack = wear.g * (0.55 + 0.45 * macroB.g) * (1.0 - smoothstep(16.0, 62.0, camDist));
+        vec3 tint = mix(vec3(0.58, 0.65, 0.79), vec3(0.58, 0.57, 0.56), uIsTouge);
+        baseCol = pow(max(alb, vec3(0.0)), vec3(2.2)) * tint;
+        baseCol *= (0.78 + 0.24 * macroA.g + 0.18 * macroB.g) * (1.0 - 0.19 * swept);
+        baseCol *= 1.0 + 0.17 * shoulder * trackMask - 0.32 * repair;
+        baseCol = mix(baseCol, vec3(0.107, 0.113, 0.121) * (0.51 + macroB.g + 0.22 * grit), drain);
+        baseCol *= 1.0 - 0.64 * max(crack, seam);
+        baseCol += vec3(0.025, 0.017, 0.008) * dirt * (0.4 + macroB.g);
 
-            // Калибровка под ночную атмосферу Токио + лёгкая мировая вариация без видимого тайлинга
-            baseCol = pow(max(albTex, vec3(0.0)), vec3(2.2)) * vec3(0.58, 0.65, 0.79);
-            float toneMod = 0.80 + 0.36 * (macroA.g * 0.62 + macroB.g * 0.38);
-            vec3 patchTint = mix(vec3(0.95, 0.98, 1.03), vec3(1.03, 1.00, 0.97), macroB.g);
-            baseCol *= patchTint * toneMod;
+        // Белые линии шириной 15 см. В тоннелях города штрихи переходят в сплошные.
+        float phase = abs(mod(s + 1.5, 12.0) - 6.0);
+        float dash = 1.0 - smoothstep(3.0 - ds, 3.0 + ds, phase);
+        dash = mix(dash, 0.5, smoothstep(1.0, 4.0, ds));
+        float separator = max(roadStripe(d, 0.075, aa), roadStripe(ax - edge * 0.5, 0.075, aa));
+        float white = max(roadStripe(ax - edge, 0.075, aa), separator * mix(dash, 1.0, cover) * (1.0 - uIsTouge));
+        float amber = roadStripe(d, 0.080, aa) * uIsTouge;
+        float paint = (0.78 + 0.15 * smoothstep(0.45, 0.74, pbrRough)) * (1.0 - 0.55 * crack) * trackMask;
+        paintMask = max(white, amber) * paint;
+        baseCol = mix(baseCol, vec3(0.76, 0.79, 0.82), white * paint);
+        baseCol = mix(baseCol, vec3(0.78, 0.30, 0.019), amber * paint);
 
-            // Японская дорожная разметка поверх бесшовного PBR-асфальта (чёткая, с антиалиасингом fwidth)
-            float fwU = max(fwidth(vUv.x) * 1.15, 0.0012);
-            float u = vUv.x;
-            // Шаг пунктиров 12 м. При удалении усредняем покрытие полосы.
-            float dashPhase = abs(fract(vUv.y * 2.0 + 0.125) - 0.5);
-            float dashFilter = max(fwidth(vUv.y), 0.002);
-            float centerL = (1.0 - smoothstep(0.00315 - fwU, 0.00315 + fwU, abs(u - 0.49265)));
-            float centerR = (1.0 - smoothstep(0.00315 - fwU, 0.00315 + fwU, abs(u - 0.50735)));
-            float amberLine = max(centerL, centerR);
-
-            float edgeL = 1.0 - smoothstep(0.0050 - fwU, 0.0050 + fwU, abs(u - 0.037));
-            float edgeR = 1.0 - smoothstep(0.0050 - fwU, 0.0050 + fwU, abs(u - 0.963));
-            float dashMask = 1.0 - smoothstep(0.25 - dashFilter, 0.25 + dashFilter, dashPhase);
-            dashMask = mix(dashMask, 0.5, smoothstep(0.12, 0.40, dashFilter));
-            float laneL = (1.0 - smoothstep(0.0048 - fwU, 0.0048 + fwU, abs(u - 0.256))) * dashMask;
-            float laneR = (1.0 - smoothstep(0.0048 - fwU, 0.0048 + fwU, abs(u - 0.744))) * dashMask;
-            float whiteLine = max(max(edgeL, edgeR), max(laneL, laneR));
-
-            // Лёгкий естественный износ краски по фактуре шероховатости асфальта
-            float paintWear = 0.80 + 0.20 * smoothstep(0.45, 0.74, pbrRough);
-            float lineCoverage = min(1.0, 0.008 / fwU);
-            float amberMask = amberLine * 0.92 * paintWear * lineCoverage;
-            float whiteMask = whiteLine * 0.90 * paintWear * lineCoverage;
-            paintMask = clamp(max(amberMask, whiteMask), 0.0, 1.0);
-            vec3 amberCol = vec3(0.76, 0.34, 0.022);
-            vec3 whiteCol = vec3(0.76, 0.79, 0.82);
-            baseCol = mix(baseCol, whiteCol, whiteMask);
-            baseCol = mix(baseCol, amberCol, amberMask);
-
+        if (uWetEnabled > 0.5) {
+            // Вода собирается у кромки, на уклоне стекает. Порталы привязаны к пути.
+            float field = 0.57 * macroA.r + 0.43 * macroB.r;
             float pore = 1.0 - smoothstep(0.43, 0.71, pbrRough);
-            wetness = roadWater(u, macroA, macroB, pore, paintMask);
-
-            // Настоящая карта нормалей PBR-асфальта (разглаживается водой внутри луж!)
-            if (uMicroDetail > 0.5 && uQualityTier >= 1) {
-                float baseNrmStr = (uQualityTier == 1) ? 0.85 : ((uQualityTier == 2) ? 1.10 : 1.25);
-                float detail = 1.0 - smoothstep(12.0, 58.0, camDist);
-                float nrmStr = mix(baseNrmStr * 0.76, 0.065, wetness);
-                nrmStr *= (0.24 + 0.76 * detail) * (1.0 - paintMask * 0.40);
-                n = applyRoadPbrNormal(n, vWorld, roadUv, nrmStr);
-
-                if (uQualityTier >= 3) {
-                    float closeFade = clamp(1.0 - camDist / 34.0, 0.0, 1.0);
-                    float spRaw = smoothstep(0.71, 0.78, pbrRough) * smoothstep(0.28, 0.44, albTex.r);
-                    sparkle = spRaw * closeFade * (1.0 - wetness * 0.75) * (1.0 - paintMask) * 0.38;
-                }
-            }
-
-            baseCol *= 1.0 - 0.42 * wetness * (1.0 - paintMask);
-            float dryRough = clamp(pbrRough * (0.90 + 0.20 * macroB.b), 0.42, 0.92);
-            rough = mix(dryRough, 0.135, wetness);
-            rough = mix(rough, 0.56, paintMask * (1.0 - wetness * 0.55));
-            specStr = mix(0.23, 0.76, wetness);
-        } else {
-            vec3 albTex = texture(uAlbedo, vUv).rgb;
-            baseCol = pow(max(albTex, vec3(0.0)), vec3(2.08));
-
-            float maxC = max(max(albTex.r, albTex.g), albTex.b);
-            paintMask = smoothstep(0.46, 0.66, maxC);
-
-            float toneMod = 0.74 + 0.44 * (macroA.g * 0.62 + macroB.g * 0.38);
-            vec3 patchTint = mix(vec3(0.95, 0.98, 1.03), vec3(1.03, 1.00, 0.97), macroB.g);
-            baseCol *= mix(patchTint * toneMod, vec3(1.0), paintMask * 0.80);
-
-            wetness = roadWater(vUv.x, macroA, macroB, 0.0, paintMask);
-
-            if (uMicroDetail > 0.5 && uQualityTier >= 1) {
-                vec3 nDet1 = texture(uNormalDetail, vWorld.xz * 0.22).rgb;
-                float closeFade = clamp(1.0 - camDist / 38.0, 0.0, 1.0);
-                vec2 microTilt;
-                if (uQualityTier == 1) {
-                    microTilt = (nDet1.rg * 2.0 - 1.0) * 0.52;
-                    float gritMod = mix(1.0, 0.86 + 0.28 * nDet1.b, closeFade * (1.0 - paintMask * 0.72));
-                    baseCol *= gritMod;
-                } else {
-                    vec3 nDet2 = texture(uNormalDetail, vWorld.xz * 0.68 + vec2(0.29, 0.61)).rgb;
-                    vec3 nDet3 = (uQualityTier >= 3 && closeFade > 0.02)
-                        ? texture(uNormalDetail, vWorld.xz * 1.75 + vec2(0.13, 0.47)).rgb
-                        : nDet2;
-                    microTilt = (nDet1.rg * 2.0 - 1.0) * 0.45
-                        + (nDet2.rg * 2.0 - 1.0) * 0.35
-                        + (nDet3.rg * 2.0 - 1.0) * (uQualityTier >= 3 ? 0.32 * closeFade : 0.0);
-                    float gritHeight = nDet2.b * 0.55 + nDet3.b * 0.45;
-                    float gritMod = mix(1.0, 0.76 + 0.48 * gritHeight, closeFade * (1.0 - paintMask * 0.72));
-                    baseCol *= gritMod;
-                    if (uQualityTier >= 3) {
-                        float spRaw = smoothstep(0.76, 0.96, nDet3.b) * smoothstep(0.55, 0.90, nDet2.b);
-                        sparkle = spRaw * closeFade * (1.0 - wetness * 0.75) * (1.0 - paintMask) * 0.46;
-                    }
-                }
-                float bumpScale = mix(uQualityTier == 1 ? 0.26 : 0.36, 0.04, wetness) * (1.0 - paintMask * 0.45);
-                n = normalize(planeN + vec3(microTilt.x, 0.0, microTilt.y) * bumpScale);
-            }
-
-            baseCol *= mix(1.0, 0.56, wetness);
-            float dryRough = mix(0.76, 0.92, macroB.b);
-            rough = mix(dryRough, 0.10, wetness);
-            specStr = mix(0.22, 0.76, wetness);
+            float runoff = smoothstep(0.025, 0.14, length(planeN.xz));
+            float depth = field + 0.13 * pore + 0.16 * dirt - 0.11 * swept - 0.12 * runoff;
+            float pool = smoothstep(0.42, 0.71, depth + 0.14 * (macroB.g - 0.5));
+            float film = 0.085 + 0.44 * field + 0.10 * dirt - 0.09 * swept;
+            wetness = mix(film, 0.96, pool) * (1.0 - 0.79 * cover)
+                    * (1.0 - 0.43 * paintMask) * (1.0 - 0.12 * uIsTouge);
         }
+
+        if (uMicroDetail > 0.5 && uQualityTier >= 1) {
+            float strength = (uQualityTier == 1) ? 0.65 : ((uQualityTier == 2) ? 0.84 : 0.95);
+            strength = mix(strength, 0.065, wetness) * (1.0 - 0.76 * smoothstep(12.0, 58.0, camDist));
+            strength *= (1.0 - paintMask * 0.40) * (1.0 - 0.25 * repair);
+            if (uUseRoadPbr > 0.5) {
+                n = applyRoadPbrNormal(n, vWorld, roadUv, strength);
+            } else {
+                vec2 tilt = texture(uNormalDetail, roadUv).rg * 2.0 - 1.0;
+                n = normalize(planeN + vec3(tilt.x, 0.0, tilt.y) * (0.24 * strength));
+            }
+            if (uQualityTier >= 3) {
+                float sp = smoothstep(0.71, 0.78, pbrRough) * smoothstep(0.28, 0.44, alb.r);
+                sparkle = sp * grainFade * (1.0 - wetness * 0.75) * (1.0 - paintMask) * 0.38;
+            }
+        }
+        baseCol *= 1.0 - 0.42 * wetness * (1.0 - paintMask);
+        float dryRough = clamp(pbrRough * (0.90 + 0.20 * macroB.b) - 0.08 * repair - 0.06 * swept, 0.42, 0.92);
+        rough = mix(dryRough, 0.135, wetness);
+        rough = mix(rough, 0.56, paintMask * (1.0 - wetness * 0.55));
+        specStr = mix(0.23, 0.76, wetness);
 
     } else if (uMatType == 1) {
         vec3 albTex = texture(uAlbedo, vUv).rgb;
@@ -918,6 +888,16 @@ void main() {
         }
         rough = 0.82;
         specStr = 0.15;
+        if (vUv.y < -126.0 && uIsTouge < 0.5) {
+            float row = (vWorld.y - 1.10) * 1.85;
+            float bandAA = max(0.01, 0.55 * fwidth(row));
+            float channel = roadStripe(fract(row + 0.5) - 0.5, 0.032, bandAA);
+            channel = mix(channel, 0.064, smoothstep(0.14, 0.46, bandAA));
+            float ribs = (1.0 - smoothstep(0.012, 0.11, bandAA)) * cos(row * 31.41593);
+            baseCol = mix(baseCol, vec3(0.19, 0.226, 0.239), 0.68) * (1.0 - 0.56 * channel + 0.065 * ribs);
+            rough = 0.52;
+            specStr = 0.29;
+        }
 
     } else if (uMatType == 2) {
         vec3 albTex = texture(uAlbedo, vUv).rgb;
@@ -946,13 +926,22 @@ void main() {
         float glaze = smoothstep(0.16, 0.60, albTex.g);
         rough = mix(0.70, 0.32, glaze);
         specStr = mix(0.12, 0.38, glaze);
+        if (uIsTouge < 0.5) {
+            float grout = 1.0 - smoothstep(0.08, 0.37, albTex.g);
+            float skirt = 1.0 - smoothstep(1.1, 2.55, vWorld.y);
+            float film = texture(uNormalDetail, vec2(vUv.x * 0.43, vUv.y * 0.16)).b;
+            baseCol *= 1.0 - skirt * (0.10 + 0.26 * film);
+            rough = mix(rough, 0.73, grout);
+            float splitS = 0.5 * (uRoadPortals.y + uRoadPortals.z);
+            vec3 lampTone = vUv.x * 5.0 < splitS ? vec3(1.0, 0.80, 0.54) : vec3(0.79, 0.91, 1.0);
+            emiCol = baseCol * lampTone * (0.046 + 0.055 * glaze);
+        }
 
     } else if (uMatType >= 5 && uMatType <= 12) {
         vec3 albTex = max(texture(uAlbedo, vUv).rgb, vec3(0.0));
         baseCol = albTex * albTex;
 
-        vec2 bldCell = floor(vWorld.xz * 0.045);
-        float bldSeed = hash21(bldCell);
+        float bldSeed = hash21(vec2(vWallKey, float(uMatType)));
         vec3 bldTint = mix(vec3(0.88, 0.92, 1.00), vec3(1.06, 1.02, 0.96), bldSeed);
         baseCol *= bldTint;
 
@@ -963,42 +952,54 @@ void main() {
                 n = applyConcreteMicroBump(n, vWorld, (uQualityTier >= 3 ? 0.14 : 0.10) * (1.0 - camDist / 55.0));
             }
 
-            vec2 winGrid = (uMatType == 5 || uMatType == 8) ? vec2(16.0, 16.0)
-                : ((uMatType == 10 || uMatType == 11) ? vec2(10.0, 12.0) : vec2(10.0, 14.0));
-            vec2 cellId = floor(vUv * winGrid);
+            // Число ячеек совпадает с раскладкой каждой из восьми пар текстур.
+            vec2 winGrid = vec2(16.0, 16.0);
+            if (uMatType == 6) winGrid = vec2(10.0, 14.0);
+            if (uMatType == 7) winGrid = vec2(8.0, 14.0);
+            if (uMatType == 8) winGrid = vec2(12.0, 18.0);
+            if (uMatType == 9) winGrid = vec2(10.0, 10.0);
+            if (uMatType == 10) winGrid = vec2(6.0, 12.0);
+            if (uMatType == 11) winGrid = vec2(12.0, 10.0);
+            if (uMatType == 12) winGrid = vec2(12.0, 16.0);
 
             vec2 pOff = vec2(0.0);
             if (uQualityTier >= 2) {
                 vec3 tAxis = normalize(cross(vec3(0.0, 1.0, 0.0), n) + vec3(0.0001, 0.0, 0.0));
-                float pScale = (uQualityTier >= 3) ? 0.012 : 0.009;
+                float pScale = ((uQualityTier >= 3) ? 0.006 : 0.004) * (1.0 - smoothstep(18.0, 72.0, camDist));
                 pOff = clamp(vec2(dot(viewDir, tAxis), viewDir.y) * pScale, vec2(-0.009), vec2(0.009));
             }
-            vec3 winEmi = texture(uAux, vUv - pOff).rgb;
+            vec2 windows = vUv - pOff;
+            vec2 cellId = floor(windows * winGrid);
+            vec2 footprint = fwidth(windows * winGrid);
+            float resolve = 1.0 - smoothstep(0.28, 1.15, max(footprint.x, footprint.y));
+            vec3 winEmi = texture(uAux, windows).rgb;
             vec3 winLin = pow(max(winEmi, vec3(0.0)), vec3(1.95));
 
-            float officeGroup = floor(cellId.x * 0.45);
-            float winRnd = hash21(cellId + vec2(bldSeed * 37.0, bldSeed * 19.0));
-            float grpRnd = hash21(vec2(officeGroup + bldSeed * 23.0, cellId.y + bldSeed * 41.0));
+            float groupSize = isGlassFacade ? 4.0 : 2.0;
+            vec2 unitId = vec2(floor(cellId.x / groupSize), cellId.y);
+            float grpRnd = hash21(unitId + vec2(bldSeed * 23.0, bldSeed * 41.0));
             float floorRnd = hash21(vec2(bldSeed * 53.0, cellId.y));
-            float techFloorMask = step(0.14, floorRnd);
-
-            float winActive = smoothstep(0.22, 0.50, winRnd * 0.55 + grpRnd * 0.45) * techFloorMask;
-            float brightness = 0.42 + 0.58 * hash21(cellId * 1.7 + vec2(bldSeed * 11.0));
-
-            vec3 tempShift = mix(vec3(1.06, 0.92, 0.76), vec3(0.82, 0.95, 1.10), fract(bldSeed * 7.3 + grpRnd * 0.55));
+            float winRnd = hash21(cellId + vec2(bldSeed * 37.0, bldSeed * 19.0));
+            float occupancy = mix(grpRnd, floorRnd, isGlassFacade ? 0.58 : 0.26);
+            float activeRooms = smoothstep(0.14, 0.54, occupancy + 0.15 * (winRnd - 0.5));
+            float brightness = mix(0.54, (0.55 + 0.45 * winRnd) * activeRooms, resolve);
+            float cool = clamp((isGlassFacade ? 0.54 : 0.05) + 0.45 * grpRnd, 0.0, 1.0);
+            vec3 tempShift = mix(vec3(1.10, 0.88, 0.68), vec3(0.80, 0.95, 1.09), cool);
             float viewFade = 0.76 + 0.24 * max(dot(n, viewDir), 0.0);
-            float facadeBoost = isGlassFacade ? 0.88 : 0.84;
-            float groundBoost = (vWorld.y < 7.0) ? 1.24 : 1.0;
-            emiCol = winLin * tempShift * winActive * brightness * viewFade * facadeBoost * groundBoost;
+            float street = 1.0 - smoothstep(1.0, 9.0, vWorld.y);
+            emiCol = winLin * mix(vec3(1.0), tempShift, resolve) * brightness * viewFade * (0.96 + 0.17 * street);
 
             // Тёмное ночное стекло отражает только реальный тёмный горизонт (не светится само в темноте!)
             vec3 refl = reflect(-viewDir, n);
             float ry = clamp(refl.y, -0.2, 1.0);
-            float fres = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0);
+            float fres = pow(1.0 - clamp(dot(n, viewDir), 0.0, 1.0), 3.0);
             vec3 glassSky = mix(vec3(0.012, 0.016, 0.025), vec3(0.004, 0.008, 0.018), clamp(ry, 0.0, 1.0));
 
             if (isGlassFacade) {
+                float sheen = 1.0 - smoothstep(0.0, 0.28, abs(ry + 0.06));
+                glassSky += vec3(0.018, 0.022, 0.028) * sheen * (0.45 + bldSeed);
                 baseCol = mix(baseCol, glassSky, 0.48 + 0.32 * fres);
+                emiCol += glassSky * (0.11 + 0.35 * fres);
                 rough = 0.18;
                 specStr = 0.90;
             } else {
@@ -1016,7 +1017,8 @@ void main() {
         vec3 signTex = texture(uAlbedo, vUv).rgb;
         vec3 linSign = pow(max(signTex, vec3(0.0)), vec3(1.85));
         baseCol = linSign * 0.18;
-        emiCol = linSign * 1.48;
+        float signChroma = dot(linSign, vec3(0.213, 0.715, 0.072));
+        emiCol = mix(linSign, vec3(signChroma), 0.12) * 1.12;
         rough = 0.35;
         specStr = 0.16;
 
@@ -1024,7 +1026,7 @@ void main() {
         vec3 signTex = texture(uAlbedo, vUv).rgb;
         vec3 linSign = pow(max(signTex, vec3(0.0)), vec3(1.95));
         baseCol = linSign * 0.44;
-        emiCol = linSign * 0.12;
+        emiCol = linSign * (uIsTouge > 0.5 ? 0.12 : 0.185);
         rough = 0.46;
         specStr = 0.14;
 
@@ -1045,6 +1047,12 @@ void main() {
         baseCol *= mix(1.0, 0.66, swWet);
         rough = mix(0.78, 0.22, swWet);
         specStr = mix(0.15, 0.70, swWet);
+        if (uIsTouge > 0.5) {
+            float gravel = smoothstep(0.04, 0.85, vUv.y);
+            baseCol *= mix(vec3(0.71, 0.74, 0.76), vec3(0.90, 0.84, 0.68), gravel);
+            rough = mix(rough, 0.88, gravel);
+            specStr *= 1.0 - 0.72 * gravel;
+        }
 
     } else if (uMatType == 18) {
         // Текстурированные первые этажи Японии: светящиеся витрины Konbini/Раменных/Кафе и матовые стальные рольставни гаражей
@@ -1068,14 +1076,25 @@ void main() {
         specStr = 0.06;
 
     } else if (uMatType == 20) {
-        vec3 albTex = texture(uAlbedo, vUv).rgb;
-        baseCol = pow(max(albTex, vec3(0.0)), vec3(2.00));
-        float chWet = clamp(texture(uAux, vWorld.xz * 0.012).r - 0.40, 0.0, 0.60) * uWetEnabled;
-        rough = mix(0.74, 0.20, chWet);
-        specStr = mix(0.20, 0.78, chWet);
+        float v = vUv.y;
+        float aa = max(0.002, 0.55 * fwidth(v));
+        if (vUv.x < 1.5) {
+            baseCol = (vUv.x < 0.5) ? vec3(0.53, 0.56, 0.58) : vec3(0.61, 0.21, 0.018);
+            rough = 0.37;
+            specStr = 0.30;
+        } else {
+            // Резиновый компенсатор между стальными полками или щелевая решётка.
+            float rib = roadStripe(abs(v - 0.5) - 0.28, 0.105, aa);
+            float slat = roadStripe(fract(v * 9.0) - 0.5, 0.19, aa * 9.0);
+            slat = mix(slat, 0.38, smoothstep(0.025, 0.07, aa));
+            float steel = (vUv.x < 2.5) ? rib : slat;
+            baseCol = mix(vec3(0.009, 0.010, 0.014), vec3(0.095, 0.106, 0.118), steel);
+            rough = mix(0.84, 0.36, steel);
+            specStr = mix(0.08, 0.49, steel);
+        }
 
     } else if (uMatType == 21) {
-        // БЕЛАЯ ЯПОНСКАЯ ДОРОЖНАЯ РАЗМЕТКА (ЗЕБРА ПЕШЕХОДНОГО ПЕРЕХОДА, СТОП-ЛИНИИ, СТАРТ)
+        // Стрелки, предупреждающие полосы, штриховка и старт.
         vec3 albTex = texture(uAlbedo, vUv).rgb;
         baseCol = pow(max(albTex, vec3(0.0)), vec3(1.85)) * 0.92;
         float mWet = texture(uAux, vWorld.xz * 0.0078).r * 0.56 * uWetEnabled * (1.0 - uTunnelFactor * 0.76);
@@ -1139,7 +1158,13 @@ void main() {
 
     // === ГЛУБОКАЯ НОЧЬ БЕЗ СЕРОЙ ЗАСВЕТКИ + ЕСТЕСТВЕННЫЕ ГЛУБОКИЕ ТЕНИ ===
     float shadowFac = (uMatType == 15 || uMatType == 16) ? 1.0 : calcShadow(vWorld, uMatType == 0 ? planeN : n);
-    float openSky = 1.0 - uTunnelFactor * 0.75;
+    // Дальняя часть проезда уже освещена при подходе к порталу.
+    float coverHere = uTunnelFactor;
+    if (uIsTouge < 0.5) {
+        if (uMatType == 0) coverHere = vRoad.y;
+        else if (uMatType == 4) coverHere = 1.0;
+    }
+    float openSky = 1.0 - coverHere * 0.75;
     float hemi = 0.5 + 0.5 * n.y;
 
     // Атмосферная японская ночь: глубокая темнота на дороге, но читаемая 3D-архитектура зданий за счёт уличного отражённого света!
@@ -1167,7 +1192,9 @@ void main() {
 
         amb = ((isArchSurf ? archAmb : roadAmb) + streetBounce) * openSky;
         amb *= mix(isArchSurf ? 0.45 : 0.28, 1.0, shadowFac);
-        amb += vec3(0.025, 0.018, 0.011) * uTunnelFactor;
+        vec3 boreLight = vec3(0.025, 0.018, 0.011);
+        if (uMatType == 0 && vUv.y > uRoadPortals.z && uRoadPortals.z > 0.0) boreLight = vec3(0.016, 0.021, 0.026);
+        amb += boreLight * coverHere;
 
         float dif = max(dot(n, SUN_DIR), 0.0) * (isArchSurf ? 0.14 : 0.08) * openSky * shadowFac;
         light = amb + vec3(0.70, 0.78, 0.92) * dif;
@@ -1212,7 +1239,7 @@ void main() {
         float radialFade = (1.0 - smoothstep(10.0, 50.0, dist));
         vec3 lDir = toL / dist;
         // Направленный вниз плафон уличного фонаря: ярко под столбом, темно выше уровня ламп!
-        float downCone = mix(smoothstep(-0.26, 0.36, lDir.y), 1.0, uTunnelFactor * 0.85);
+        float downCone = mix(smoothstep(-0.26, 0.36, lDir.y), 1.0, coverHere * 0.85);
         float att = (radialFade * downCone) / (1.0 + d2 * 0.0135);
         float ndl = max(dot(n, lDir), 0.0);
         vec3 lCol = uLampCols[i];
@@ -1260,7 +1287,8 @@ void main() {
         vec3 highSky = mix(vec3(0.003, 0.006, 0.014), vec3(0.013, 0.030, 0.058), uIsTouge);
         vec3 streetRefl = mix(horizon, highSky, smoothstep(0.01, 0.44, reflected.y));
         streetRefl *= mix(1.0, 0.56, uIsTouge);
-        float skyAccess = (1.0 - 0.95 * uTunnelFactor) * (0.44 + 0.56 * shadowFac);
+        float roadCover = (uMatType == 0) ? vRoad.y : uTunnelFactor;
+        float skyAccess = (1.0 - 0.95 * roadCover) * (0.44 + 0.56 * shadowFac);
         specTotal += streetRefl * (skyAccess * reflectionGain);
     }
 
@@ -1270,6 +1298,11 @@ void main() {
         float headRaw = lowBeam(vWorld, n, uHeadL, isRoadLike, false)
                       + lowBeam(vWorld, n, uHeadR, isRoadLike, false);
         float headSum = headRaw / (1.0 + headRaw * 0.35);
+        if (uMatType == 20 && vUv.x < 1.5) {
+            vec3 toBeam = (uHeadL + uHeadR) * 0.5 - vWorld;
+            float align = dot(toBeam, viewDir) * inversesqrt(max(0.001, dot(toBeam, toBeam)));
+            emiCol += baseCol * (headSum * 4.2 * smoothstep(0.86, 0.997, align));
+        }
         vec3 headCol = vec3(0.96, 0.985, 1.0);
         if (roadSurface) {
             // Ограничиваем яркость только вклада проектора. Фактура полотна
@@ -2206,6 +2239,8 @@ void main() {
         wNormalDetail = GLES30.glGetUniformLocation(worldProg, "uNormalDetail")
         wRoadNormal = GLES30.glGetUniformLocation(worldProg, "uRoadNormal")
         wRoadRough = GLES30.glGetUniformLocation(worldProg, "uRoadRough")
+        wRoadWear = GLES30.glGetUniformLocation(worldProg, "uRoadWear")
+        wRoadPortals = GLES30.glGetUniformLocation(worldProg, "uRoadPortals")
         wUseRoadPbr = GLES30.glGetUniformLocation(worldProg, "uUseRoadPbr")
         wWetEnabled = GLES30.glGetUniformLocation(worldProg, "uWetEnabled")
         wMicroDetail = GLES30.glGetUniformLocation(worldProg, "uMicroDetail")
@@ -2244,6 +2279,7 @@ void main() {
         GLES30.glUniform1i(wShadowMap, 3)
         GLES30.glUniform1i(wRoadNormal, 4)
         GLES30.glUniform1i(wRoadRough, 5)
+        GLES30.glUniform1i(wRoadWear, 6)
 
         // 3. Nissan Silvia S15
         modelProg = linkProgram(modelVS, modelFS)
@@ -2573,10 +2609,10 @@ void main() {
             WorldMaterialType.CURTAIN_TOWER -> { albTex = ct.curtainFacadeAlbedo; auxTex = ct.curtainFacadeEmissive }
             WorldMaterialType.NEON_SIGN -> { albTex = ct.neonSignAtlas; auxTex = texManager.blackTexId }
             WorldMaterialType.GANTRY_SIGN -> { albTex = ct.gantrySignAtlas; auxTex = texManager.blackTexId }
-            WorldMaterialType.SIDEWALK -> { albTex = ct.sidewalkAlbedo; auxTex = ct.roadWetMacro }
+            WorldMaterialType.SIDEWALK -> { albTex = if (selectedMap == MapId.TOUGE_PASS) ct.tougeVerge else ct.sidewalkAlbedo; auxTex = ct.roadWetMacro }
             WorldMaterialType.PROP_ATLAS -> { albTex = ct.streetPropAtlas; auxTex = texManager.blackTexId }
             WorldMaterialType.FOLIAGE -> { albTex = ct.foliageAlbedo; auxTex = texManager.blackTexId }
-            WorldMaterialType.CURVE_CHEVRON -> { albTex = ct.curveChevronAlbedo; auxTex = ct.roadWetMacro }
+            WorldMaterialType.ROAD_HARDWARE -> { albTex = texManager.whiteTexId; auxTex = ct.roadWetMacro }
             WorldMaterialType.ROAD_MARKING -> { albTex = ct.roadMarkingAlbedo; auxTex = ct.roadWetMacro }
             WorldMaterialType.MOUNTAIN_ROCK -> { albTex = ct.mountainRockAlbedo; auxTex = ct.mountainRockNormal }
             else -> { albTex = texManager.whiteTexId; auxTex = texManager.blackTexId }
@@ -2659,6 +2695,9 @@ void main() {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ct.roadPbrNormal)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE5)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ct.roadPbrRough)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE6)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ct.roadWear)
+        GLES30.glUniform4fv(wRoadPortals, 1, world.roadPortals, 0)
 
         GLES30.glUniform3fv(wHeadL, 1, beamL, 0)
         GLES30.glUniform3fv(wHeadR, 1, beamR, 0)
@@ -2691,6 +2730,8 @@ void main() {
         var lastMatId = -1
         val maxLod = quality.maxLodTier
         val detailDistSq = quality.detailDrawDist * quality.detailDrawDist
+        val hardwareDist = 96f + 28f * quality.tierIndex
+        val hardwareDistSq = hardwareDist * hardwareDist
         for (ci in 0 until world.chunks.size) {
             val chunk = world.chunks[ci]
             if (!frustum.isAabbVisible(chunk.aabb)) continue
@@ -2698,17 +2739,19 @@ void main() {
             for (bi in 0 until batches.size) {
                 val b = batches[bi]
                 if (b.lodTier > maxLod) continue
-                if (b.lodTier == maxLod && maxLod > 0 && detailDistSq > 0f) {
+                val hardware = b.materialType == WorldMaterialType.ROAD_HARDWARE
+                if (hardware || (b.lodTier == maxLod && maxLod > 0 && detailDistSq > 0f)) {
                     val cx = ex.coerceIn(b.aabb.minX, b.aabb.maxX)
                     val cz = ez.coerceIn(b.aabb.minZ, b.aabb.maxZ)
                     val dx = cx - ex
                     val dz = cz - ez
-                    if (dx * dx + dz * dz > detailDistSq) continue
+                    val limitSq = if (hardware) hardwareDistSq else detailDistSq
+                    if (dx * dx + dz * dz > limitSq) continue
                 }
                 if (!frustum.isAabbVisible(b.aabb)) continue
                 if (b.materialType.id != lastMatId) {
                     bindWorldMaterial(b.materialType, ct)
-                    if (b.materialType == WorldMaterialType.ROAD_MARKING || b.materialType == WorldMaterialType.CURVE_CHEVRON) {
+                    if (b.materialType == WorldMaterialType.ROAD_MARKING || b.materialType == WorldMaterialType.ROAD_HARDWARE) {
                         GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
                         GLES30.glPolygonOffset(-2.0f, -2.0f)
                     } else {
@@ -3057,7 +3100,7 @@ void main() {
                 for (bi in 0 until batches.size) {
                     val b = batches[bi]
                     if (b.lodTier > maxLod) continue
-                    if (b.materialType == WorldMaterialType.ROAD || b.materialType == WorldMaterialType.CURVE_CHEVRON || b.materialType == WorldMaterialType.ROAD_MARKING || b.materialType == WorldMaterialType.SIDEWALK) continue
+                    if (b.materialType == WorldMaterialType.ROAD || b.materialType == WorldMaterialType.ROAD_HARDWARE || b.materialType == WorldMaterialType.ROAD_MARKING || b.materialType == WorldMaterialType.SIDEWALK) continue
                     val ba = b.aabb
                     if (ba.maxX < centerX - batchR || ba.minX > centerX + batchR || ba.maxZ < centerZ - batchR || ba.minZ > centerZ + batchR) continue
                     b.mesh.draw()

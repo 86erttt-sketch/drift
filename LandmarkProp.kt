@@ -66,7 +66,6 @@ class LandmarkPropManager {
         release()
         try {
             bundles["jp_vending"] = buildVendingMachineBundle(texManager, propAtlasTexId)
-            bundles["jp_pole_wires"] = buildUtilityPoleBundle(texManager, withSpanWires = true)
             bundles["jp_pole_box"] = buildUtilityPoleBundle(texManager, withSpanWires = false)
             bundles["jp_traffic_light"] = buildTrafficLightBundle(texManager, propAtlasTexId)
             bundles["jp_street_sign"] = buildStreetSignBundle(texManager, propAtlasTexId)
@@ -99,6 +98,7 @@ class LandmarkPropManager {
     ) {
         val bundle = bundles[assetKey] ?: return
         val i = ((seg % track.n) + track.n) % track.n
+        if (track.isBridge[i] || track.isTunnel[i]) return
         val lx = track.lx(i)
         val lz = track.lz(i)
         val px = track.cx[i] + lx * side * offset
@@ -111,15 +111,16 @@ class LandmarkPropManager {
 
         val wm = FloatArray(16)
         Matrix.setIdentityM(wm, 0)
-        Matrix.translateM(wm, 0, px, 0.16f, pz)
+        val streetY = CITY_STREET_Y + 0.16f
+        Matrix.translateM(wm, 0, px, streetY, pz)
         Matrix.rotateM(wm, 0, finalYaw, 0f, 1f, 0f)
         Matrix.scaleM(wm, 0, scale, scale, scale)
 
         val r = bundle.boundingRadius * scale * 1.15f
         val h = bundle.maxHeight * scale + 0.8f
-        val aabb = Aabb(px - r, -0.3f, pz - r, px + r, h, pz + r)
+        val aabb = Aabb(px - r, streetY - 0.3f, pz - r, px + r, streetY + h, pz + r)
         instances.add(LandmarkInstance(
-            LandmarkPlacement(id, assetKey, px, 0.16f, pz, finalYaw, scale, maxDrawDist, false),
+            LandmarkPlacement(id, assetKey, px, streetY, pz, finalYaw, scale, maxDrawDist, false),
             bundle,
             wm,
             aabb
@@ -129,7 +130,7 @@ class LandmarkPropManager {
             val rad = Math.toRadians(finalYaw.toDouble()).toFloat()
             val lpx = px + sin(rad) * lightForwardPush
             val lpz = pz + cos(rad) * lightForwardPush
-            lanternLights.add(WorldPointLight(lpx, lightY, lpz, lightColor[0], lightColor[1], lightColor[2]))
+            lanternLights.add(WorldPointLight(lpx, streetY + lightY, lpz, lightColor[0], lightColor[1], lightColor[2]))
         }
     }
 
@@ -139,13 +140,10 @@ class LandmarkPropManager {
         for ((idx, s) in vendingSegs.withIndex()) {
             if (track.isBridge[s] || track.isTunnel[s]) continue
             val side = if (idx % 2 == 0) 1f else -1f
-            val off = track.halfWidth[s] + 2.65f
-            val coolLight = (idx % 3 != 1)
-            val lCol = if (coolLight) floatArrayOf(0.80f, 0.92f, 1.0f) else floatArrayOf(1.0f, 0.86f, 0.62f)
+            val off = track.halfWidth[s] + 3.47f
             addInstance(
                 track, "jp_vm_$idx", "jp_vending", seg = s, side = side, offset = off,
-                yawOffsetDeg = if (idx % 2 == 0) 3f else -4f, scale = 1.0f, maxDrawDist = 175f,
-                lightColor = if (idx % 2 == 0) lCol else null, lightY = 1.75f, lightForwardPush = 1.15f
+                yawOffsetDeg = if (idx % 2 == 0) 3f else -4f, scale = 1.0f, maxDrawDist = 120f
             )
         }
 
@@ -153,7 +151,7 @@ class LandmarkPropManager {
         val trafficSegs = intArrayOf(11, 74, 132, 222, 355, 455, 560, 675, 745, 818, 926)
         for ((idx, s) in trafficSegs.withIndex()) {
             val side = if (idx % 2 == 0) 1f else -1f
-            val off = track.halfWidth[s] + 1.48f
+            val off = track.halfWidth[s] + 3.80f
             addInstance(
                 track, "jp_tl_$idx", "jp_traffic_light", seg = s, side = side, offset = off,
                 yawOffsetDeg = 0f, scale = 1.0f, maxDrawDist = 230f
@@ -164,7 +162,7 @@ class LandmarkPropManager {
         val signSegs = intArrayOf(3, 66, 148, 286, 388, 504, 612, 718, 778, 860, 948)
         for ((idx, s) in signSegs.withIndex()) {
             val side = if (idx % 2 == 0) -1f else 1f
-            val off = track.halfWidth[s] + 1.42f
+            val off = track.halfWidth[s] + 3.55f
             addInstance(
                 track, "jp_sg_$idx", "jp_street_sign", seg = s, side = side, offset = off,
                 yawOffsetDeg = 0f, scale = 1.0f, maxDrawDist = 195f
@@ -175,7 +173,7 @@ class LandmarkPropManager {
         for (s in 16 until track.n step 26) {
             if (track.isBridge[s] || track.isTunnel[s]) continue
             val side = if ((s / 26) % 2 == 0) -1f else 1f
-            val off = track.halfWidth[s] + 1.55f
+            val off = track.halfWidth[s] + 2.86f
             addInstance(
                 track, "jp_cl_$s", "jp_street_cluster", seg = s, side = side, offset = off,
                 yawOffsetDeg = 0f, scale = 1.0f, maxDrawDist = 165f
@@ -184,9 +182,9 @@ class LandmarkPropManager {
 
         // 5. Японские электрические столбы с проводами вдоль улиц
         for (s in 8 until track.n step 20) {
-            if (track.isBridge[s] || track.isTunnel[s]) continue
-            val side = if ((s / 20) % 2 == 0) 1f else -1f
-            val off = track.halfWidth[s] + 1.85f
+            if (!CityBuilder.hasStreetPole(track, s)) continue
+            val side = CityBuilder.streetSide(s)
+            val off = track.halfWidth[s] + 3.65f
             val key = "jp_pole_box"
             addInstance(
                 track, "jp_pl_$s", key, seg = s, side = side, offset = off,

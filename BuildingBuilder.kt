@@ -17,7 +17,8 @@ import kotlin.math.sqrt
 private class BuildingTransform(
     private val ox: Float,
     private val oz: Float,
-    yawRad: Float
+    yawRad: Float,
+    private val baseY: Float = 0f
 ) {
     private val c = cos(yawRad)
     private val s = sin(yawRad)
@@ -36,10 +37,10 @@ private class BuildingTransform(
         lnx: Float, lny: Float, lnz: Float
     ) {
         b.quadUv(
-            wx(x0, z0), y0, wz(x0, z0), u0, v0,
-            wx(x1, z1), y1, wz(x1, z1), u1, v1,
-            wx(x2, z2), y2, wz(x2, z2), u2, v2,
-            wx(x3, z3), y3, wz(x3, z3), u3, v3,
+            wx(x0, z0), baseY + y0, wz(x0, z0), u0, v0,
+            wx(x1, z1), baseY + y1, wz(x1, z1), u1, v1,
+            wx(x2, z2), baseY + y2, wz(x2, z2), u2, v2,
+            wx(x3, z3), baseY + y3, wz(x3, z3), u3, v3,
             wnx(lnx, lnz), lny, wnz(lnx, lnz)
         )
     }
@@ -118,7 +119,7 @@ private class BuildingTransform(
     }
 
     fun strut(b: WorldBatchBuilder, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, r: Float) {
-        b.cable(wx(x0, z0), y0, wz(x0, z0), wx(x1, z1), y1, wz(x1, z1), r)
+        b.cable(wx(x0, z0), baseY + y0, wz(x0, z0), wx(x1, z1), baseY + y1, wz(x1, z1), r)
     }
 
     fun emissive(b: WorldBatchBuilder, lx: Float, ly: Float, lz: Float, sx: Float, sy: Float, sz: Float, codeU: Float) {
@@ -557,6 +558,89 @@ object TokyoArchitecture {
      * - Проход 1: сплошной первый ряд уличной застройки (200+ зданий) прямо за тротуаром по обе стороны трассы
      * - Проход 2: 2-й и 3-й ряды застройки (280+ зданий) для глубины городских кварталов без просветов пустоты
      */
+    // Высотные группы резервируют участки до застройки первого ряда.
+    // Радиус охватывает всю диагональ подиума, включая повёрнутые углы.
+    private fun skyline(
+        t: Track, perChunk: Int, batch: (Int, Int, WorldMaterialType) -> WorldBatchBuilder,
+        xs: FloatArray, zs: FloatArray, radii: FloatArray, heights: FloatArray
+    ): Int {
+        val random = Random(43012)
+        var count = 0
+        for (district in intArrayOf(58, 185, 296, 456, 608, 735, 823, 937)) {
+            val side = if (district % 3 == 0) -1f else 1f
+            var accepted = 0
+            for (attempt in 0 until 70) {
+                if (accepted == 6) break
+                val ref = (district + random.nextInt(59) - 29 + t.n) % t.n
+                val off = side * (68f + random.nextFloat() * 176f)
+                val x = t.cx[ref] + t.lx(ref) * off
+                val z = t.cz[ref] + t.lz(ref) * off
+                val hw = 10f + random.nextFloat() * 10f
+                val hd = 9f + random.nextFloat() * 8f
+                val r = sqrt(hw * hw + hd * hd) + 2f
+                val nearest = t.nearest(x, z)
+                val dx = x - t.cx[nearest]; val dz = z - t.cz[nearest]
+                val dist = sqrt(dx * dx + dz * dz)
+                if (dist < r + 43f || dist > 255f) continue
+                if ((x - 190f) * (x - 190f) + (z - 175f) * (z - 175f) < (r + 37f) * (r + 37f)) continue
+                var clear = true
+                for (k in 0 until count) {
+                    val a = xs[k] - x; val b = zs[k] - z
+                    val limit = radii[k] + r + 6f
+                    if (a * a + b * b < limit * limit) { clear = false; break }
+                }
+                if (!clear) continue
+                val ch = nearest / perChunk
+                val h = 29f + min(dist, 190f) * 0.32f + random.nextFloat() * 38f + if (accepted == 0) 42f else 0f
+                val kind = (district + accepted) % 4
+                val mat = when (kind) {
+                    0 -> WorldMaterialType.TECH_TOWER
+                    1 -> WorldMaterialType.CURTAIN_TOWER
+                    2 -> WorldMaterialType.GLASS_TOWER
+                    else -> WorldMaterialType.RESIDENTIAL_TOWER
+                }
+                val facade = batch(0, ch, mat)
+                val concrete = batch(0, ch, WorldMaterialType.CONCRETE)
+                val metal = batch(0, ch, WorldMaterialType.DARK_METAL)
+                val detail = batch(1, ch, WorldMaterialType.DARK_METAL)
+                val glow = batch(0, ch, WorldMaterialType.EMISSIVE_FIXTURE)
+                val tr = BuildingTransform(x, z, atan2(-dx, -dz) + (random.nextFloat() - 0.5f) * 0.52f)
+                val u = random.nextFloat() * 3f
+                val scale = when (kind) { 0 -> 0.016f; 3 -> 0.022f; else -> 0.018f }
+                val step = h * (0.60f + 0.055f * kind)
+                val capW = hw * (if (kind == 0) 0.56f else 0.78f)
+                val capD = hd * 0.81f
+                val shift = (hw - capW) * (if (kind % 2 == 0) 0.72f else -0.72f)
+                tr.box(concrete, 0f, (CITY_STREET_Y + 5f) * 0.5f, 0f, hw * 2f, 5f - CITY_STREET_Y, hd * 2f)
+                val (px, pz) = if (kind == 1) cylinderPoly(hw, hd, 12) else chamferPoly(hw, hd, hw * 0.18f)
+                tr.prism(facade, px, pz, 0f, 0f, 5f, step, scale, u)
+                tr.prism(metal, px, pz, 0f, 0f, step, step + 1.45f, 0.12f)
+                if (kind == 1) {
+                    val (cx, cz) = cylinderPoly(capW, capD, 12)
+                    tr.prism(facade, cx, cz, shift, 0f, step + 1.45f, h, scale, u + 1.6f)
+                } else {
+                    tr.box(facade, shift, (step + 1.45f + h) * 0.5f, 0f, capW * 2f, h - step - 1.45f, capD * 2f, scale, u + 1.6f)
+                }
+                tr.box(metal, shift, h + 1.63f, 0f, capW * 1.14f, 3.26f, capD * 1.12f)
+                if (kind == 0 || kind == 2) {
+                    tr.emissive(glow, shift, h + 2.85f, 0f, capW * 1.16f, 0.19f, capD * 1.15f, if (kind == 0) 0.65f else 0.05f)
+                }
+                for (k in -1..1 step 2) {
+                    tr.box(detail, shift + capW * k * 0.33f, h + 3.94f, 0f, 2.12f, 1.40f, 4.2f)
+                }
+                if (h > 85f) {
+                    val mast = if (kind == 2) 12f else 5.6f
+                    tr.box(metal, shift, h + 3.2f + mast * 0.5f, 0f, 0.38f, mast, 0.38f)
+                    tr.emissive(batch(0, ch, WorldMaterialType.AVIATION_BEACON), shift, h + mast + 3.40f, 0f, 0.56f, 0.48f, 0.56f, 0.85f)
+                }
+                xs[count] = x; zs[count] = z; radii[count] = r; heights[count] = h
+                count++
+                accepted++
+            }
+        }
+        return count
+    }
+
     fun populateCity(
         t: Track,
         numChunks: Int,
@@ -579,17 +663,18 @@ object TokyoArchitecture {
         // === 1. ПРИДОРОЖНЫЕ ЯПОНСКИЕ ДЕРЕВЬЯ С ЧУГУННЫМИ РЕШЁТКАМИ ===
         for (seg in 4 until t.n step 12) {
             if (t.isBridge[seg] || t.isTunnel[seg]) continue
-            if (t.section[seg] == 1 && seg % 24 != 0) continue
+            if (t.section[seg] == 1 && (seg / 12) % 2 != 0) continue
             val side = if ((seg / 12) % 2 == 0) 1f else -1f
             val off = t.halfWidth[seg] + 3.25f
             val tx = t.cx[seg] + t.lx(seg) * side * off
             val tz = t.cz[seg] + t.lz(seg) * side * off
+            if (CityBuilder.touchesOverpass(t, tx, tz, 2.35f)) continue
             val chT = (seg / segsPerChunk).coerceIn(0, numChunks - 1)
             val trunkB = lodB(0, chT, WorldMaterialType.DARK_METAL)
             val leafB = lodB(0, chT, WorldMaterialType.FOLIAGE)
-            val treeH = 4.6f + rnd.nextFloat() * 2.6f
+            val treeH = 6.8f + rnd.nextFloat() * 3.1f
             val yawT = rnd.nextFloat() * 6.28f
-            val trT = BuildingTransform(tx, tz, yawT)
+            val trT = BuildingTransform(tx, tz, yawT, CITY_STREET_Y)
             trT.box(trunkB, 0f, 0.20f, 0f, 1.30f, 0.08f, 1.30f, 0.3f)
             trT.box(trunkB, 0f, treeH * 0.44f, 0f, 0.28f, treeH * 0.85f, 0.28f, 0.25f)
             val crR = 1.55f + rnd.nextFloat() * 0.72f
@@ -607,7 +692,8 @@ object TokyoArchitecture {
         val placedZ = FloatArray(maxBuildings)
         val placedR = FloatArray(maxBuildings)
         val placedH = FloatArray(maxBuildings)
-        var placed = 0
+        val towerCount = skyline(t, segsPerChunk, lodB, placedX, placedZ, placedR, placedH)
+        var placed = towerCount
         var tries = 0
 
         // Сплошной список слотов первого ряда по ОБЕИМ сторонам улицы (шаг 6 сегментов ~ 14-16 м!)
@@ -745,6 +831,8 @@ object TokyoArchitecture {
 
             // Проверка против пересечения с соседними изогнутыми участками трассы (особенно в шпильках!)
             val diagR = 0.50f * sqrt(bw * bw + bd * bd) + 0.8f
+            if ((x - 190f) * (x - 190f) + (z - 175f) * (z - 175f) < (diagR + 32f) * (diagR + 32f)) continue
+            if (CityBuilder.touchesOverpass(t, x, z, diagR)) continue
             var clearRoad = true
             for (k in 0 until t.n step 4) {
                 val segDiff = min(
@@ -758,6 +846,12 @@ object TokyoArchitecture {
                     t.halfWidth[k] + 4.6f + diagR
                 }
                 if (dx * dx + dz * dz < req * req) { clearRoad = false; break }
+                if (k in 128..220) {
+                    val off = t.halfWidth[k] + 18f
+                    val rx = dx + t.lx(k) * off; val rz = dz + t.lz(k) * off
+                    val gap = diagR + 7.4f
+                    if (rx * rx + rz * rz < gap * gap) { clearRoad = false; break }
+                }
             }
             if (!clearRoad) continue
 
@@ -766,7 +860,7 @@ object TokyoArchitecture {
             var clearBuildings = true
             for (p in 0 until placed) {
                 val dx = x - placedX[p]; val dz = z - placedZ[p]
-                val minGap = packR + placedR[p]
+                val minGap = (if (p < towerCount) diagR else packR) + placedR[p]
                 if (dx * dx + dz * dz < minGap * minGap) { clearBuildings = false; break }
             }
             if (!clearBuildings) continue
@@ -774,7 +868,10 @@ object TokyoArchitecture {
             placedX[placed] = x
             placedZ[placed] = z
             placedR[placed] = packR
-            placedH[placed] = bh
+            // Торговые этажи на уровне эстакады опираются на нижние офисные секции.
+            val podium = archetype != 6 && ((isFrontPass && effectiveZone != 1) || (!isFrontPass && placed % 3 == 0))
+            val baseY = if (podium) 0f else CITY_STREET_Y
+            placedH[placed] = baseY + bh
 
             val ch = (nearestSeg / segsPerChunk).coerceIn(0, numChunks - 1)
             val concCore = lodB(0, ch, WorldMaterialType.CONCRETE)
@@ -789,12 +886,12 @@ object TokyoArchitecture {
             val roadB = lodB(0, ch, WorldMaterialType.ROAD)
 
             // Воздушные провода между соседними зданиями через узкие переулки
-            if (placed > 0 && archetype != 6 && effectiveZone != 2) {
-                for (prev in (placed - 1) downTo max(0, placed - 10)) {
+            if (placed > towerCount && archetype != 6 && effectiveZone != 2) {
+                for (prev in (placed - 1) downTo max(towerCount, placed - 10)) {
                     val dx = x - placedX[prev]; val dz = z - placedZ[prev]
                     val dist = sqrt(dx * dx + dz * dz)
-                    if (dist in 10f..22f && placedH[prev] > 5.5f) {
-                        val wy = min(min(bh, placedH[prev]), 8.4f) - 0.8f
+                    if (dist in 10f..22f && placedH[prev] > 5.5f && placedH[placed] > 5.5f) {
+                        val wy = min(min(placedH[placed], placedH[prev]), 8.4f) - 0.8f
                         val mx = (x + placedX[prev]) * 0.5f; val mz = (z + placedZ[prev]) * 0.5f
                         metalDet.cable(x, wy, z, mx, wy - 0.42f, mz, 0.024f)
                         metalDet.cable(mx, wy - 0.42f, mz, placedX[prev], wy, placedZ[prev], 0.024f)
@@ -817,11 +914,11 @@ object TokyoArchitecture {
             val uvOx = rnd.nextFloat() * 4f
             val uvOy = rnd.nextFloat() * 4f
             val uvScale = when (facadeMat) {
-                WorldMaterialType.GLASS_TOWER -> 0.042f
-                WorldMaterialType.BRUTALIST_TOWER, WorldMaterialType.TERRACOTTA_TOWER -> 0.048f
-                WorldMaterialType.COMMERCIAL_TOWER -> 0.052f
-                WorldMaterialType.RESIDENTIAL_TOWER -> 0.056f
-                else -> 0.064f
+                WorldMaterialType.GLASS_TOWER -> 0.019f
+                WorldMaterialType.BRUTALIST_TOWER, WorldMaterialType.TERRACOTTA_TOWER -> 0.029f
+                WorldMaterialType.COMMERCIAL_TOWER -> 0.023f
+                WorldMaterialType.RESIDENTIAL_TOWER -> 0.024f
+                else -> 0.032f
             }
 
             val toRoadX = t.cx[nearestSeg] - x
@@ -829,7 +926,11 @@ object TokyoArchitecture {
             val toRoadLen = max(0.01f, sqrt(toRoadX * toRoadX + toRoadZ * toRoadZ))
             val faceRoadYaw = atan2(toRoadX / toRoadLen, toRoadZ / toRoadLen)
             val isFrontRow = isFrontPass || (toRoadLen < 42f)
-            val tr = BuildingTransform(x, z, faceRoadYaw)
+            val tr = BuildingTransform(x, z, faceRoadYaw, baseY)
+            if (podium) {
+                tr.box(bodyB, 0f, CITY_STREET_Y * 0.5f, 0f, bw, -CITY_STREET_Y, bd, uvScale, uvOx, uvOy + 1f)
+                tr.box(metalCore, 0f, -0.18f, 0f, bw + 0.30f, 0.36f, bd + 0.30f)
+            }
             val hw = bw * 0.5f; val hd = bd * 0.5f
 
             when (archetype) {
@@ -867,7 +968,7 @@ object TokyoArchitecture {
                     tr.pitchedRoof(metalCore, concCore, 0f, gH + uH, 1.45f, -0.2f, bw, bd - 0.3f, 0.55f)
                     if (isFrontRow) {
                         val lc = signLightPalette[0]
-                        neonLights.add(WorldPointLight(tr.wx(0f, hd + 2.2f), 3.2f, tr.wz(0f, hd + 2.2f), lc[0], lc[1], lc[2]))
+                        neonLights.add(WorldPointLight(tr.wx(0f, hd + 2.2f), baseY + 3.2f, tr.wz(0f, hd + 2.2f), lc[0], lc[1], lc[2]))
                     }
                 }
 
@@ -890,7 +991,7 @@ object TokyoArchitecture {
                     buildRooftopDeck(tr, concCore, concDet, metalDet, metalUltra, 0f, gH + 0.4f + uH, -0.15f, bw, bd - 0.4f, isFrontRow, rnd)
                     if (isFrontRow) {
                         val lc = signLightPalette[2]
-                        neonLights.add(WorldPointLight(tr.wx(0f, hd + 2.4f), 3.1f, tr.wz(0f, hd + 2.4f), lc[0], lc[1], lc[2]))
+                        neonLights.add(WorldPointLight(tr.wx(0f, hd + 2.4f), baseY + 3.1f, tr.wz(0f, hd + 2.4f), lc[0], lc[1], lc[2]))
                     }
                 }
 
@@ -967,7 +1068,7 @@ object TokyoArchitecture {
                     tr.box(metalDet, -hw - 0.28f, bh * 0.56f - sH * 0.32f, hd * 0.35f, 0.55f, 0.12f, 0.12f, 0.25f)
                     if (isFrontRow) {
                         val lc = signLightPalette[signIdx % signLightPalette.size]
-                        neonLights.add(WorldPointLight(tr.wx(-hw - 1.6f, hd + 1.2f), min(bh * 0.5f, 9.5f), tr.wz(-hw - 1.6f, hd + 1.2f), lc[0], lc[1], lc[2]))
+                        neonLights.add(WorldPointLight(tr.wx(-hw - 1.6f, hd + 1.2f), baseY + min(bh * 0.5f, 9.5f), tr.wz(-hw - 1.6f, hd + 1.2f), lc[0], lc[1], lc[2]))
                     }
                     buildRooftopDeck(tr, concCore, concDet, metalDet, metalUltra, 0f, bh, 0f, bw, bd, isFrontRow, rnd)
                 }
@@ -1030,7 +1131,7 @@ object TokyoArchitecture {
                     tr.emissive(emiB, -hw + 0.65f, 6.3f, -hd + 1.15f, 0.75f, 0.14f, 0.36f, 0.05f)
                     if (isFrontRow) {
                         val lc = signLightPalette[4]
-                        neonLights.add(WorldPointLight(tr.wx(0f, hd - 0.5f), 4.2f, tr.wz(0f, hd - 0.5f), lc[0], lc[1], lc[2]))
+                        neonLights.add(WorldPointLight(tr.wx(0f, hd - 0.5f), baseY + 4.2f, tr.wz(0f, hd - 0.5f), lc[0], lc[1], lc[2]))
                     }
                 }
 
@@ -1065,7 +1166,7 @@ object TokyoArchitecture {
                     tr.neonSign(neonB, hw + 0.52f, rightH * 0.60f, hd * 0.25f, 0.34f, min(rightH * 0.62f, 4.2f), 1.35f, s2)
                     if (isFrontRow) {
                         val lc = signLightPalette[if (rightSlot == 7) 1 else 2]
-                        neonLights.add(WorldPointLight(tr.wx(0f, hd + 2.2f), 3.3f, tr.wz(0f, hd + 2.2f), lc[0], lc[1], lc[2]))
+                        neonLights.add(WorldPointLight(tr.wx(0f, hd + 2.2f), baseY + 3.3f, tr.wz(0f, hd + 2.2f), lc[0], lc[1], lc[2]))
                     }
                 }
 
@@ -1114,7 +1215,7 @@ object TokyoArchitecture {
                     tr.neonSign(neonB, hw + 0.62f, bh * 0.58f, hd * 0.35f, 0.40f, min(bh * 0.45f, 6.2f), 1.75f, signIdx)
                     if (isFrontRow) {
                         val lc = signLightPalette[signIdx % signLightPalette.size]
-                        neonLights.add(WorldPointLight(tr.wx(hw + 1.4f, hd + 1.4f), min(bh * 0.45f, 9.0f), tr.wz(hw + 1.4f, hd + 1.4f), lc[0], lc[1], lc[2]))
+                        neonLights.add(WorldPointLight(tr.wx(hw + 1.4f, hd + 1.4f), baseY + min(bh * 0.45f, 9.0f), tr.wz(hw + 1.4f, hd + 1.4f), lc[0], lc[1], lc[2]))
                     }
                     buildRooftopDeck(tr, concCore, concDet, metalDet, metalUltra, 0f, bh + 1.2f, 0f, bw + 0.6f, bd + 0.6f, isFrontRow, rnd)
                 }
@@ -1166,7 +1267,7 @@ object TokyoArchitecture {
                         buildFireEscape(tr, metalDet, metalUltra, -hw - 0.05f, podH, bh - 1.2f, -0.3f, -1f)
                         buildAcAndPipesCluster(tr, metalDet, metalUltra, hw - 0.1f, podH, bh - 0.6f, -hd * 0.35f, 1f, true)
                         val lc = signLightPalette[rnd.nextInt(signLightPalette.size)]
-                        neonLights.add(WorldPointLight(tr.wx(hw * 0.4f, hd + 2.0f), 4.2f, tr.wz(hw * 0.4f, hd + 2.0f), lc[0], lc[1], lc[2]))
+                        neonLights.add(WorldPointLight(tr.wx(hw * 0.4f, hd + 2.0f), baseY + 4.2f, tr.wz(hw * 0.4f, hd + 2.0f), lc[0], lc[1], lc[2]))
                     }
                     buildRooftopDeck(tr, concCore, concDet, metalDet, metalUltra, 0f, bh, 0f, bw - chC * 0.8f, bd - chC * 0.8f, isFrontRow, rnd)
                 }
@@ -1208,7 +1309,7 @@ object TokyoArchitecture {
                     tr.pitchedRoof(metalCore, concCore, 0f, gH + uH, 1.75f, -0.25f, bw + 0.2f, bd - 0.3f, 0.75f)
                     if (isFrontRow) {
                         val lc = signLightPalette[0]
-                        neonLights.add(WorldPointLight(tr.wx(0f, hd + 2.2f), 3.0f, tr.wz(0f, hd + 2.2f), lc[0], lc[1], lc[2]))
+                        neonLights.add(WorldPointLight(tr.wx(0f, hd + 2.2f), baseY + 3.0f, tr.wz(0f, hd + 2.2f), lc[0], lc[1], lc[2]))
                     }
                 }
 
@@ -1234,7 +1335,7 @@ object TokyoArchitecture {
                     buildRooftopDeck(tr, concCore, concDet, metalDet, metalUltra, 0f, gH + uH, -0.25f, bw, bd - 0.3f, isFrontRow, rnd)
                     if (isFrontRow) {
                         val lc = signLightPalette[1]
-                        neonLights.add(WorldPointLight(tr.wx(0f, hd + 2.2f), 3.1f, tr.wz(0f, hd + 2.2f), lc[0], lc[1], lc[2]))
+                        neonLights.add(WorldPointLight(tr.wx(0f, hd + 2.2f), baseY + 3.1f, tr.wz(0f, hd + 2.2f), lc[0], lc[1], lc[2]))
                     }
                 }
             }

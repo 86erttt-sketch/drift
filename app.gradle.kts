@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.shutoku"
         minSdk = 24
         targetSdk = 34
-        versionCode = 79
-        versionName = "2.41-touge-drift-fx"
+        versionCode = 81
+        versionName = "2.43-shutoku-city"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

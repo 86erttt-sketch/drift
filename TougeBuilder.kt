@@ -19,7 +19,7 @@ import kotlin.math.sqrt
  *   (шаг 6 м по всей зоне [-320..664] x [-340..584], 36 чанков с frustum culling + 360° горные хребты до 1820 м).
  * - В каждой точке (x, z) существует ровно ОДНА высота земли: горы математически НЕ МОГУТ
  *   налезть на асфальт, перекрыть шпильку или прорезать кроны деревьев!
- * - Дорожное полотно 100% сохраняет геометрию, UV, разметку и PBR мокрого асфальта первой карты (WorldMaterialType.ROAD).
+ * - Геометрия полотна берётся из Track. Двухполосный профиль и метки дороги готовит RoadLayout.
  * - Реалистичные круглые 3D-знаки 60, жёлтые шевроны, горный мост над ущельем, скальный тоннель и вкопанные валуны.
  */
 object TougeBuilder {
@@ -253,6 +253,7 @@ object TougeBuilder {
         fun roadLodB(tier: Int, ch: Int, mat: WorldMaterialType): WorldBatchBuilder =
             roadBuilders[tier][((ch % NUM_ROAD_CHUNKS) + NUM_ROAD_CHUNKS) % NUM_ROAD_CHUNKS][mat.id]
 
+        val pavement = RoadLayout(t)
         val spatialGrid = RoadSpatialGrid(t)
         val hf = computeHeightfield(t)
         activeHeightfield = hf
@@ -286,21 +287,13 @@ object TougeBuilder {
             val tunB = roadLodB(0, ch, WorldMaterialType.TUNNEL_WALL)
             val emiB = roadLodB(0, ch, WorldMaterialType.EMISSIVE_FIXTURE)
             val signB = roadLodB(0, ch, WorldMaterialType.GANTRY_SIGN)
-            val shoulderB = roadLodB(0, ch, WorldMaterialType.SIDEWALK)
-            val chevronB = roadLodB(0, ch, WorldMaterialType.CURVE_CHEVRON)
+            val shoulderB = if (t.isBridge[i] || t.isTunnel[i]) concB
+                            else roadLodB(0, ch, WorldMaterialType.SIDEWALK)
+            val hardware = roadLodB(0, ch, WorldMaterialType.ROAD_HARDWARE)
             val rockB = roadLodB(0, ch, WorldMaterialType.MOUNTAIN_ROCK)
             val rockDet = roadLodB(1, ch, WorldMaterialType.MOUNTAIN_ROCK)
 
-            // 1A. Основное полотно мокрого асфальта — 100% преемственность технологии и UV первой карты!
-            val v0 = t.cumDist[i] / 24.0f
-            val v1 = t.cumDist[i + 1] / 24.0f
-            roadB.quadUv(
-                t.cx[i] - li * w0, y0, t.cz[i] - lzi * w0, 0f, v0,
-                t.cx[i] + li * w0, y0, t.cz[i] + lzi * w0, 1f, v0,
-                t.cx[j] + lj * w1, y1, t.cz[j] + lzj * w1, 1f, v1,
-                t.cx[j] - lj * w1, y1, t.cz[j] - lzj * w1, 0f, v1,
-                rnx, rny, rnz
-            )
+            pavement.segment(i, roadB, roadLodB(0, ch, WorldMaterialType.ROAD_MARKING), hardware, rnx, rny, rnz)
 
             if (i == 0) {
                 val markB = roadLodB(0, ch, WorldMaterialType.ROAD_MARKING)
@@ -334,20 +327,20 @@ object TougeBuilder {
             val nextI = (i + 3) % t.n
             val curv = t.tx[prevI] * t.tz[nextI] - t.tz[prevI] * t.tx[nextI]
             val absCurv = abs(curv)
-            val outerSide = if (curv > 0f) -1f else 1f
+            val outerSide = if (curv > 0f) 1f else -1f
 
             // 1B. Обочины, стыковочная кромка к карте высот и отбойники W-beam
             for (side in floatArrayOf(-1f, 1f)) {
                 val nInX = -li * side; val nInZ = -lzi * side
                 val shIn0 = side * w0; val shIn1 = side * w1
                 val shOut0 = side * (w0 + 1.15f); val shOut1 = side * (w1 + 1.15f)
-                val swU0 = t.cumDist[i] / 4.5f; val swU1 = t.cumDist[i + 1] / 4.5f
+                val swU0 = pavement.station(i) / 6f; val swU1 = pavement.station(i + 1) / 6f
 
                 shoulderB.quadUv(
-                    t.cx[i] + li * shIn0, y0 - 0.01f, t.cz[i] + lzi * shIn0, swU0, 0.0f,
-                    t.cx[j] + lj * shIn1, y1 - 0.01f, t.cz[j] + lzj * shIn1, swU1, 0.0f,
-                    t.cx[j] + lj * shOut1, y1 + 0.03f, t.cz[j] + lzj * shOut1, swU1, 0.45f,
-                    t.cx[i] + li * shOut0, y0 + 0.03f, t.cz[i] + lzi * shOut0, swU0, 0.45f,
+                    t.cx[i] + li * shIn0, y0, t.cz[i] + lzi * shIn0, swU0, 0.01f,
+                    t.cx[j] + lj * shIn1, y1, t.cz[j] + lzj * shIn1, swU1, 0.01f,
+                    t.cx[j] + lj * shOut1, y1 + 0.01f, t.cz[j] + lzj * shOut1, swU1, 0.99f,
+                    t.cx[i] + li * shOut0, y0 + 0.01f, t.cz[i] + lzi * shOut0, swU0, 0.99f,
                     rnx, rny, rnz
                 )
 
@@ -402,24 +395,14 @@ object TougeBuilder {
             if (i % 4 == 0) {
                 val cRightX = t.cx[i] + li * (w0 + 0.21f); val cRightZ = t.cz[i] + lzi * (w0 + 0.21f)
                 val cLeftX = t.cx[i] - li * (w0 + 0.21f); val cLeftZ = t.cz[i] - lzi * (w0 + 0.21f)
-                val uCodeR = if (absCurv > 0.06f && outerSide > 0f) 0.45f else 0.25f
-                val uCodeL = if (absCurv > 0.06f && outerSide < 0f) 0.45f else 0.25f
-                emiB.emissiveBox(cRightX, y0 + 0.72f, cRightZ, 0.09f, 0.11f, 0.18f, uCodeR, yawSeg)
-                emiB.emissiveBox(cLeftX, y0 + 0.72f, cLeftZ, 0.09f, 0.11f, 0.18f, uCodeL, yawSeg)
+                val uCodeR = if (absCurv > 0.06f && outerSide > 0f) RoadLayout.AMBER else RoadLayout.WHITE
+                val uCodeL = if (absCurv > 0.06f && outerSide < 0f) RoadLayout.AMBER else RoadLayout.WHITE
+                hardware.emissiveBox(cRightX, y0 + 0.72f, cRightZ, 0.09f, 0.11f, 0.18f, uCodeR, yawSeg)
+                hardware.emissiveBox(cLeftX, y0 + 0.72f, cLeftZ, 0.09f, 0.11f, 0.18f, uCodeL, yawSeg)
             }
 
             // 1C. Шевроны и знаки крутых поворотов
             if (!t.isTunnel[i] && !t.isBridge[i] && absCurv > 0.085f) {
-                val chIn0 = outerSide * (w0 - 1.05f); val chIn1 = outerSide * (w1 - 1.05f)
-                val chOut0 = outerSide * (w0 - 0.10f); val chOut1 = outerSide * (w1 - 0.10f)
-                val chV0 = t.cumDist[i] / 5.0f; val chV1 = t.cumDist[i + 1] / 5.0f
-                chevronB.quadUv(
-                    t.cx[i] + li * chIn0, y0 + 0.009f, t.cz[i] + lzi * chIn0, 0f, chV0,
-                    t.cx[i] + li * chOut0, y0 + 0.009f, t.cz[i] + lzi * chOut0, 1f, chV0,
-                    t.cx[j] + lj * chOut1, y1 + 0.009f, t.cz[j] + lzj * chOut1, 1f, chV1,
-                    t.cx[j] + lj * chIn1, y1 + 0.009f, t.cz[j] + lzj * chIn1, 0f, chV1,
-                    rnx, rny, rnz
-                )
                 if (i % 5 == 0) {
                     val sx = t.cx[i] + li * outerSide * (w0 + 0.78f)
                     val sz = t.cz[i] + lzi * outerSide * (w0 + 0.78f)
@@ -684,7 +667,7 @@ object TougeBuilder {
         // === 4. ДАЛЬНЯЯ 360° ГОРНАЯ ПАНОРАМА ЗА ПРЕДЕЛАМИ КАРТЫ ВЫСОТ (r = 475..1820м) ===
         val groundMesh = buildOuterMountainHorizon(hf)
 
-        return CityWorld(chunks, groundMesh, streetLamps, neonLights)
+        return CityWorld(chunks, groundMesh, streetLamps, neonLights, pavement.portals)
     }
 
     private fun buildOuterMountainHorizon(hf: HeightfieldData): IndexedMesh {
