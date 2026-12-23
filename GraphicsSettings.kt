@@ -204,28 +204,36 @@ float nightDither(vec2 pixel) {
 """
 
     const val HORIZON = """
-// Азимут в мировых координатах, без зависимости от поворота машины.
+// Общий азимут послезакатного света для неба, мокрой дороги и воздушной перспективы.
 vec3 nightHorizon(vec3 ray, float touge) {
     vec2 az = ray.xz * inversesqrt(max(dot(ray.xz, ray.xz), 0.0001));
     if (touge > 0.5) {
-        float sun = clamp(dot(az, vec2(-0.582, 0.813)), 0.0, 1.0);
-        float gold = sun * sun;
-        return vec3(0.049, 0.082, 0.117) + vec3(0.365, 0.147, 0.036) *
-            (0.10 + 0.90 * gold * gold);
+        float sun = clamp(dot(az, vec2(-0.57346, 0.81923)), 0.0, 1.0);
+        float lobe = sun * sun;
+        lobe *= lobe;
+        return vec3(0.055, 0.088, 0.144) + vec3(0.174, 0.063, 0.027) * lobe
+             + vec3(0.177, 0.078, 0.014) * lobe * lobe * lobe * lobe;
     }
     float port = max(dot(az, vec2(0.80, 0.60)), 0.0);
     float core = max(dot(az, vec2(-0.94, -0.34)), 0.0);
-    return vec3(0.009, 0.012, 0.020)
-        + vec3(0.027, 0.014, 0.005) * port * port * port
-        + vec3(0.009, 0.015, 0.021) * core * core;
+    vec2 lobes = vec2(port * port, core * core);
+    return vec3(0.008, 0.012, 0.022)
+        + vec3(0.035, 0.017, 0.005) * lobes.x * lobes.x
+        + vec3(0.009, 0.018, 0.029) * lobes.y * lobes.y;
 }
 """
 
     const val AIR = """
-// Два высотных слоя: холодный воздух на склонах и влажная низина.
-// Три оценки по лучу учитывают пересечение слоя при взгляде с моста.
-float valleyLayer(float heightM) {
-    return 1.0 - smoothstep(-6.0, 16.0, heightM);
+// Первообразная 1-smoothstep(0,1,h). Разность значений даёт среднюю
+// плотность слоя по отрезку наблюдения без пошагового обхода луча.
+float layerIntegral(float h) {
+    float x = clamp(h, 0.0, 1.0);
+    return min(h, 0.0) + x - x*x*x * (1.0 - 0.5*x);
+}
+float layerMean(float a, float b) {
+    float diff = b - a;
+    if (abs(diff) < 0.002) return 1.0 - smoothstep(0.0, 1.0, (a+b)*0.5);
+    return clamp((layerIntegral(b) - layerIntegral(a)) / diff, 0.0, 1.0);
 }
 
 vec3 nightAir(vec3 rgb, vec3 world, vec3 eye, vec3 ray, float meters,
@@ -233,28 +241,38 @@ vec3 nightAir(vec3 rgb, vec3 world, vec3 eye, vec3 ray, float meters,
     float path = max(meters - 16.0, 0.0);
     if (path <= 0.0) return rgb;
     vec3 horizon = nightHorizon(ray, touge);
+    float midY = (eye.y + world.y) * 0.5;
     float density;
     vec3 haze;
     if (touge > 0.5) {
-        float midY = (eye.y + world.y) * 0.5;
-        float pool = valleyLayer(midY);
-        if (tier >= 1) {
-            pool = (valleyLayer(eye.y) + 4.0 * pool + valleyLayer(world.y)) / 6.0;
+        float pool = (tier == 0) ? 1.0 - smoothstep(-3.0, 17.0, midY)
+                                 : layerMean((eye.y+3.0)*0.05, (world.y+3.0)*0.05);
+        float shelf = 1.0 - smoothstep(7.0, 56.0, midY);
+        // Самый плотный слой держится над водой, ниже полотна моста.
+        float mist = 1.0 - smoothstep(-5.0, 9.0, world.y);
+        if (tier >= 2 && pool > 0.005) {
+            vec2 p = mix(eye.xz, world.xz, 0.68);
+            float drift = sin(dot(p, vec2(0.036, -0.022)) + seconds * 0.055);
+            if (tier == 3) drift += 0.42 * sin(dot(p, vec2(0.081, 0.053)) - seconds * 0.038);
+            pool *= 1.0 + 0.16 * drift;
         }
-        if (tier >= 2 && pool > 0.01) {
-            float drift = dot(world.xz, vec2(0.023, -0.016)) + seconds * 0.078;
-            pool *= 1.0 + 0.13 * sin(drift);
-        }
-        float slope = 1.0 - smoothstep(5.0, 53.0, midY);
-        density = 0.0021 + 0.00225 * slope + 0.0058 * pool;
-        float scatter = smoothstep(-0.22, 0.09, ray.y) * (0.62 + 0.38 * smoothstep(60.0, 480.0, meters));
-        haze = mix(vec3(0.029, 0.055, 0.089), horizon, scatter);
+        density = 0.00142 + 0.00215 * shelf + pool * (0.0053 + 0.011 * mist);
+        float distanceBand = smoothstep(42.0, 660.0, meters);
+        float scatter = smoothstep(-0.23, 0.105, ray.y) * (0.48 + 0.52 * distanceBand);
+        vec3 valley = mix(vec3(0.023,0.044,0.078),vec3(0.071,0.116,0.158),min(pool,1.0));
+        // Высокие вершины получают свет синего свода вместо цвета горизонта.
+        float rise = smoothstep(-0.02,0.205,ray.y);
+        vec3 upper = mix(horizon,vec3(0.023,0.039,0.074),0.87*rise);
+        float aloft = smoothstep(40.0,150.0,world.y);
+        haze = mix(valley, upper, scatter * (0.53+0.38*aloft));
     } else {
-        float low = 1.0 - smoothstep(0.0, 105.0, (world.y + eye.y) * 0.5);
-        density = 0.00145 + 0.00165 * low;
-        haze = mix(vec3(0.005, 0.008, 0.015), horizon, low * (0.42 + 0.58 * smoothstep(40.0, 430.0, meters)));
+        float low = 1.0 - smoothstep(1.0, 106.0, midY);
+        float street = 1.0 - smoothstep(0.0, 26.0, midY);
+        density = 0.00118 + 0.00128 * low + 0.00066 * street;
+        float scatter = 0.38 + 0.62 * smoothstep(35.0, 495.0, meters);
+        haze = mix(vec3(0.0045, 0.008, 0.016), horizon, (0.22+0.78*low)*scatter);
+        haze += vec3(0.0038,0.0022,0.0011) * street;
     }
-    // За порталом сохраняем дымку дальних планов, даже если камера ещё в тоннеле.
     float inside = tunnel * (1.0 - smoothstep(65.0, 195.0, meters));
     float amount = (1.0 - exp(-path * density)) * (1.0 - 0.78 * inside);
     return mix(rgb, haze, min(amount, 0.97));

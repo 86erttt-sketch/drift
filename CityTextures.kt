@@ -77,6 +77,7 @@ class CityTextures(
     val roadWear: Int
     val tougeVerge: Int
     val roadMarkingAlbedo: Int
+    val passSoil: Int
     val mountainRockAlbedo: Int
     val mountainRockNormal: Int
 
@@ -196,6 +197,7 @@ class CityTextures(
         tougeVerge = up(buildTougeVerge(auxSz))
         roadMarkingAlbedo = up(buildRoadMarkingTexture(256))
         val rockSz = min(maxGpu, when (resolutionTier) { 0 -> 256; 1 -> 512; else -> 1024 })
+        passSoil = up(buildPassSoil(auxSz))
         val (rockAlbBmp, rockNrmBmp) = buildMountainRockPair(rockSz)
         mountainRockAlbedo = up(rockAlbBmp)
         mountainRockNormal = up(rockNrmBmp)
@@ -1549,6 +1551,53 @@ class CityTextures(
         return bmp
     }
 
+    // Бесшовная подстилка для горизонтальной проекции. Иглы переносим через
+    // края тайла, чтобы шов не проступал после фильтрации и генерации mip.
+    private fun buildPassSoil(sz: Int): Bitmap {
+        val pixels = obtainScratch(sz * sz)
+        val random = Random(44071)
+        for (y in 0 until sz) {
+            val v = y.toFloat() / sz
+            for (x in 0 until sz) {
+                val u = x.toFloat() / sz
+                val cover = tileableNoise(u,v,4,4,701)
+                val clump = tileableNoise(u,v,13,13,719)
+                val soil = tileableNoise(u,v,48,48,733)
+                val moss = ((cover * 0.62f + clump * 0.38f - 0.34f) * 3.2f).coerceIn(0f,1f)
+                val fleck = (random.nextFloat() - 0.5f) * 24f
+                val lum = 42f + soil * 37f + clump * 18f + fleck
+                pixels[y * sz + x] = Color.rgb((lum * (1.08f - 0.43f*moss)).toInt(),
+                    (lum * (0.84f + 0.22f*moss)).toInt(),(lum * (0.59f + 0.06f*moss)).toInt())
+            }
+        }
+        val bmp = Bitmap.createBitmap(sz,sz,Bitmap.Config.ARGB_8888)
+        bmp.setPixels(pixels,0,sz,0,0,sz,sz)
+        val canvas = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val scale = sz / 512f
+        p.strokeWidth = 0.92f * scale
+        p.strokeCap = Paint.Cap.ROUND
+        for (i in 0 until 640) {
+            val x = random.nextFloat()*sz; val y = random.nextFloat()*sz
+            val heading = random.nextFloat() * 6.283185f
+            for (n in 0 until 9) {
+                val px = (x + (random.nextFloat()-0.5f)*36f*scale + sz) % sz
+                val py = (y + (random.nextFloat()-0.5f)*36f*scale + sz) % sz
+                val angle = heading + (random.nextFloat()-0.5f)*2.4f
+                val r = (1.5f + 4.5f*random.nextFloat())*scale
+                val dx = r*cos(angle); val dy = r*sin(angle)
+                p.color = if (n % 3 == 0) Color.argb(155,40,32,20) else Color.argb(142,137,99,58)
+                val ox = when { px < 7f*scale -> sz; px > sz-7f*scale -> -sz; else -> 0 }
+                val oy = when { py < 7f*scale -> sz; py > sz-7f*scale -> -sz; else -> 0 }
+                for (a in 0..(if (ox == 0) 0 else 1)) for (b in 0..(if (oy == 0) 0 else 1)) {
+                    val sx = px + a*ox; val sy = py + b*oy
+                    canvas.drawLine(sx,sy,sx+dx,sy+dy,p)
+                }
+            }
+        }
+        return bmp
+    }
+
     /**
      * Натуральная бесшовная PBR-пара японского горного склона (слоистый тёмный андезит + лесная земля + мох):
      * - БЕЗ искусственной шестиугольной сетки Вороного / «черепашьего панциря»!
@@ -1576,7 +1625,8 @@ class CityTextures(
 
                 // Горизонтальная слоистость горной породы + 5 октав природного рельефа (без сетки и ячеек!)
                 val strata1 = tileableNoise(wu, wv, 3, 12, 953)
-                val strata2 = tileableNoise(wu, wv, 6, 22, 967)
+                val strata2 = tileableNoise(wu, wv, 6, 29, 967)
+                val fissure = (1f - abs(strata2 - 0.48f) * 19f).coerceIn(0f, 1f)
                 val rockMid = tileableNoise(wu, wv, 10, 10, 977)
                 val rockFine = tileableNoise(u, v, 24, 24, 983)
                 val rockMicro = tileableNoise(u, v, 56, 56, 991)
@@ -1591,7 +1641,7 @@ class CityTextures(
                     ledge * ledge * (3f - 2f * ledge) * 0.12f +
                     rockMid * 0.22f +
                     rockFine * 0.15f +
-                    rockMicro * 0.11f +
+                    rockMicro * 0.11f - fissure * rockMid * 0.105f +
                     pebble
                 ).coerceIn(0.08f, 0.98f)
 
@@ -1599,7 +1649,7 @@ class CityTextures(
                 height[idx] = h
                 val m1 = tileableNoise(u, v, 5, 5, 997)
                 val m2 = tileableNoise(u, v, 14, 14, 1009)
-                mossArr[idx] = ((m1 * 0.65f + m2 * 0.35f - 0.44f) * 2.2f).coerceIn(0f, 0.78f)
+                mossArr[idx] = ((m1 * 0.65f + m2 * 0.35f - 0.48f) * 2.0f).coerceIn(0f, 0.61f)
                 earthArr[idx] = tileableNoise(wu, wv, 4, 8, 1013)
             }
         }

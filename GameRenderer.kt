@@ -94,6 +94,8 @@ class GameRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private var wRoadNormal = 0
     private var wRoadRough = 0
     private var wRoadWear = 0
+    private var wSoil = 0
+    private var wPassEnv = 0
     private var wRoadPortals = 0
     private var wUseRoadPbr = 0
     private var wWetEnabled = 0
@@ -547,25 +549,50 @@ void main() {
     float y = clamp(dir.y, 0.0, 1.0);
 
     vec3 horizon = nightHorizon(dir, uIsTouge);
-    vec3 middle = mix(vec3(0.0046, 0.0073, 0.015), vec3(0.018, 0.044, 0.089), uIsTouge);
-    vec3 zenith = mix(vec3(0.0014, 0.0025, 0.0065), vec3(0.004, 0.012, 0.033), uIsTouge);
-    vec3 col = mix(middle, horizon, exp(-y * mix(9.0, 12.0, uIsTouge)));
-    col = mix(col, zenith, smoothstep(0.10, 0.85, y));
+    vec3 middle = mix(vec3(0.0041, 0.0071, 0.0155), vec3(0.019, 0.043, 0.097), uIsTouge);
+    vec3 zenith = mix(vec3(0.0011, 0.0021, 0.0061), vec3(0.0037, 0.0095, 0.029), uIsTouge);
+    float skyFade = exp(-y * mix(7.4,9.8,uIsTouge));
+    vec3 col = mix(middle, horizon, skyFade);
+    col = mix(col, zenith, smoothstep(0.09, 0.87, y));
+    float facing = max(dot(dir, vec3(-0.57346,0.0,0.81923)),0.0);
+    float east = facing*facing;
+    east *= east;
+    float afterglow = east * (1.0 - smoothstep(0.04,0.35,y)) * uIsTouge;
+    col += vec3(0.061,0.019,0.008) * afterglow * smoothstep(0.0,0.10,y);
 
-    // Перспектива низкой облачности. Ветер и засветка привязаны к миру.
+    // Облачный слой над городом подсвечен снизу. Над перевалом видна
+    // тёплая нижняя кромка под холодным верхним ярусом.
     if (y > 0.005) {
-        vec2 uv = dir.xz * vec2(0.86, 1.52) / (y + 0.18) + vec2(0.0032, 0.0015) * uTime;
+        vec2 uv = dir.xz * mix(vec2(1.31,1.78),vec2(1.16,1.90),uIsTouge) / (y+0.16);
+        uv += vec2(0.0021,0.0013)*uTime;
+        uv = mat2(0.92,0.39,-0.39,0.92)*uv;
         float body = noise2(uv);
         float cloud = body;
         if (uQualityTier >= 1) {
-            vec2 detail = mat2(2.08, 1.21, -1.21, 2.08) * uv + vec2(7.8, 4.1);
-            cloud = body * 0.69 + noise2(detail) * 0.31;
-            if (uQualityTier == 3) cloud = cloud * 0.88 + noise2(detail * 2.31) * 0.12;
+            vec2 detail = mat2(2.08,1.21,-1.21,2.08)*uv + vec2(7.8,4.1) + body*0.41;
+            cloud = body*0.60 + noise2(detail)*0.40;
+            if (uQualityTier >= 2) {
+                float filaments = noise2(detail*vec2(2.12,2.84) - vec2(0.0015,0.0)*uTime);
+                cloud = mix(cloud,filaments,0.185);
+                if (uQualityTier == 3) cloud = mix(cloud,noise2(detail*5.7),0.053);
+            }
         }
-        float mask = smoothstep(0.36, 0.78, cloud) * smoothstep(0.005, 0.105, y);
-        float lowDeck = 1.0 - smoothstep(0.06, 0.48, y);
-        vec3 underLight = horizon * lowDeck * mix(0.44, 0.16, uIsTouge);
-        col = mix(col, col * 0.58 + underLight, mask);
+        float low = 1.0 - smoothstep(0.04,0.49,y);
+        float threshold = mix(0.34,0.41,uIsTouge);
+        float cover = smoothstep(threshold,threshold+0.30,cloud) * smoothstep(0.005,0.084,y);
+        vec3 underLight = horizon * low * mix(0.64,0.095,uIsTouge);
+        col = mix(col, col * mix(0.64,0.41,uIsTouge) + underLight, cover);
+        float rim = cover*(1.0-cover)*4.0;
+        col += vec3(0.078,0.034,0.014) * afterglow * rim;
+        if (uQualityTier >= 2 && uIsTouge > 0.5 && y > 0.16) {
+            // Редкие звёзды с угловым сглаживанием, привязаны к направлению взгляда.
+            vec2 p = dir.xz * (91.0 / (0.42+y));
+            vec2 pf = fract(p)-0.5;
+            float w = clamp(length(fwidth(p)),0.04,0.7);
+            float star = smoothstep(0.987,1.0,hash21(floor(p)));
+            star *= (1.0-smoothstep(0.0,0.055+w*0.58,length(pf))) * min(1.0,0.14/w);
+            col += vec3(0.095,0.109,0.14) * (star*(1.0-cover)*smoothstep(0.16,0.57,y));
+        }
     }
     if (uHdr < 0.5) col = nightDisplay(col, uExposure, uContrast) + nightDither(gl_FragCoord.xy);
     outColor = vec4(col, 1.0);
@@ -614,6 +641,8 @@ flat in highp float vWallKey;
 uniform highp vec4 uRoadPortals;
 uniform sampler2D uRoadRough;
 uniform sampler2D uRoadWear;
+uniform sampler2D uSoil;
+uniform highp samplerCube uPassEnv;
 uniform float uUseRoadPbr;
 uniform float uWetEnabled;
 uniform float uMicroDetail;
@@ -779,6 +808,17 @@ void main() {
     float camDist = length(toCam);
     vec3 viewDir = toCam / max(camDist, 0.0001);
 
+    // Внешние хребты имеют отдельную UV-метку. Только свет неба и воздух,
+    // без теневой карты, выборок пород и цикла локальных источников.
+    if (uMatType == 22 && vUv.x < -1.5) {
+        float flank = clamp(dot(vNrm,vec3(-0.56225,0.20080,0.80322)),0.0,1.0);
+        vec3 ridge = mix(vec3(0.0045,0.011,0.018),vec3(0.014,0.027,0.043),vUv.y);
+        ridge += vec3(0.033,0.016,0.008)*flank*flank;
+        vec3 col = nightAir(ridge,vWorld,uCam,-viewDir,camDist,1.0,0.0,uTime,uQualityTier);
+        if (uHdr < 0.5) col = nightDisplay(col,uExposure,uContrast) + nightDither(gl_FragCoord.xy);
+        outColor = vec4(col,1.0);
+        return;
+    }
     vec3 baseCol = vec3(0.08);
     vec3 emiCol = vec3(0.0);
     float rough = 0.68;
@@ -900,7 +940,9 @@ void main() {
         }
 
     } else if (uMatType == 2) {
-        vec3 albTex = texture(uAlbedo, vUv).rgb;
+        bool retaining = uIsTouge > 0.5 && vUv.y >= 15.5;
+        vec2 wallM = vec2(vUv.x, vUv.y - 16.0);
+        vec3 albTex = texture(uAlbedo, retaining ? wallM * 0.21 : vUv).rgb;
         vec3 barrier = texture(uAux, vWorld.xz * 0.025 + vec2(0.41, 0.73)).rgb;
         float wearMod = 0.86 + 0.23 * barrier.g;
         baseCol = pow(max(albTex, vec3(0.0)), vec3(1.92)) * wearMod * vec3(0.95, 0.99, 1.05);
@@ -911,6 +953,21 @@ void main() {
         baseCol *= 1.0 - 0.22 * damp;
         rough = mix(0.80, 0.40, damp);
         specStr = mix(0.14, 0.36, damp);
+        if (retaining) {
+            // Японские бетонные ячейки, следы воды, мох в нижнем шве.
+            vec2 cell = vec2(wallM.x * 0.66, wallM.y * 0.83);
+            vec2 fw = max(fwidth(cell), vec2(0.002));
+            vec2 gap = abs(fract(cell + 0.5) - 0.5);
+            float rib = max(roadStripe(gap.x, 0.050, fw.x), roadStripe(gap.y, 0.061, fw.y));
+            float nearWall = 1.0 - smoothstep(22.0, 74.0, camDist);
+            float runoff = smoothstep(0.28, 0.68, barrier.g + (albTex.r - 0.5) * 0.5);
+            float moss = (1.0 - smoothstep(0.05, 1.36, wallM.y)) * (0.40 + 0.60 * runoff);
+            float socket = 1.0 - smoothstep(0.039, 0.064 + max(fw.x,fw.y), length(fract(cell) - 0.5));
+            baseCol *= mix(vec3(0.76,0.78,0.80),vec3(0.34,0.48,0.25),moss);
+            baseCol *= (1.0 + nearWall * (0.48 * rib - 0.61 * socket)) * (1.0 - 0.25 * runoff);
+            rough = 0.82 - 0.30 * runoff * uWetEnabled;
+            specStr = 0.15 + 0.16 * runoff * uWetEnabled;
+        }
 
     } else if (uMatType == 3) {
         vec3 albTex = texture(uAlbedo, vUv).rgb;
@@ -918,6 +975,34 @@ void main() {
         baseCol = vec3(0.062, 0.070, 0.085) * (0.76 + 0.48 * lum);
         rough = 0.34;
         specStr = 0.68;
+        if (uIsTouge > 0.5) {
+            if (vUv.x < -18.0) {
+                // Выпуклое зеркало использует ту же карту окружения, что и лак машины.
+                vec2 disc = vec2(vUv.x + 20.0, vUv.y);
+                float radius = length(disc);
+                vec3 tangent = vec3(n.z, 0.0, -n.x);
+                n = normalize(n + 0.62 * (disc.x * tangent + vec3(0.0, disc.y, 0.0)));
+                vec3 reflectedEnv = textureLod(uPassEnv, reflect(-viewDir,n), 0.45).rgb;
+                float rim = smoothstep(0.85, 0.91, radius);
+                emiCol = mix(pow(max(reflectedEnv,vec3(0.0)),vec3(2.2)) * 3.8, vec3(0.13,0.024,0.002), rim);
+                baseCol = mix(vec3(0.045), vec3(0.84,0.145,0.005), rim);
+                rough = mix(0.14,0.48,rim);
+            } else if (vUv.x > 1300.0) {
+                baseCol = vec3(0.84,0.145,0.005);
+                emiCol = baseCol * 0.055;
+                rough = 0.41;
+                specStr = 0.28;
+            } else if (vUv.y < -30.0) {
+                vec3 water = textureLod(uPassEnv, reflect(-viewDir,n), 2.2).rgb;
+                emiCol = water * water * (0.26 + 0.21 * lum);
+                baseCol = vec3(0.006,0.016,0.021);
+                rough = 0.24;
+            } else if (vUv.y >= 7.8) {
+                baseCol = vec3(0.29,0.317,0.325) * (0.69 + 0.55 * lum);
+                rough = 0.43;
+                specStr = 0.54;
+            }
+        }
 
     } else if (uMatType == 4) {
         vec3 albTex = texture(uAlbedo, vUv).rgb;
@@ -1024,6 +1109,14 @@ void main() {
 
     } else if (uMatType == 14) {
         vec3 signTex = texture(uAlbedo, vUv).rgb;
+        if (uIsTouge > 0.5 && vUv.y > 0.75 && vUv.x > 0.5) {
+            vec2 q = (vUv - vec2(0.75,0.875)) * vec2(4.0,8.0);
+            float arrowD = abs(q.x + 0.37 - 0.69 * abs(q.y));
+            float aa = max(0.01, fwidth(arrowD));
+            float arrow = 1.0 - smoothstep(0.18 - aa,0.18 + aa,arrowD);
+            float border = smoothstep(0.90,0.97,max(abs(q.x),abs(q.y)));
+            signTex = mix(vec3(0.98,0.74,0.15),vec3(0.06,0.065,0.061),max(arrow,border));
+        }
         vec3 linSign = pow(max(signTex, vec3(0.0)), vec3(1.95));
         baseCol = linSign * 0.44;
         emiCol = linSign * (uIsTouge > 0.5 ? 0.12 : 0.185);
@@ -1114,7 +1207,8 @@ void main() {
         vec3 rockSrgb;
         float damp = 0.0;
         if (camDist > 85.0) {
-            rockSrgb = texture(uAlbedo, face * macroScale).rgb;
+            if (dominant.y > 0.5) rockSrgb = texture(uSoil, face * macroScale).rgb;
+            else rockSrgb = texture(uAlbedo, face * macroScale).rgb;
         } else {
             vec3 w = axis * axis;
             w *= w;
@@ -1124,7 +1218,7 @@ void main() {
             vec2 uvY = vWorld.xz * macroScale;
             vec2 uvZ = vWorld.xy * macroScale;
             rockSrgb = texture(uAlbedo, uvX).rgb * w.x
-                     + texture(uAlbedo, uvY).rgb * w.y
+                     + texture(uSoil, uvY).rgb * w.y
                      + texture(uAlbedo, uvZ).rgb * w.z;
             if (camDist < 52.0 && uQualityTier >= 2) {
                 vec3 det = texture(uAlbedo, face * 0.23 + vec2(0.37, 0.19)).rgb;
@@ -1147,10 +1241,10 @@ void main() {
         vec3 rockLin = pow(rockSrgb, vec3(2.05));
         float vein = sin(dot(vWorld, vec3(0.053, 0.113, -0.037))) *
                       cos(dot(vWorld, vec3(0.027, -0.042, 0.061)));
-        float moss = smoothstep(0.50, 0.91, planeN.y + 0.11 * vein);
+        float moss = smoothstep(0.58, 0.95, planeN.y + 0.11 * vein);
         damp *= (1.0 - 0.83 * moss);
         vec3 mineral = mix(vec3(0.82, 0.87, 0.96), vec3(0.97, 0.88, 0.76), 0.5 + 0.5 * vein);
-        baseCol = rockLin * mix(mineral, vec3(0.49, 0.76, 0.49), moss * (0.69 + 0.27 * vein))
+        baseCol = rockLin * mix(mineral, vec3(0.79, 0.97, 0.81), moss * (0.69 + 0.27 * vein))
                 * (0.94 + 0.15 * vein - 0.23 * damp);
         rough = mix(0.74, 0.88, moss) - 0.38 * damp;
         specStr = mix(0.24, 0.11, moss) + 0.38 * damp;
@@ -1160,10 +1254,9 @@ void main() {
     float shadowFac = (uMatType == 15 || uMatType == 16) ? 1.0 : calcShadow(vWorld, uMatType == 0 ? planeN : n);
     // Дальняя часть проезда уже освещена при подходе к порталу.
     float coverHere = uTunnelFactor;
-    if (uIsTouge < 0.5) {
-        if (uMatType == 0) coverHere = vRoad.y;
-        else if (uMatType == 4) coverHere = 1.0;
-    }
+    if (uMatType == 0) coverHere = vRoad.y;
+    else if (uMatType == 4) coverHere = 1.0;
+    else if (uMatType == 22 || (uMatType >= 5 && uMatType <= 12)) coverHere = 0.0;
     float openSky = 1.0 - coverHere * 0.75;
     float hemi = 0.5 + 0.5 * n.y;
 
@@ -1177,18 +1270,29 @@ void main() {
         vec3 tougeEnvAmb = mix(vec3(0.012, 0.022, 0.032), vec3(0.032, 0.056, 0.078), hemi);
         amb = (isArchSurf ? tougeEnvAmb : tougeRoadAmb) * openSky;
         amb *= mix(isArchSurf ? 0.50 : 0.34, 1.0, shadowFac);
-        amb += vec3(0.026, 0.017, 0.009) * uTunnelFactor;
+        amb += vec3(0.027, 0.018, 0.010) * coverHere;
+        if (isArchSurf) {
+            // Склоны над дорогой ловят холодный свет неба. Низ ущелья темнее.
+            float elevation = smoothstep(-3.0, 42.0, vWorld.y);
+            amb *= mix(vec3(0.57,0.69,0.79),vec3(1.04,1.06,1.10),elevation);
+        }
 
-        vec3 sunsetDir = normalize(vec3(-0.56, 0.20, 0.80));
+        vec3 sunsetDir = vec3(-0.56225, 0.20080, 0.80322);
         float sunsetDif = max(dot(n, sunsetDir), 0.0) * (isArchSurf ? 0.12 : 0.09) * openSky * shadowFac;
         float coolSkyDif = max(dot(n, SUN_DIR), 0.0) * (isArchSurf ? 0.11 : 0.07) * openSky * shadowFac;
-        light = amb + vec3(0.95, 0.54, 0.22) * sunsetDif + vec3(0.55, 0.74, 0.92) * coolSkyDif;
+        light = amb + vec3(0.90, 0.50, 0.245) * sunsetDif + vec3(0.48, 0.69, 0.96) * coolSkyDif;
     } else {
         vec3 roadAmb = mix(vec3(0.0055, 0.0062, 0.0092), vec3(0.013, 0.015, 0.022), hemi);
         vec3 archAmb = mix(vec3(0.011, 0.013, 0.020), vec3(0.024, 0.031, 0.048), hemi);
         // Мягкий отражённый свет ночных улиц, витрин и асфальта снизу на нижние этажи, балконы и навесы зданий
         float streetBounceMask = exp(-max(vWorld.y, 0.0) * 0.075) * (0.45 + 0.55 * (1.0 - max(n.y, 0.0)));
-        vec3 streetBounce = isArchSurf ? (vec3(0.037, 0.026, 0.017) * streetBounceMask) : vec3(0.0);
+        vec3 streetBounce = vec3(0.0);
+        if (isArchSurf) {
+            float tower = smoothstep(8.0,82.0,vWorld.y);
+            float face = 0.5 + 0.5*dot(n.xz,vec2(0.80,0.60));
+            streetBounce = mix(vec3(0.020,0.026,0.036),vec3(0.044,0.024,0.012),face)*streetBounceMask;
+            archAmb *= mix(vec3(0.92,0.94,1.0),vec3(0.61,0.73,0.89),tower);
+        }
 
         amb = ((isArchSurf ? archAmb : roadAmb) + streetBounce) * openSky;
         amb *= mix(isArchSurf ? 0.45 : 0.28, 1.0, shadowFac);
@@ -1240,9 +1344,13 @@ void main() {
         vec3 lDir = toL / dist;
         // Направленный вниз плафон уличного фонаря: ярко под столбом, темно выше уровня ламп!
         float downCone = mix(smoothstep(-0.26, 0.36, lDir.y), 1.0, coverHere * 0.85);
-        float att = (radialFade * downCone) / (1.0 + d2 * 0.0135);
+        float skirt = smoothstep(0.12,0.67,lDir.y);
+        float pool = mix(0.78 + 0.28 * skirt, 1.0, coverHere);
+        float att = (radialFade * downCone * pool) / (1.0 + d2 * 0.0135);
         float ndl = max(dot(n, lDir), 0.0);
         vec3 lCol = uLampCols[i];
+        if (uIsTouge > 0.5) lCol *= vec3(1.04,0.97,0.91);
+        else lCol *= vec3(0.975,0.994,1.02);
         light += lCol * ndl * att * 1.95 * groundShadowMod;
 
         if (ndl > 0.0) {
@@ -2240,6 +2348,8 @@ void main() {
         wRoadNormal = GLES30.glGetUniformLocation(worldProg, "uRoadNormal")
         wRoadRough = GLES30.glGetUniformLocation(worldProg, "uRoadRough")
         wRoadWear = GLES30.glGetUniformLocation(worldProg, "uRoadWear")
+        wSoil = GLES30.glGetUniformLocation(worldProg, "uSoil")
+        wPassEnv = GLES30.glGetUniformLocation(worldProg, "uPassEnv")
         wRoadPortals = GLES30.glGetUniformLocation(worldProg, "uRoadPortals")
         wUseRoadPbr = GLES30.glGetUniformLocation(worldProg, "uUseRoadPbr")
         wWetEnabled = GLES30.glGetUniformLocation(worldProg, "uWetEnabled")
@@ -2280,6 +2390,8 @@ void main() {
         GLES30.glUniform1i(wRoadNormal, 4)
         GLES30.glUniform1i(wRoadRough, 5)
         GLES30.glUniform1i(wRoadWear, 6)
+        GLES30.glUniform1i(wPassEnv, 7)
+        GLES30.glUniform1i(wSoil, 8)
 
         // 3. Nissan Silvia S15
         modelProg = linkProgram(modelVS, modelFS)
@@ -2596,7 +2708,7 @@ void main() {
         when (matType) {
             WorldMaterialType.ROAD -> { albTex = ct.roadAlbedo; auxTex = ct.roadWetMacro }
             WorldMaterialType.CONCRETE -> { albTex = ct.concreteAlbedo; auxTex = texManager.blackTexId }
-            WorldMaterialType.BARRIER_CONCRETE -> { albTex = ct.barrierConcreteAlbedo; auxTex = ct.roadWetMacro }
+            WorldMaterialType.BARRIER_CONCRETE -> { albTex = if (selectedMap == MapId.TOUGE_PASS) ct.concreteAlbedo else ct.barrierConcreteAlbedo; auxTex = ct.roadWetMacro }
             WorldMaterialType.DARK_METAL -> { albTex = ct.concreteAlbedo; auxTex = texManager.blackTexId }
             WorldMaterialType.TUNNEL_WALL -> { albTex = ct.tunnelWallAlbedo; auxTex = texManager.blackTexId }
             WorldMaterialType.GLASS_TOWER -> { albTex = ct.glassFacadeAlbedo; auxTex = ct.glassFacadeEmissive }
@@ -2697,6 +2809,10 @@ void main() {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ct.roadPbrRough)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE6)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ct.roadWear)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE7)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_CUBE_MAP, if (ct.tougeEnvCube != 0) ct.tougeEnvCube else texManager.fallbackCubeTexId)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE8)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ct.passSoil)
         GLES30.glUniform4fv(wRoadPortals, 1, world.roadPortals, 0)
 
         GLES30.glUniform3fv(wHeadL, 1, beamL, 0)

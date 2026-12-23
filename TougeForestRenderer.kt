@@ -27,6 +27,8 @@ class TougeForestRenderer {
     companion object {
         private const val PINE_GLB_ASSET = "pine_trees_pack_lowpoly_game_ready_lods.glb"
         private const val MAX_BATCH_INSTANCES = 2048
+        private const val MAX_CASTERS = 28
+        private const val CELL = 42f
         private const val FLOATS_PER_INST = 8 // vec4(x,y,z,scale) + vec4(cosYaw,sinYaw,tint,1/height)
 
         private const val CLASS_LARGE = 0
@@ -75,12 +77,20 @@ class TougeForestRenderer {
         val sinYaw: Float,
         val tint: Float,
         val cullCenterY: Float,
-        val cullRadius: Float
+        val cullRadius: Float,
+        val spacing: Float
     ) {
         // Для конкретной сосны граница перехода постоянна и не зависит от движения камеры.
         val lodScaleSq = 0.955f + 0.045f * sinYaw
         var lastLod = -1
     }
+
+    // Непрерывный диапазон экземпляров в ячейке. Строится один раз при посадке.
+    private class Grove(val start: Int, val end: Int, val x: Float, val y: Float, val z: Float,
+                        val radius: Float, val range: Float)
+    private val groves = ArrayList<Grove>()
+    private val casterIds = IntArray(MAX_CASTERS)
+    private val casterDistance = FloatArray(MAX_CASTERS)
 
     private var forestProg = 0
     private var uVP = 0
@@ -117,7 +127,6 @@ class TougeForestRenderer {
     private var uShAlphaCutoff = 0
 
     private var instanceVbo = 0
-    private val instUploadArray = FloatArray(MAX_BATCH_INSTANCES * FLOATS_PER_INST)
     private val instUploadBuf: FloatBuffer = ByteBuffer
         .allocateDirect(MAX_BATCH_INSTANCES * FLOATS_PER_INST * 4)
         .order(ByteOrder.nativeOrder())
@@ -154,6 +163,8 @@ out vec3 vNrm;
 out vec2 vUv;
 out float vTint;
 out float vHeightFrac;
+out mediump vec3 vCrown;
+out mediump float vVariety;
 void main() {
     float c = aInstRotTint.x;
     float s = aInstRotTint.y;
@@ -173,6 +184,10 @@ void main() {
     vUv = aUv;
     vTint = aInstRotTint.z;
     vHeightFrac = clamp(aPos.y * aInstRotTint.w, 0.0, 1.0);
+    // Плавная нормаль кроны не зависит от ориентации плоскости хвои.
+    vec2 spread = p.xz * (aInstRotTint.w / max(sc,0.01));
+    vCrown = vec3(spread.x,0.045 + 0.16*vHeightFrac,spread.y);
+    vVariety = 0.50 + 0.28*c - 0.21*s;
     gl_Position = uVP * vec4(w, 1.0);
 }
 """
@@ -184,6 +199,8 @@ in vec3 vNrm;
 in vec2 vUv;
 in float vTint;
 in float vHeightFrac;
+in mediump vec3 vCrown;
+in mediump float vVariety;
 
 uniform vec3 uCam;
 uniform float uTime;
@@ -275,7 +292,10 @@ void main() {
 
     vec3 albLin = pow(max(tex.rgb, vec3(0.0)), vec3(2.2));
     if (uIsFoliage > 0.5) {
-        albLin *= vec3(0.66, 0.88, 0.86) * vTint;
+        float blend = (uIsBillboard > 0.5) ? 0.89 : 0.33 + 0.32*smoothstep(18.0,78.0,camDist);
+        n = normalize(mix(n,normalize(vCrown),blend));
+        vec3 needle = mix(vec3(0.49,0.81,0.89), vec3(0.85,0.95,0.67),vVariety);
+        albLin *= needle * vTint;
     } else {
         albLin *= vec3(0.90, 0.84, 0.80) * vTint;
     }
@@ -290,10 +310,11 @@ void main() {
     }
     // Естественное затемнение нижней части кроны внутри густого леса
     float crown = smoothstep(0.06, 0.85, vHeightFrac);
-    ao *= 0.52 + 0.48 * crown;
+    ao *= 0.43 + 0.57 * crown;
 
     float shadowFac = calcPineShadow(vWorld, n);
-    float openSky = 1.0 - uTunnelFactor * 0.75;
+    // Свет над лесом не должен гаснуть при въезде камеры в тоннель.
+    float openSky = 0.76 + 0.24 * crown;
     float hemi = 0.5 + 0.5 * n.y;
     bool foliage = (uIsFoliage > 0.5);
 
@@ -310,8 +331,10 @@ void main() {
     // Янтарный свет проходит через тонкие края кроны со стороны заката.
     if (foliage) {
         float back = max(dot(-viewDir, SUNSET_DIR), 0.0);
-        float scatter = back * back * (0.26 + 0.74 * crown) * shadowFac * openSky;
-        light += vec3(0.44, 0.24, 0.075) * scatter;
+        float edge = 1.0 - abs(dot(n,viewDir));
+        float scatter = back*back*back * (0.14+0.86*crown) * (0.58+0.42*edge) * shadowFac;
+        light += vec3(0.37,0.196,0.063) * scatter;
+        light *= mix(vec3(0.56,0.67,0.78),vec3(1.09,1.08,1.04),crown);
     }
 
     // Дорожные фонари (до 4 ближайших и только до 95м — экономит цикл на сотнях дальних билбордов!)
@@ -328,7 +351,9 @@ void main() {
             vec3 lDir = toL / dist;
             float att = fade / (1.0 + d2 * 0.015);
             float ndl = foliage ? (0.35 + 0.65 * abs(dot(n, lDir))) : max(dot(n, lDir), 0.0);
-            light += uLampCols[i] * ndl * att * (1.55 * lampFade);
+            float down = 0.13 + 0.87 * smoothstep(-0.31,0.48,lDir.y);
+            float transmit = foliage ? max(dot(-lDir,viewDir),0.0) : 0.0;
+            light += uLampCols[i] * (ndl + 0.38*transmit*transmit) * att * (1.64*lampFade*down);
         }
     }
 
@@ -337,7 +362,7 @@ void main() {
         float hRaw = lowBeam(vWorld, n, uHeadL, false, foliage)
                    + lowBeam(vWorld, n, uHeadR, false, foliage);
         float hSum = hRaw / (1.0 + hRaw * 0.22);
-        light += vec3(0.95, 0.98, 1.0) * (hSum * 1.48 * (1.0 - smoothstep(54.0, 68.0, camDist)));
+        light += vec3(0.89, 0.96, 1.0) * (hSum * 1.54 * (1.0 - smoothstep(54.0, 68.0, camDist)));
     }
 
     // Лёгкий влажный блеск хвои и мокрой коры после дождя (без пластикового пересвета)
@@ -598,17 +623,18 @@ void main() {
                     lodArr[lodIdx].add(sub)
                 }
 
-                // Измеряем реальную высоту и радиус кроны по LOD0
-                if (lodIdx == 0) {
-                    val prevH = variantHeight[variantKey] ?: 0f
-                    variantHeight[variantKey] = max(prevH, baked.aabb.maxY)
-                    val r = max(
-                        max(abs(baked.aabb.minX), abs(baked.aabb.maxX)),
-                        max(abs(baked.aabb.minZ), abs(baked.aabb.maxZ))
-                    )
-                    val prevR = variantRadius[variantKey] ?: 0f
-                    variantRadius[variantKey] = max(prevR, r)
+                // Берём огибающую всех LOD, включая перекрещенные плоскости LOD3.
+                variantHeight[variantKey] = max(variantHeight[variantKey] ?: 0f, baked.aabb.maxY)
+                var radiusSq = 0f
+                val vertices = baked.vertices
+                var offset = 0
+                while (offset + 2 < vertices.size) {
+                    val x = vertices[offset]
+                    val z = vertices[offset + 2]
+                    radiusSq = max(radiusSq, x*x + z*z)
+                    offset += 8
                 }
+                variantRadius[variantKey] = max(variantRadius[variantKey] ?: 0f, sqrt(radiusSq))
             }
         }
 
@@ -646,7 +672,8 @@ void main() {
         shadowBucketData = Array(variants.size) { FloatArray(MAX_BATCH_INSTANCES * FLOATS_PER_INST) }
         shadowBucketCounts = IntArray(variants.size)
 
-        val tHash = track.mapId.index * 31 + track.n
+        var tHash = track.mapId.index * 31 + track.n
+        for (variant in variants) tHash = 31 * tHash + variant.name.hashCode()
         if (placements.isEmpty() || placementsTrackHash != tHash) {
             generateForestPlacements(track)
             placementsTrackHash = tHash
@@ -756,6 +783,7 @@ void main() {
      */
     private fun generateForestPlacements(t: Track) {
         placements.clear()
+        groves.clear()
         val byClass = Array(5) { ArrayList<Int>(4) }
         for (idx in variants.indices) {
             byClass[variants[idx].sizeClass].add(idx)
@@ -775,17 +803,19 @@ void main() {
         fun cellKey(cx: Int, cz: Int): Long = (cx.toLong() shl 32) xor (cz.toLong() and 0xFFFFFFFFL)
 
         fun hasTreeTooClose(wx: Float, wz: Float, minSpacing: Float): Boolean {
-            val minD2 = minSpacing * minSpacing
+            val reach = kotlin.math.ceil(minSpacing / cellSize).toInt()
             val gx = kotlin.math.floor(wx / cellSize).toInt()
             val gz = kotlin.math.floor(wz / cellSize).toInt()
-            for (ox in -1..1) {
-                for (oz in -1..1) {
+            for (ox in -reach..reach) {
+                for (oz in -reach..reach) {
                     val bucket = grid[cellKey(gx + ox, gz + oz)] ?: continue
                     for (idx in 0 until bucket.size) {
                         val tr = placements[bucket[idx]]
                         val dx = wx - tr.x
                         val dz = wz - tr.z
-                        if (dx * dx + dz * dz < minD2) return true
+                        // Крупные деревья образуют полог. Допускаем молодняк под кронами.
+                        val gap = minSpacing * 0.72f + min(tr.spacing, minSpacing) * 0.28f
+                        if (dx * dx + dz * dz < gap * gap) return true
                     }
                 }
             }
@@ -822,26 +852,37 @@ void main() {
             val wx = t.cx[i] + li * side * (t.halfWidth[i] + lat) + t.tx[i] * alongJitter
             val wz = t.cz[i] + lzi * side * (t.halfWidth[i] + lat) + t.tz[i] * alongJitter
 
-            if (!roadGrid.isClearOfAllRoadSegments(wx, wz, roadClearance)) return
-            if (hasTreeTooClose(wx, wz, minSpacing)) return
-
+            // Два масштаба пятен в координатах склона. Опушки получают больше
+            // молодых елей, тёмные сомкнутые группы — больше взрослых деревьев.
+            val belt = sin(wx * 0.058f + wz * 0.034f + 1.15f * sin(wz * 0.071f))
+            val patch = cos(wx * 0.103f - wz * 0.129f + 0.85f * belt)
+            val stand = (0.50f + 0.31f * belt + 0.19f * patch).coerceIn(0f, 1f)
+            val young = szClass >= CLASS_SMALL
+            val edge = 1f - abs(stand * 2f - 1f)
+            val occupancy = if (young) 0.29f + 0.68f * edge else 0.22f + 0.94f * stand
+            if (rnd.nextFloat() > occupancy) return
             val vIdx = pickVariant(szClass, rnd)
             val v = variants[vIdx]
-            val sc = scaleMin + rnd.nextFloat() * (scaleMax - scaleMin)
-            val groundY = hf.sampleBilinear(wx, wz)
-            val slope = hf.sampleSlope(wx, wz)
-            val sink = when (szClass) {
-                CLASS_SAPLING -> 0.10f + slope * 0.22f
-                CLASS_SMALL -> 0.20f + slope * 0.35f
-                else -> 0.35f + slope * 0.65f
-            }
-            val wy = groundY - sink
-
-            val yaw = rnd.nextFloat() * (2f * PI.toFloat())
-            val tint = 0.76f + rnd.nextFloat() * 0.38f
+            val sizeMix = (0.79f * rnd.nextFloat() + 0.21f * stand).coerceIn(0f,1f)
+            val sc = scaleMin + (scaleMax - scaleMin) * sizeMix
             val scaledH = v.heightM * sc
             val scaledR = v.radiusM * sc
-            val sphereR = sqrt((scaledH * 0.55f) * (scaledH * 0.55f) + scaledR * scaledR)
+            if (!roadGrid.isClearOfAllRoadSegments(wx, wz, max(roadClearance, scaledR + 0.48f))) return
+            val groundY = hf.sampleBilinear(wx, wz)
+            val slope = hf.sampleSlope(wx, wz)
+            if (groundY < -5.1f || slope > (if (young) 1.40f else 1.14f)) return
+            val spacing = minSpacing * (1.11f - 0.27f * stand)
+            if (hasTreeTooClose(wx, wz, spacing)) return
+            // Привязка корней к той же диагонали H(x,z), что и у меша горы.
+            val foot = (scaledR * 0.075f).coerceIn(0.10f,0.43f)
+            val lowX = min(hf.sampleBilinear(wx-foot,wz), hf.sampleBilinear(wx+foot,wz))
+            val lowZ = min(hf.sampleBilinear(wx,wz-foot), hf.sampleBilinear(wx,wz+foot))
+            val sink = if (szClass == CLASS_SAPLING) 0.07f else 0.12f
+            val wy = min(groundY,min(lowX,lowZ)) - sink
+            val yaw = rnd.nextFloat() * (2f * PI.toFloat())
+            val tint = (0.92f + 0.13f * patch + 0.25f * (rnd.nextFloat()-0.5f)
+                + (if (young) 0.11f else 0f) - 0.046f * slope).coerceIn(0.68f,1.30f)
+            val sphereR = sqrt((scaledH * 0.59f) * (scaledH * 0.59f) + scaledR * scaledR)
 
             registerTree(
                 TreePlacement(
@@ -855,22 +896,23 @@ void main() {
                     sinYaw = sin(yaw),
                     tint = tint,
                     cullCenterY = wy + scaledH * 0.48f,
-                    cullRadius = sphereR
+                    cullRadius = sphereR,
+                    spacing = spacing
                 )
             )
         }
 
-        // Высаживаем 5 плотных органичных ярусов хвойного леса по обеим сторонам перевала!
+        // Пять диапазонов удалённости от дороги. На опушках чаще встречаются группы саженцев.
         for (i in 0 until t.n) {
             if (t.isBridge[i] || t.isTunnel[i]) continue
             for (side in floatArrayOf(-1f, 1f)) {
-                // Ярус 0: Густой придорожный подлесок, молодые сосны и хвойные кусты (2 попытки — закрывает голый грунт и просветы под стволами!)
-                for (a in 0 until 2) {
-                    if (rnd.nextFloat() < 0.82f) {
-                        val isSmall = rnd.nextFloat() < 0.48f
+                // Ярус 0: Густой придорожный подлесок, молодые сосны и хвойные кусты
+                for (a in 0 until 3) {
+                    if (rnd.nextFloat() < 0.76f) {
+                        val isSmall = rnd.nextFloat() < 0.39f
                         tryPlaceOnSide(
                             segIdx = i, side = side,
-                            latMin = 2.0f, latMax = 8.2f, alongSpread = 2.8f,
+                            latMin = 2.0f, latMax = 9.0f, alongSpread = 4.2f,
                             szClass = if (isSmall) CLASS_SMALL else CLASS_SAPLING,
                             scaleMin = if (isSmall) 0.75f else 0.95f,
                             scaleMax = if (isSmall) 1.38f else 1.85f,
@@ -891,7 +933,7 @@ void main() {
                         }
                         tryPlaceOnSide(
                             segIdx = i, side = side,
-                            latMin = 4.4f, latMax = 18.5f, alongSpread = 3.0f,
+                            latMin = 4.8f, latMax = 21.5f, alongSpread = 4.2f,
                             szClass = szClass,
                             scaleMin = if (szClass == CLASS_SMALL) 0.95f else 0.82f,
                             scaleMax = if (szClass == CLASS_SMALL) 1.45f else 1.24f,
@@ -946,6 +988,35 @@ void main() {
                 }
             }
         }
+        // Группировка по мировым ячейкам не меняет порядок выбора LOD внутри ячейки.
+        val bins = LinkedHashMap<Long, ArrayList<TreePlacement>>()
+        for (tr in placements) {
+            val x = kotlin.math.floor(tr.x / CELL).toInt()
+            val z = kotlin.math.floor(tr.z / CELL).toInt()
+            bins.getOrPut(cellKey(x,z)) { ArrayList(24) }.add(tr)
+        }
+        placements.clear()
+        for (bin in bins.values) {
+            var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var minZ = Float.MAX_VALUE
+            var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+            for (tr in bin) {
+                minX = min(minX,tr.x); maxX = max(maxX,tr.x)
+                minY = min(minY,tr.cullCenterY); maxY = max(maxY,tr.cullCenterY)
+                minZ = min(minZ,tr.z); maxZ = max(maxZ,tr.z)
+            }
+            val x = (minX + maxX) * 0.5f; val y = (minY + maxY) * 0.5f; val z = (minZ + maxZ) * 0.5f
+            var radius = 0f
+            var range = 0f
+            val start = placements.size
+            for (tr in bin) {
+                val dx = tr.x-x; val dy = tr.cullCenterY-y; val dz = tr.z-z
+                val d = sqrt(dx*dx+dy*dy+dz*dz)
+                radius = max(radius,d + tr.cullRadius)
+                range = max(range,d)
+                placements.add(tr)
+            }
+            groves.add(Grove(start,placements.size,x,y,z,radius,range))
+        }
         totalTreeCount = placements.size
     }
 
@@ -976,51 +1047,58 @@ void main() {
         val smallMaxSq = 150f * 150f
 
         var visCount = 0
-        for (i in 0 until placements.size) {
-            val tr = placements[i]
-            val dx = tr.x - camX
-            val dy = tr.cullCenterY - camY
-            val dz = tr.z - camZ
-            val distSq = dx * dx + dy * dy + dz * dz
-            val limitSq = when (tr.sizeClass) {
-                CLASS_SAPLING -> min(dMaxSq, sapMaxSq)
-                CLASS_SMALL -> min(dMaxSq, smallMaxSq)
-                else -> dMaxSq
-            }
-            if (distSq > limitSq) continue
-            if (!frustum.isSphereVisible(tr.x, tr.cullCenterY, tr.z, tr.cullRadius)) continue
+        for (g in 0 until groves.size) {
+            val group = groves[g]
+            val gx = group.x - camX; val gy = group.y - camY; val gz = group.z - camZ
+            val far = dMax + group.range
+            if (gx*gx + gy*gy + gz*gz > far*far) continue
+            if (!frustum.isSphereVisible(group.x,group.y,group.z,group.radius)) continue
+            for (i in group.start until group.end) {
+                val tr = placements[i]
+                val dx = tr.x - camX
+                val dy = tr.cullCenterY - camY
+                val dz = tr.z - camZ
+                val distSq = dx * dx + dy * dy + dz * dz
+                val limitSq = when (tr.sizeClass) {
+                    CLASS_SAPLING -> min(dMaxSq, sapMaxSq)
+                    CLASS_SMALL -> min(dMaxSq, smallMaxSq)
+                    else -> dMaxSq
+                }
+                if (distSq > limitSq) continue
+                if (!frustum.isSphereVisible(tr.x, tr.cullCenterY, tr.z, tr.cullRadius)) continue
 
-            // Возврат на более детальную модель только на ~4% ближе границы.
-            // Один экземпляр на дерево, дистанции отсечения всех пресетов сохранены.
-            val prev = tr.lastLod
-            val scaleSq = tr.lodScaleSq
-            val sapling = tr.sizeClass == CLASS_SAPLING
-            val edge0 = d0Sq * scaleSq * (if (sapling) 0.40f else 1f) * (if (prev > 0) 0.92f else 1f)
-            val edge1 = d1Sq * scaleSq * (if (sapling) 0.45f else 1f) * (if (prev > 1) 0.92f else 1f)
-            val edge2 = d2Sq * scaleSq * (if (sapling) 0.50f else 1f) * (if (prev > 2) 0.92f else 1f)
-            val lod = when {
-                tr.sizeClass != CLASS_LARGE && distSq < edge0 -> 0
-                distSq < edge1 -> 1
-                distSq < edge2 -> 2
-                else -> 3
-            }
-            tr.lastLod = lod
+                // Возврат на более детальную модель только на ~4% ближе границы.
+                // Один экземпляр на дерево, дистанции отсечения всех пресетов сохранены.
+                val prev = tr.lastLod
+                val scaleSq = tr.lodScaleSq
+                val sapling = tr.sizeClass == CLASS_SAPLING
+                val edge0 = d0Sq * scaleSq * (if (sapling) 0.40f else 1f) * (if (prev > 0) 0.92f else 1f)
+                val edge1 = d1Sq * scaleSq * (if (sapling) 0.45f else 1f) * (if (prev > 1) 0.92f else 1f)
+                val edge2 = d2Sq * scaleSq * (if (sapling) 0.50f else 1f) * (if (prev > 2) 0.92f else 1f)
+                val lod = when {
+                    tr.sizeClass != CLASS_LARGE && distSq < edge0 -> 0
+                    distSq < edge1 -> 1
+                    distSq < edge2 -> 2
+                    else -> 3
+                }
+                tr.lastLod = lod
 
-            val bIdx = tr.variantIdx * 4 + lod
-            val cnt = bucketCounts[bIdx]
-            if (cnt >= MAX_BATCH_INSTANCES) continue
-            val arr = bucketData[bIdx]
-            val o = cnt * FLOATS_PER_INST
-            arr[o] = tr.x
-            arr[o + 1] = tr.y
-            arr[o + 2] = tr.z
-            arr[o + 3] = tr.scale
-            arr[o + 4] = tr.cosYaw
-            arr[o + 5] = tr.sinYaw
-            arr[o + 6] = tr.tint
-            arr[o + 7] = 1f / variants[tr.variantIdx].heightM
-            bucketCounts[bIdx] = cnt + 1
-            visCount++
+                val bIdx = tr.variantIdx * 4 + lod
+                val cnt = bucketCounts[bIdx]
+                if (cnt >= MAX_BATCH_INSTANCES) continue
+                val arr = bucketData[bIdx]
+                val o = cnt * FLOATS_PER_INST
+                arr[o] = tr.x
+                arr[o + 1] = tr.y
+                arr[o + 2] = tr.z
+                arr[o + 3] = tr.scale
+                arr[o + 4] = tr.cosYaw
+                arr[o + 5] = tr.sinYaw
+                arr[o + 6] = tr.tint
+                arr[o + 7] = 1f / variants[tr.variantIdx].heightM
+                bucketCounts[bIdx] = cnt + 1
+                visCount++
+            }
         }
         lastVisibleTrees = visCount
     }
@@ -1035,20 +1113,37 @@ void main() {
         // Ограничиваем проход теней леса только ближайшими к дороге деревьями (макс. 28 деревьев) — экономит ~100k alpha-test треугольников!
         val rMax = extent + 2f
         val rMaxSq = rMax * rMax
-        var any = false
+        // Консервативное отсечение группы, затем ближайшие 28 стволов.
+        // Видимость камеры здесь не участвует: дерево за кадром тоже даёт тень.
         var totalCast = 0
-
-        for (i in 0 until placements.size) {
-            if (totalCast >= 28) break
-            val tr = placements[i]
-            if (tr.sizeClass == CLASS_SAPLING || tr.sizeClass == CLASS_SMALL) continue
-            val dx = tr.x - centerX
-            val dz = tr.z - centerZ
-            if (dx * dx + dz * dz > rMaxSq) continue
+        for (g in 0 until groves.size) {
+            val group = groves[g]
+            val gx = group.x-centerX; val gz = group.z-centerZ
+            val limit = rMax + group.range
+            if (gx*gx + gz*gz > limit*limit) continue
+            for (i in group.start until group.end) {
+                val tr = placements[i]
+                if (tr.sizeClass >= CLASS_SMALL) continue
+                val dx = tr.x - centerX; val dz = tr.z - centerZ
+                val d2 = dx*dx + dz*dz
+                if (d2 > rMaxSq || (totalCast == MAX_CASTERS && d2 >= casterDistance[MAX_CASTERS-1])) continue
+                var k = min(totalCast,MAX_CASTERS-1)
+                while (k > 0 && d2 < casterDistance[k-1]) {
+                    casterDistance[k] = casterDistance[k-1]
+                    casterIds[k] = casterIds[k-1]
+                    k--
+                }
+                casterIds[k] = i
+                casterDistance[k] = d2
+                if (totalCast < MAX_CASTERS) totalCast++
+            }
+        }
+        if (totalCast == 0) return
+        for (i in 0 until totalCast) {
+            val tr = placements[casterIds[i]]
             val vIdx = tr.variantIdx
             val cnt = shadowBucketCounts[vIdx]
             if (cnt >= MAX_BATCH_INSTANCES) continue
-            totalCast++
             val arr = shadowBucketData[vIdx]
             val o = cnt * FLOATS_PER_INST
             arr[o] = tr.x
@@ -1060,9 +1155,7 @@ void main() {
             arr[o + 6] = tr.tint
             arr[o + 7] = 0f
             shadowBucketCounts[vIdx] = cnt + 1
-            any = true
         }
-        if (!any) return
 
         GLES30.glUseProgram(shadowProg)
         GLES30.glUniformMatrix4fv(uShLightVP, 1, false, lightVP, 0)
@@ -1075,7 +1168,8 @@ void main() {
             uploadInstanceBatch(shadowBucketData[vIdx], cnt)
             // Для теней используем LOD2 (полный 3D-силуэт кроны при минимуме треугольников!)
             val meshes = variants[vIdx].lods[2]
-            for (m in meshes) {
+            for (meshIndex in 0 until meshes.size) {
+                val m = meshes[meshIndex]
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, m.albedoTexId)
                 GLES30.glUniform1f(uShAlphaCutoff, if (m.alphaCutoff > 0.01f) 0.45f else 0f)
                 GLES30.glBindVertexArray(m.vao)
@@ -1150,7 +1244,8 @@ void main() {
 
                 uploadInstanceBatch(bucketData[bIdx], cnt)
                 val subMeshes = v.lods[lod]
-                for (m in subMeshes) {
+                for (meshIndex in 0 until subMeshes.size) {
+                    val m = subMeshes[meshIndex]
                     if (lastDoubleSided != m.doubleSided) {
                         if (m.doubleSided) GLES30.glDisable(GLES30.GL_CULL_FACE)
                         else {
@@ -1197,9 +1292,8 @@ void main() {
 
     private fun uploadInstanceBatch(data: FloatArray, count: Int) {
         val floats = count * FLOATS_PER_INST
-        System.arraycopy(data, 0, instUploadArray, 0, floats)
         instUploadBuf.position(0)
-        instUploadBuf.put(instUploadArray, 0, floats)
+        instUploadBuf.put(data, 0, floats)
         instUploadBuf.position(0)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, instanceVbo)
         GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, floats * 4, instUploadBuf)

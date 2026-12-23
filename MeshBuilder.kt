@@ -83,6 +83,15 @@ class WorldBatchBuilder {
         indices[iLen++] = idx
     }
 
+    // Внутри чанка общие узлы карты высот используют один индекс.
+    internal fun terrainVertex(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float): Int =
+        pushVert(x, y, z, nx, ny, nz, 0f, 0f)
+
+    // Обход против часовой стрелки в XZ соответствует нормали вниз в XYZ.
+    internal fun terrainTriangle(a: Int, b: Int, c: Int) {
+        pushIndex(a); pushIndex(c); pushIndex(b)
+    }
+
     fun quadUv(
         x0: Float, y0: Float, z0: Float, u0: Float, v0: Float,
         x1: Float, y1: Float, z1: Float, u1: Float, v1: Float,
