@@ -16,7 +16,7 @@ import kotlin.math.sqrt
  * Реалистичные визуальные эффекты дрифта, торможения и следов шин (OpenGL ES 3.0, 0 аллокаций в игровом цикле):
  * - Объёмный дым из-под задних колёс: 2x2 атлас 4 разных клубов (8 силуэтов с зеркалированием) + вращение,
  *   сортировка back-to-front от камеры, затухание у асфальта без резких стыков, 3D-освещение от 2 ближайших
- *   уличных фонарей, обоих задних фонарей R34 и выхлопного пламени
+ *   уличных фонарей, обоих задних фонарей машины и выхлопного пламени
  * - Раздельная физическая реакция:
  *   * Спокойная езда = 0 дыма и 0 следов
  *   * Дрифт / пробуксовка задней оси = плавный прогрев шин и плотность дыма строго от интенсивности скольжения
@@ -30,8 +30,8 @@ class DriftEffects {
     companion object {
         private const val MAX_PARTICLES = 380
         private const val PARTICLE_VERTS = MAX_PARTICLES * 6
-        // pos(3) + uv(2) + col(4) + localBillboard(2) = 11 float (44 байта)
-        private const val PARTICLE_FLOATS_PER_VERT = 11
+        // pos(3) + uv(2) + rotation/tint/alpha(4) + localXY/height(3) = 12 float (48 байт)
+        private const val PARTICLE_FLOATS_PER_VERT = 12
 
         private const val MAX_SKID_QUADS = 1280
         private const val SKID_VERTS = MAX_SKID_QUADS * 6
@@ -55,7 +55,8 @@ class DriftEffects {
     private var uSmokeFlameInt = 0
     private var uSmokeBrake = 0
     private var uSmokeHdr = 0
-    private var uSmokeGroundY = 0
+    private var uSmokeScene = 0
+    private var uSmokeDisplay = 0
 
     private var skidProg = 0
     private var uSkidVP = 0
@@ -81,6 +82,7 @@ class DriftEffects {
     private val pActive = BooleanArray(MAX_PARTICLES)
     private val pX = FloatArray(MAX_PARTICLES)
     private val pY = FloatArray(MAX_PARTICLES)
+    private val pFloor = FloatArray(MAX_PARTICLES)
     private val pZ = FloatArray(MAX_PARTICLES)
     private val pVx = FloatArray(MAX_PARTICLES)
     private val pVy = FloatArray(MAX_PARTICLES)
@@ -166,15 +168,15 @@ class DriftEffects {
 uniform mat4 uVP;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aUv;
-layout(location = 2) in vec4 aCol;
-layout(location = 3) in vec2 aLocal;
+layout(location = 2) in vec4 aPuff; // cos, sin, signed brightness (mirror), alpha
+layout(location = 3) in vec3 aLocal;
 out vec2 vUv;
-out vec4 vCol;
+flat out vec4 vPuff;
 out vec3 vWorld;
-out vec2 vLocal;
+out vec3 vLocal;
 void main() {
     vUv = aUv;
-    vCol = aCol;
+    vPuff = aPuff;
     vWorld = aPos;
     vLocal = aLocal;
     gl_Position = uVP * vec4(aPos, 1.0);
@@ -184,9 +186,9 @@ void main() {
     private val smokeFS = """#version 300 es
 precision highp float;
 in vec2 vUv;
-in vec4 vCol;
+flat in vec4 vPuff;
 in vec3 vWorld;
-in vec2 vLocal;
+in vec3 vLocal;
 
 uniform sampler2D uTex;
 uniform vec3 uCamRight;
@@ -202,28 +204,36 @@ uniform vec3 uFlamePos;
 uniform float uFlameInt;
 uniform float uBrake;
 uniform float uHdr;
-uniform float uGroundY;
+uniform vec2 uSceneLight; // Touge, tunnel
+uniform vec4 uDisplay; // exposure RGB, contrast
+${NightShader.DISPLAY}
 
 out vec4 outColor;
 
 void main() {
     vec4 spr = texture(uTex, vUv);
-    // Мягкое затухание нижней кромки клуба у поверхности дороги (работает на любой высоте горного перевала!)
-    float groundFeather = smoothstep(-0.02, 0.24, vWorld.y - uGroundY);
-    float a = spr.a * vCol.a * groundFeather;
+    float groundFeather = smoothstep(-0.02, 0.23, vLocal.z);
+    float a = spr.a * vPuff.w * groundFeather;
     if (a < 0.004) discard;
 
-    // 3D-псевдонормаль объёмного клуба дыма (сфера billboard + рельеф долей облака из R/G текстуры)
+    // GLUtils загружает ARGB_8888 с RGB, умноженным на альфу.
+    // Возвращаем нормали и плотность после фильтрации, поворачиваем вместе с атласом.
+    vec3 field = clamp(spr.rgb / max(spr.a, 0.004), 0.0, 1.0);
+    vec2 lobe = field.rg * 2.0 - 1.0;
+    lobe.x *= sign(vPuff.z);
+    vec2 lobeN = mat2(vPuff.xy, vec2(-vPuff.y, vPuff.x)) * lobe;
     vec3 toCam = normalize(uCamPos - vWorld);
-    vec2 lobeN = spr.rg * 2.0 - 1.0;
-    vec2 combinedXY = clamp(vLocal * 0.58 + lobeN * 0.42, vec2(-0.92), vec2(0.92));
+    vec2 combinedXY = clamp(vLocal.xy * 0.58 + lobeN * 0.42, vec2(-0.92), vec2(0.92));
     float zDome = sqrt(max(0.08, 1.0 - dot(combinedXY, combinedXY)));
     vec3 puffN = normalize(uCamRight * combinedXY.x + uCamUp * combinedXY.y + toCam * zDome);
 
-    float coreDensity = spr.b;
-    // Глубокий ночной городской эмбиент (верх чуть светлее, низ у асфальта темнее для ощущения объёма)
-    float hemi = 0.45 + 0.55 * clamp(puffN.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 col = vCol.rgb * (0.24 + 0.26 * hemi) * (0.72 + 0.28 * coreDensity);
+    float coreDensity = field.b;
+    float hemi = clamp(puffN.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 skylight = mix(vec3(0.205, 0.223, 0.264), vec3(0.178, 0.245, 0.327), uSceneLight.x);
+    vec3 col = skylight * (0.54 + 0.60 * hemi) * abs(vPuff.z)
+             * (1.0 - 0.56 * uSceneLight.y) * (0.73 + 0.27 * coreDensity);
+    float rim = 1.0 - clamp(dot(puffN, toCam), 0.0, 1.0);
+    rim *= rim;
 
     // 1. Направленное мягкое освещение от 2 ближайших уличных фонарей (wrap-lighting + подсветка краёв)
     vec3 toL0 = uLamp0Pos - vWorld;
@@ -231,7 +241,7 @@ void main() {
     vec3 dirL0 = toL0 * inversesqrt(max(d2L0, 0.01));
     float attL0 = 1.0 / (1.0 + d2L0 * 0.0095);
     float wrapL0 = clamp((dot(puffN, dirL0) + 0.65) / 1.65, 0.0, 1.0);
-    float rimL0 = pow(1.0 - max(dot(puffN, toCam), 0.0), 2.2) * max(0.0, dot(-toCam, dirL0) * 0.5 + 0.5);
+    float rimL0 = rim * max(0.0, dot(-toCam, dirL0) * 0.5 + 0.5);
     col += uLamp0Col * attL0 * (0.42 * wrapL0 * coreDensity + 0.22 * rimL0);
 
     vec3 toL1 = uLamp1Pos - vWorld;
@@ -239,9 +249,10 @@ void main() {
     vec3 dirL1 = toL1 * inversesqrt(max(d2L1, 0.01));
     float attL1 = 1.0 / (1.0 + d2L1 * 0.011);
     float wrapL1 = clamp((dot(puffN, dirL1) + 0.65) / 1.65, 0.0, 1.0);
-    col += uLamp1Col * attL1 * (0.34 * wrapL1 * coreDensity);
+    float rimL1 = rim * max(0.0, dot(-toCam, dirL1) * 0.5 + 0.5);
+    col += uLamp1Col * attL1 * (0.34 * wrapL1 * coreDensity + 0.17 * rimL1);
 
-    // 2. Красное объёмное просвечивание дыма от левого и правого задних фонарей R34 (сильнее при торможении!)
+    // 2. Красное объёмное просвечивание дыма от левого и правого задних фонарей машины (сильнее при торможении!)
     vec3 toTL = uTailL - vWorld;
     float d2TL = dot(toTL, toTL);
     vec3 dirTL = toTL * inversesqrt(max(d2TL, 0.01));
@@ -254,7 +265,7 @@ void main() {
     float attTR = 1.0 / (1.0 + d2TR * 0.30);
     float wrapTR = clamp((dot(puffN, dirTR) + 0.85) / 1.85, 0.0, 1.0);
 
-    float tailPower = mix(0.36, 0.98, uBrake);
+    float tailPower = mix(0.26, 0.83, uBrake);
     col += vec3(0.95, 0.065, 0.030) * (attTL * wrapTL + attTR * wrapTR) * tailPower * (0.75 + 0.25 * coreDensity);
 
     // 3. Синий отблеск короткой вспышки выхлопа в ближайших клубах дыма
@@ -264,10 +275,7 @@ void main() {
         col += vec3(0.16, 0.56, 1.0) * fAtt * uFlameInt * 0.95;
     }
 
-    if (uHdr < 0.5) {
-        col = clamp((col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14), 0.0, 1.0);
-        col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
-    }
+    if (uHdr < 0.5) col = nightDisplay(col, uDisplay.rgb, uDisplay.a);
     outColor = vec4(col, clamp(a, 0.0, 0.92));
 }
 """
@@ -305,23 +313,19 @@ void main() {
     // Следы держатся на дороге 16с на полной насыщенности, затем мягко растворяются за 20с (итого 36с)
     float age = max(0.0, uTime - vSpawnTime);
     float lifeFade = 1.0 - smoothstep(16.0, 36.0, age);
-    if (lifeFade < 0.01) discard;
-
-    // Перьевое сглаживание по краям шины + 4 продольные канавки протектора спортивной резины
+    // Производные берём до discard. Под пикселем протектор переходит в среднее покрытие.
     float u = clamp(vAcrossU, 0.0, 1.0);
-    float edgeSoft = pow(sin(u * 3.1415926), 0.72);
-    float grooves = 0.80 + 0.20 * cos((u - 0.5) * 25.1327);
-
-    // Мелкая продольная зернистость натёртой резины на шероховатом асфальте (без сплошных пластиковых полос!)
-    float grain1 = 0.88 + 0.12 * sin(vAlongV * 19.0 + u * 11.0);
-    float grain2 = 0.92 + 0.08 * cos(vAlongV * 47.0 - u * 23.0);
-    float rubberGrain = grain1 * grain2;
-
-    float alpha = vAlpha * lifeFade * edgeSoft * grooves * rubberGrain;
+    float du = fwidth(vAcrossU);
+    float dv = fwidth(vAlongV);
+    float edgeSoft = smoothstep(0.0, 0.16 + min(du, 0.20), min(u, 1.0 - u));
+    float tread = 1.0 - smoothstep(0.055, 0.17, du);
+    float grooves = 0.77 + 0.21 * tread * cos((u - 0.5) * 25.1327);
+    float grain = 0.83 + 0.14 * (1.0 - smoothstep(0.05, 0.18, dv)) * sin(vAlongV * 16.0 + u * 9.0);
+    float alpha = vAlpha * lifeFade * edgeSoft * grooves * grain * (1.0 - smoothstep(0.55, 1.5, du));
     if (alpha < 0.008) discard;
 
     // Глубокий тёмно-угольный цвет горячей резины (чуть темнее мокрого ночного асфальта)
-    vec3 c = vec3(0.008, 0.008, 0.010);
+    vec3 c = vec3(0.0030, 0.0034, 0.0041);
     if (uHdr < 0.5) {
         c = pow(c, vec3(1.0 / 2.2));
     }
@@ -422,7 +426,8 @@ void main() {
         uSmokeFlameInt = GLES30.glGetUniformLocation(smokeProg, "uFlameInt")
         uSmokeBrake = GLES30.glGetUniformLocation(smokeProg, "uBrake")
         uSmokeHdr = GLES30.glGetUniformLocation(smokeProg, "uHdr")
-        uSmokeGroundY = GLES30.glGetUniformLocation(smokeProg, "uGroundY")
+        uSmokeScene = GLES30.glGetUniformLocation(smokeProg, "uSceneLight")
+        uSmokeDisplay = GLES30.glGetUniformLocation(smokeProg, "uDisplay")
 
         skidProg = linkProgram(skidVS, skidFS)
         uSkidVP = GLES30.glGetUniformLocation(skidProg, "uVP")
@@ -455,7 +460,7 @@ void main() {
         GLES30.glEnableVertexAttribArray(2)
         GLES30.glVertexAttribPointer(2, 4, GLES30.GL_FLOAT, false, smokeStride, 20)
         GLES30.glEnableVertexAttribArray(3)
-        GLES30.glVertexAttribPointer(3, 2, GLES30.GL_FLOAT, false, smokeStride, 36)
+        GLES30.glVertexAttribPointer(3, 3, GLES30.GL_FLOAT, false, smokeStride, 36)
 
         val skidStride = SKID_FLOATS_PER_VERT * 4
         GLES30.glBindVertexArray(skidVao)
@@ -684,6 +689,7 @@ void main() {
                     spawnParticle(
                         capParticles = capParticles,
                         x = wx + fx * jitterLon + lx * jitterLat,
+                        floorY = wyGround,
                         y = wyGround + 0.11f + nextRand() * 0.07f,
                         z = wz + fz * jitterLon + lz * jitterLat,
                         vx = physics.vx * 0.22f - fx * wheelBackKick + lx * latKick + (nextRand() - 0.5f) * 1.15f,
@@ -710,6 +716,7 @@ void main() {
                     spawnParticle(
                         capParticles = capParticles,
                         x = wx - fx * 0.12f + (nextRand() - 0.5f) * 0.18f,
+                        floorY = wyGround,
                         y = wyGround + 0.09f + nextRand() * 0.05f,
                         z = wz - fz * 0.12f + (nextRand() - 0.5f) * 0.18f,
                         vx = physics.vx * 0.14f + (nextRand() - 0.5f) * 0.80f,
@@ -811,6 +818,7 @@ void main() {
                     spawnParticle(
                         capParticles = capParticles,
                         x = wx + fx * jitterLon + lx * jitterLat,
+                        floorY = wyGround,
                         y = wyGround + 0.11f + nextRand() * 0.07f,
                         z = wz + fz * jitterLon + lz * jitterLat,
                         vx = carVx * 0.20f - fx * 1.4f + lx * latKick + (nextRand() - 0.5f) * 1.10f,
@@ -905,19 +913,12 @@ void main() {
         val v1 = newAlongV
 
         var o = base
-        fun v(vx: Float, vy: Float, vz: Float, acrossU: Float, alongV: Float, tSpawn: Float, al: Float) {
-            skidData[o++] = vx; skidData[o++] = vy; skidData[o++] = vz
-            skidData[o++] = acrossU
-            skidData[o++] = alongV
-            skidData[o++] = tSpawn
-            skidData[o++] = al
-        }
-        v(oldLeftX, y0, oldLeftZ, 0f, v0, t0, a0)
-        v(oldRightX, y0, oldRightZ, 1f, v0, t0, a0)
-        v(newRightX, y1, newRightZ, 1f, v1, t1, a1)
-        v(oldLeftX, y0, oldLeftZ, 0f, v0, t0, a0)
-        v(newRightX, y1, newRightZ, 1f, v1, t1, a1)
-        v(newLeftX, y1, newLeftZ, 0f, v1, t1, a1)
+        o = skidVertex(o, oldLeftX, y0, oldLeftZ, 0f, v0, t0, a0)
+        o = skidVertex(o, oldRightX, y0, oldRightZ, 1f, v0, t0, a0)
+        o = skidVertex(o, newRightX, y1, newRightZ, 1f, v1, t1, a1)
+        o = skidVertex(o, oldLeftX, y0, oldLeftZ, 0f, v0, t0, a0)
+        o = skidVertex(o, newRightX, y1, newRightZ, 1f, v1, t1, a1)
+        skidVertex(o, newLeftX, y1, newLeftZ, 0f, v1, t1, a1)
         remoteSkidY[rIdx] = y1
 
         if (slot < skidDirtyMin) skidDirtyMin = slot
@@ -936,9 +937,17 @@ void main() {
         remoteSkidTime[rIdx] = t1
     }
 
+    private fun skidVertex(offset: Int, x: Float, y: Float, z: Float, u: Float, v: Float, time: Float, alpha: Float): Int {
+        var o = offset
+        skidData[o++] = x; skidData[o++] = y; skidData[o++] = z
+        skidData[o++] = u; skidData[o++] = v
+        skidData[o++] = time; skidData[o++] = alpha
+        return o
+    }
+
     private fun spawnParticle(
         capParticles: Int,
-        x: Float, y: Float, z: Float,
+        x: Float, y: Float, z: Float, floorY: Float,
         vx: Float, vy: Float, vz: Float,
         life: Float, size0: Float, size1: Float, alpha: Float,
         rot: Float, rotVel: Float, turbPhase: Float, turbAmp: Float, tint: Float
@@ -948,6 +957,7 @@ void main() {
         pCursor = (pCursor + 1) % capParticles
         if (!pActive[idx]) activeParticleCount++
         pActive[idx] = true
+        pFloor[idx] = floorY
         pX[idx] = x; pY[idx] = y; pZ[idx] = z
         pVx[idx] = vx; pVy[idx] = vy; pVz[idx] = vz
         pAge[idx] = 0f
@@ -1044,19 +1054,12 @@ void main() {
         val v1 = newAlongV
 
         var o = base
-        fun v(vx: Float, vy: Float, vz: Float, acrossU: Float, alongV: Float, tSpawn: Float, al: Float) {
-            skidData[o++] = vx; skidData[o++] = vy; skidData[o++] = vz
-            skidData[o++] = acrossU
-            skidData[o++] = alongV
-            skidData[o++] = tSpawn
-            skidData[o++] = al
-        }
-        v(oldLeftX, y0, oldLeftZ, 0f, v0, t0, a0)
-        v(oldRightX, y0, oldRightZ, 1f, v0, t0, a0)
-        v(newRightX, y1, newRightZ, 1f, v1, t1, a1)
-        v(oldLeftX, y0, oldLeftZ, 0f, v0, t0, a0)
-        v(newRightX, y1, newRightZ, 1f, v1, t1, a1)
-        v(newLeftX, y1, newLeftZ, 0f, v1, t1, a1)
+        o = skidVertex(o, oldLeftX, y0, oldLeftZ, 0f, v0, t0, a0)
+        o = skidVertex(o, oldRightX, y0, oldRightZ, 1f, v0, t0, a0)
+        o = skidVertex(o, newRightX, y1, newRightZ, 1f, v1, t1, a1)
+        o = skidVertex(o, oldLeftX, y0, oldLeftZ, 0f, v0, t0, a0)
+        o = skidVertex(o, newRightX, y1, newRightZ, 1f, v1, t1, a1)
+        skidVertex(o, newLeftX, y1, newLeftZ, 0f, v1, t1, a1)
         prevSkidY[wheelIdx] = y1
 
         if (slot < skidDirtyMin) skidDirtyMin = slot
@@ -1201,6 +1204,19 @@ void main() {
         )
     }
 
+    private fun smokeVertex(
+        offset: Int, x: Float, y: Float, z: Float, u: Float, v: Float, lx: Float, ly: Float,
+        c: Float, s: Float, signedTint: Float, alpha: Float, floorY: Float
+    ): Int {
+        var o = offset
+        smokeData[o++] = x; smokeData[o++] = y; smokeData[o++] = z
+        smokeData[o++] = u; smokeData[o++] = v
+        smokeData[o++] = c; smokeData[o++] = s
+        smokeData[o++] = signedTint; smokeData[o++] = alpha
+        smokeData[o++] = lx; smokeData[o++] = ly; smokeData[o++] = y - floorY
+        return o
+    }
+
     fun drawSmoke(
         vp: FloatArray,
         camX: Float, camY: Float, camZ: Float,
@@ -1217,7 +1233,8 @@ void main() {
         braking: Boolean,
         smokeTexId: Int,
         hdrOutput: Boolean,
-        groundY: Float = 0f
+        touge: Boolean, tunnel: Float,
+        exposure: FloatArray, contrast: Float
     ) {
         if (activeParticleCount <= 0) return
         // 1. Собираем список активных частиц и считаем квадрат расстояния до камеры
@@ -1227,8 +1244,10 @@ void main() {
             val dx = pX[i] - camX
             val dy = pY[i] - camY
             val dz = pZ[i] - camZ
+            val distanceSq = dx * dx + dy * dy + dz * dz
+            if (distanceSq > 12544f) continue
             sortIndices[nActive] = i
-            sortDistSq[nActive] = dx * dx + dy * dy + dz * dz
+            sortDistSq[nActive] = distanceSq
             nActive++
         }
         if (nActive == 0) return
@@ -1258,12 +1277,17 @@ void main() {
             val fadeIn = min(1f, t * 5.0f)
             val rem = 1f - t
             val fadeOut = rem * rem * (0.42f + 0.58f * rem)
-            val alpha = pAlpha[i] * fadeIn * fadeOut
+            // Ограничиваем пересвет при пролёте камеры через дым и растворяем дальние клубы.
+            val near = ((sortDistSq[k] - 0.09f) * 0.55f).coerceIn(0f, 1f)
+            val far = ((12544f - sortDistSq[k]) / 7360f).coerceIn(0f, 1f)
+            val alpha = pAlpha[i] * fadeIn * fadeOut * near * far
             if (alpha < 0.005f) continue
 
             val halfSz = (pSize0[i] + (pSize1[i] - pSize0[i]) * sqrt(t)) * 0.5f
-            val ca = cos(pRot[i]) * halfSz
-            val sa = sin(pRot[i]) * halfSz
+            val cRot = cos(pRot[i])
+            val sRot = sin(pRot[i])
+            val ca = cRot * halfSz
+            val sa = sRot * halfSz
 
             val rx = camRightX * ca + camUpX * sa
             val ry = camRightY * ca + camUpY * sa
@@ -1275,13 +1299,11 @@ void main() {
 
             val cx = pX[i]
             // Приподнимаем центр крупного клуба так, чтобы он клубился над дорогой, а не тонул в асфальте
-            val cy = max(pY[i], halfSz * 0.36f)
+            val cy = max(pY[i], pFloor[i] + halfSz * 0.36f)
             val cz = pZ[i]
 
-            val isBrakeSmoke = pTint[i] > 0.25f
-            val cr = if (isBrakeSmoke) 0.42f else 0.56f
-            val cg = if (isBrakeSmoke) 0.44f else 0.58f
-            val cb = if (isBrakeSmoke) 0.48f else 0.63f
+            val brightness = if (pTint[i] > 0.25f) 0.76f else 1f
+            val signedTint = if (pFlip[i]) -brightness else brightness
 
             val variant = pVariant[i]
             val colIdx = variant and 1
@@ -1293,32 +1315,23 @@ void main() {
             val uL = if (pFlip[i]) uMax else uMin
             val uR = if (pFlip[i]) uMin else uMax
 
-            fun v(px: Float, py: Float, pz: Float, u: Float, vv: Float, lx: Float, ly: Float) {
-                smokeData[o++] = px; smokeData[o++] = py; smokeData[o++] = pz
-                smokeData[o++] = u; smokeData[o++] = vv
-                smokeData[o++] = cr; smokeData[o++] = cg; smokeData[o++] = cb; smokeData[o++] = alpha
-                smokeData[o++] = lx; smokeData[o++] = ly
-            }
-
             val x0 = cx - rx - ux; val y0 = cy - ry - uy; val z0 = cz - rz - uz
             val x1 = cx + rx - ux; val y1 = cy + ry - uy; val z1 = cz + rz - uz
             val x2 = cx + rx + ux; val y2 = cy + ry + uy; val z2 = cz + rz + uz
             val x3 = cx - rx + ux; val y3 = cy - ry + uy; val z3 = cz - rz + uz
 
             // localBillboard (-1..+1) в неповёрнутых осях камеры для корректного 3D-освещения
-            val cRot = cos(pRot[i])
-            val sRot = sin(pRot[i])
             val l0x = -cRot + sRot; val l0y = -sRot - cRot
             val l1x =  cRot + sRot; val l1y =  sRot - cRot
             val l2x =  cRot - sRot; val l2y =  sRot + cRot
             val l3x = -cRot - sRot; val l3y = -sRot + cRot
 
-            v(x0, y0, z0, uL, vMax, l0x, l0y)
-            v(x1, y1, z1, uR, vMax, l1x, l1y)
-            v(x2, y2, z2, uR, vMin, l2x, l2y)
-            v(x0, y0, z0, uL, vMax, l0x, l0y)
-            v(x2, y2, z2, uR, vMin, l2x, l2y)
-            v(x3, y3, z3, uL, vMin, l3x, l3y)
+            o = smokeVertex(o, x0, y0, z0, uL, vMax, l0x, l0y, cRot, sRot, signedTint, alpha, pFloor[i])
+            o = smokeVertex(o, x1, y1, z1, uR, vMax, l1x, l1y, cRot, sRot, signedTint, alpha, pFloor[i])
+            o = smokeVertex(o, x2, y2, z2, uR, vMin, l2x, l2y, cRot, sRot, signedTint, alpha, pFloor[i])
+            o = smokeVertex(o, x0, y0, z0, uL, vMax, l0x, l0y, cRot, sRot, signedTint, alpha, pFloor[i])
+            o = smokeVertex(o, x2, y2, z2, uR, vMin, l2x, l2y, cRot, sRot, signedTint, alpha, pFloor[i])
+            o = smokeVertex(o, x3, y3, z3, uL, vMin, l3x, l3y, cRot, sRot, signedTint, alpha, pFloor[i])
             activeQuads++
         }
 
@@ -1348,7 +1361,8 @@ void main() {
         GLES30.glUniform1f(uSmokeFlameInt, flameInt)
         GLES30.glUniform1f(uSmokeBrake, if (braking) 1f else 0f)
         GLES30.glUniform1f(uSmokeHdr, if (hdrOutput) 1f else 0f)
-        GLES30.glUniform1f(uSmokeGroundY, groundY)
+        GLES30.glUniform2f(uSmokeScene, if (touge) 1f else 0f, tunnel)
+        GLES30.glUniform4f(uSmokeDisplay, exposure[0], exposure[1], exposure[2], contrast)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, smokeTexId)
         GLES30.glUniform1i(uSmokeTex, 0)

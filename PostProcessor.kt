@@ -76,6 +76,7 @@ class PostProcessor {
     private var displayWidth = 0
     private var displayHeight = 0
     private var currentMaxShortSide = 0
+    private var currentLdrOnly = false
     private var currentNeedBloom = false
     private var currentHalfRes = false
     private var currentBloomLevels = 0
@@ -98,7 +99,7 @@ void main() {
     private val brightDownFS = """#version 300 es
 precision highp float;
 in vec2 vUv;
-uniform sampler2D uScene;
+uniform highp sampler2D uScene;
 uniform vec2 uSrcTexel;
 uniform float uStepScale;
 uniform float uThreshold;
@@ -116,7 +117,7 @@ vec3 extractBloomSample(vec3 raw) {
         pk = compressed;
     }
     float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    float energy = pk * 0.62 + luma * 0.38;
+    float energy = pk * 0.76 + luma * 0.24;
     float soft = clamp(energy - uThreshold + uKnee, 0.0, 2.0 * uKnee);
     soft = (soft * soft) / (4.0 * uKnee + 0.0001);
     float contrib = max(soft, energy - uThreshold) / max(energy, 0.001);
@@ -144,7 +145,7 @@ void main() {
     private val downFS = """#version 300 es
 precision mediump float;
 in vec2 vUv;
-uniform sampler2D uTex;
+uniform mediump sampler2D uTex;
 uniform vec2 uSrcTexel;
 out vec4 outColor;
 void main() {
@@ -161,7 +162,7 @@ void main() {
     private val upFS = """#version 300 es
 precision mediump float;
 in vec2 vUv;
-uniform sampler2D uTex;
+uniform mediump sampler2D uTex;
 uniform vec2 uSrcTexel;
 uniform float uWeight;
 out vec4 outColor;
@@ -178,10 +179,10 @@ void main() {
     private val compFS = """#version 300 es
 precision highp float;
 in vec2 vUv;
-uniform sampler2D uScene;
-uniform sampler2D uBloom;
+uniform highp sampler2D uScene;
+uniform mediump sampler2D uBloom;
 uniform float uBloomStr;
-uniform float uExposure;
+uniform vec3 uExposure;
 uniform float uContrast;
 uniform float uVignette;
 uniform float uSpeedFx;
@@ -190,14 +191,7 @@ uniform vec2 uTexelSize;
 uniform float uIsHdr;
 out vec4 outColor;
 
-vec3 acesFilmicPure(vec3 x) {
-    const float a = 2.51;
-    const float b = 0.03;
-    const float c = 2.43;
-    const float d = 0.59;
-    const float e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
-}
+${NightShader.DISPLAY}
 
 void main() {
     vec2 fromCenter = vUv - vec2(0.5);
@@ -222,32 +216,35 @@ void main() {
         vec3 nE = texture(uScene, vUv + vec2(uTexelSize.x, 0.0)).rgb;
         vec3 nW = texture(uScene, vUv - vec2(uTexelSize.x, 0.0)).rgb;
         vec3 blurCross = (nN + nS + nE + nW) * 0.25;
-        vec3 highFreq = clamp(sceneCol - blurCross, vec3(-0.14), vec3(0.14));
-        sceneCol = max(vec3(0.0), sceneCol + highFreq * effSharpen);
+        // Снижаем усиление на границах ярких вывесок и в глубоких тенях.
+        vec3 lo = min(sceneCol, min(min(nN, nS), min(nE, nW)));
+        vec3 hi = max(sceneCol, max(max(nN, nS), max(nE, nW)));
+        vec3 spanRgb = hi - lo;
+        float edge = max(spanRgb.r, max(spanRgb.g, spanRgb.b));
+        float level = max(sceneCol.r, max(sceneCol.g, sceneCol.b));
+        float weight = (0.02 + level) / (0.02 + level + 1.6 * edge);
+        vec3 limit = 0.12 * sceneCol + vec3(0.0008);
+        vec3 delta = (sceneCol - blurCross) * (effSharpen * weight);
+        sceneCol = max(vec3(0.0), sceneCol + clamp(delta, -limit, limit));
     }
 
-    float vig = 1.0 - smoothstep(0.56, 1.14, dist) * (uVignette + uSpeedFx * 0.08);
+    float vig = 1.0 - smoothstep(0.32, 0.81, dist) * (uVignette + uSpeedFx * 0.045);
     vec3 col;
 
     if (uIsHdr > 0.5) {
-        // Единый линейный HDR-путь: Bloom -> экспозиция -> ACES -> контраст -> виньетка -> одна гамма 1/2.2
-        vec3 bloomCol = (uBloomStr > 0.001) ? (texture(uBloom, vUv).rgb * uBloomStr) : vec3(0.0);
-        col = (sceneCol + bloomCol) * uExposure;
-        col = acesFilmicPure(col);
-        col = clamp(pow(max(col, vec3(0.0)), vec3(uContrast)), 0.0, 1.0);
-        col *= vig;
-        col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
+        vec3 bloomCol = (uBloomStr > 0.001) ? texture(uBloom, vUv).rgb * uBloomStr : vec3(0.0);
+        col = nightDisplay(sceneCol + bloomCol, uExposure, uContrast) * vig;
+        col += nightDither(gl_FragCoord.xy);
     } else {
-        // Безопасный LDR-фолбек (GL_RGBA8): сцена уже прошла ACES + exposure + contrast + gamma 1/2.2!
-        // Здесь НЕ повторяем ACES и НЕ делаем вторую гамму.
+        // RGBA8 уже содержит цвет после nightDisplay и дизеринг.
         col = sceneCol;
         if (uBloomStr > 0.001) {
-            vec3 bloomSrgb = pow(max(texture(uBloom, vUv).rgb * uBloomStr, vec3(0.0)), vec3(1.0 / 2.2));
-            col = col + bloomSrgb * (1.0 - col * 0.72);
+            vec3 glow = pow(max(texture(uBloom, vUv).rgb, vec3(0.0)), vec3(1.0 / 2.2));
+            col += glow * uBloomStr * (1.0 - col);
         }
-        col = clamp(col * vig, 0.0, 1.0);
+        col *= vig;
     }
-
+    col = clamp(col, 0.0, 1.0);
     outColor = vec4(col, 1.0);
 }
 """
@@ -298,6 +295,7 @@ void main() {
         displayWidth = 0
         displayHeight = 0
         currentMaxShortSide = 0
+        currentLdrOnly = false
         currentNeedBloom = false
         currentHalfRes = false
         currentBloomLevels = 0
@@ -359,7 +357,8 @@ void main() {
         needBloom: Boolean = currentNeedBloom,
         halfResBloom: Boolean = currentHalfRes,
         bloomLevels: Int = currentBloomLevels,
-        maxShortSide: Int = 0
+        maxShortSide: Int = 0,
+        ldrOnly: Boolean = false
     ) {
         if (w <= 0 || h <= 0) return
         if (quadVao == 0 || brightDownProg == 0 || downProg == 0 || upProg == 0 || compProg == 0) {
@@ -378,6 +377,7 @@ void main() {
             w == displayWidth &&
             h == displayHeight &&
             maxShortSide == currentMaxShortSide &&
+            ldrOnly == currentLdrOnly &&
             needBloom == currentNeedBloom &&
             halfResBloom == currentHalfRes &&
             clampedLevels == currentBloomLevels &&
@@ -394,6 +394,7 @@ void main() {
         displayWidth = w
         displayHeight = h
         currentMaxShortSide = maxShortSide
+        currentLdrOnly = ldrOnly
         currentNeedBloom = needBloom
         currentHalfRes = halfResBloom
         currentBloomLevels = clampedLevels
@@ -403,7 +404,7 @@ void main() {
         val hasColorBufferHalfFloat = ext.contains("EXT_color_buffer_half_float")
 
         var createdHdr = false
-        if (hasColorBufferFloat) {
+        if (!ldrOnly && hasColorBufferFloat) {
             if (createAllFbos(FMT_R11G11B10F, clampedLevels, halfResBloom)) {
                 createdHdr = true
             } else {
@@ -413,7 +414,7 @@ void main() {
                 currentHalfRes = halfResBloom; currentBloomLevels = clampedLevels
             }
         }
-        if (!createdHdr && (hasColorBufferFloat || hasColorBufferHalfFloat)) {
+        if (!ldrOnly && !createdHdr && (hasColorBufferFloat || hasColorBufferHalfFloat)) {
             if (createAllFbos(FMT_RGBA16F, clampedLevels, halfResBloom)) {
                 createdHdr = true
             } else {
@@ -549,7 +550,7 @@ void main() {
         bloomEnabled: Boolean,
         bloomStrength: Float,
         bloomThreshold: Float,
-        exposure: Float,
+        exposure: FloatArray,
         contrast: Float,
         vignetteStrength: Float,
         speedFx: Float,
@@ -578,7 +579,7 @@ void main() {
             // 1.0 для 1/4 экрана покрывает ровно 4x4 пикселя; 0.75 для 1/2 мягко фильтрует 2x2+соседи
             GLES30.glUniform1f(uBrightStepScale, if (currentHalfRes) 0.75f else 1.0f)
             GLES30.glUniform1f(uBrightThreshold, if (isHdrFbo) bloomThreshold else 0.78f)
-            GLES30.glUniform1f(uBrightKnee, if (isHdrFbo) 0.22f else 0.18f)
+            GLES30.glUniform1f(uBrightKnee, if (isHdrFbo) 0.26f else 0.14f)
             GLES30.glUniform1f(uBrightIsHdr, if (isHdrFbo) 1f else 0f)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
@@ -604,7 +605,7 @@ void main() {
                 GLES30.glViewport(0, 0, bloomWidths[i - 1], bloomHeights[i - 1])
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexs[i])
                 GLES30.glUniform2f(uUpSrcTexel, 1f / max(1, bloomWidths[i]), 1f / max(1, bloomHeights[i]))
-                GLES30.glUniform1f(uUpWeight, 0.60f)
+                GLES30.glUniform1f(uUpWeight, if (i == 1) 0.48f else 0.34f)
                 GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
             }
             GLES30.glDisable(GLES30.GL_BLEND)
@@ -621,7 +622,7 @@ void main() {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, if (runBloom) bloomTexs[0] else sceneColorTex)
         GLES30.glUniform1i(uCompBloom, 1)
         GLES30.glUniform1f(uCompBloomStr, if (runBloom) bloomStrength else 0f)
-        GLES30.glUniform1f(uCompExposure, exposure)
+        GLES30.glUniform3fv(uCompExposure, 1, exposure, 0)
         GLES30.glUniform1f(uCompContrast, contrast)
         GLES30.glUniform1f(uCompVignette, vignetteStrength)
         GLES30.glUniform1f(uCompSpeedFx, speedFx)
@@ -668,6 +669,7 @@ void main() {
         displayWidth = 0
         displayHeight = 0
         currentMaxShortSide = 0
+        currentLdrOnly = false
         currentNeedBloom = false
         currentHalfRes = false
         currentBloomLevels = 0

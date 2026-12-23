@@ -108,22 +108,18 @@ void main() {
 
     float turb = 0.88 + 0.12 * sin(v * 22.0 - uTime * 75.0) * cos(u * 6.0 + uTime * 40.0);
     float widthProfile = mix(0.68, 1.0, smoothstep(0.0, 0.16, v)) * pow(max(0.0, 1.0 - v), 0.72) * turb;
-    float radial = smoothstep(widthProfile, widthProfile * 0.08, u);
-    float tipFade = smoothstep(0.0, 0.07, v) * smoothstep(1.0, 0.25, v);
+    // У самого кончика ширина стремится к нулю. Границы smoothstep всегда возрастают.
+    float r = u / max(widthProfile, 0.001);
+    float radial = 1.0 - smoothstep(0.045, 1.0, r);
+    float tipFade = smoothstep(0.0, 0.055, v) * (1.0 - smoothstep(0.22, 1.0, v));
     float shape = radial * tipFade;
     if (shape < 0.01) discard;
 
-    float coreMask = smoothstep(widthProfile * 0.52, 0.0, u) * smoothstep(0.75, 0.05, v);
-    vec3 outerBlue = vec3(0.06, 0.36, 1.0);
-    vec3 midCyan = vec3(0.28, 0.72, 1.0);
-    vec3 hotCore = vec3(0.82, 0.96, 1.0);
-
-    vec3 col = mix(outerBlue, midCyan, smoothstep(0.2, 0.85, shape));
-    col = mix(col, hotCore, coreMask * 0.88);
-
-    float boost = uIntensity * (uHdr > 0.5 ? 3.2 : 1.9);
-    float alpha = clamp(shape * uIntensity * 0.95, 0.0, 1.0);
-    outColor = vec4(col * boost, alpha);
+    float core = (1.0 - smoothstep(0.0, 0.49, r)) * (1.0 - smoothstep(0.08, 0.59, v));
+    vec3 blue = mix(vec3(0.052, 0.13, 0.86), vec3(0.12, 0.52, 1.0), radial * (1.0 - v));
+    vec3 col = mix(blue, vec3(0.72, 0.90, 1.0), core);
+    float boost = uIntensity * (uHdr > 0.5 ? 2.45 + 0.68 * core : 1.55);
+    outColor = vec4(col * boost, clamp(shape * uIntensity * 0.89, 0.0, 1.0));
 }
 """
 

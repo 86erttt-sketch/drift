@@ -45,6 +45,7 @@ class CollisionSparksEffect {
     private val age = FloatArray(MAX_SPARKS)
     private val life = FloatArray(MAX_SPARKS)
     private val heat0 = FloatArray(MAX_SPARKS)
+    private val roadHint = IntArray(MAX_SPARKS)
     private var cursor = 0
     private var spawnAccum = 0f
     private var rng = 42424242
@@ -76,18 +77,17 @@ out vec4 outColor;
 void main() {
     float across = abs(vUv.x * 2.0 - 1.0);
     float along = clamp(vUv.y, 0.0, 1.0);
-    float core = smoothstep(1.0, 0.12, across) * smoothstep(0.0, 0.18, along) * smoothstep(1.0, 0.15, along);
+    // v=1 у горячей головки. К хвосту металл остывает и полоса сужается.
+    float radius = 0.32 + 0.68 * along;
+    float core = (1.0 - smoothstep(0.06, radius, across))
+               * smoothstep(0.0, 0.74, along) * (1.0 - smoothstep(0.81, 1.0, along));
     if (core < 0.01) discard;
-
-    // Цветовая температура искры: бело-голубое ядро -> яркий жёлтый -> насыщенный оранжево-красный
-    vec3 coolCol = vec3(1.0, 0.28, 0.04);
-    vec3 warmCol = vec3(1.0, 0.72, 0.22);
-    vec3 hotCol = vec3(1.0, 0.96, 0.88);
-    vec3 col = mix(coolCol, warmCol, smoothstep(0.15, 0.65, vHeat));
-    col = mix(col, hotCol, smoothstep(0.60, 1.0, vHeat) * smoothstep(0.55, 0.0, across));
-
-    float gain = uHdr > 0.5 ? 3.8 : 2.2;
-    outColor = vec4(col * gain * core, core * vAlpha);
+    float heat = vHeat * (0.50 + 0.50 * along);
+    vec3 col = mix(vec3(0.92, 0.105, 0.012), vec3(1.0, 0.56, 0.095), smoothstep(0.17, 0.62, heat));
+    float white = smoothstep(0.58, 0.90, heat) * (1.0 - smoothstep(0.04, 0.48, across));
+    col = mix(col, vec3(1.0, 0.92, 0.73), white);
+    float gain = (uHdr > 0.5 ? 3.65 : 1.64) * (0.52 + 0.48 * vHeat);
+    outColor = vec4(col * gain, core * vAlpha);
 }
 """
 
@@ -137,7 +137,7 @@ void main() {
         spawnAccum = 0f
     }
 
-    fun update(dt: Float, physics: VehiclePhysics) {
+    fun update(dt: Float, physics: VehiclePhysics, track: Track, roadIndex: Int) {
         // 1. Интегрируем активные искры (гравитация, аэродинамическое торможение и отскок от дороги)
         for (i in 0 until MAX_SPARKS) {
             if (!active[i]) continue
@@ -153,8 +153,9 @@ void main() {
             px[i] += vx[i] * dt
             py[i] += vy[i] * dt
             pz[i] += vz[i] * dt
-            if (py[i] < 0.015f) {
-                py[i] = 0.015f
+            val floor = if (track.hasElevation) track.surfaceHeightNear(px[i], pz[i], roadHint[i]) + 0.015f else 0.015f
+            if (py[i] < floor) {
+                py[i] = floor
                 if (vy[i] < 0f) {
                     vy[i] = -vy[i] * (0.28f + nextRand() * 0.22f)
                     vx[i] *= 0.78f
@@ -183,6 +184,7 @@ void main() {
                 val slot = cursor
                 cursor = (cursor + 1) % MAX_SPARKS
                 active[slot] = true
+                roadHint[slot] = roadIndex
                 age[slot] = 0f
                 life[slot] = 0.14f + nextRand() * (0.16f + strength * 0.14f)
                 heat0[slot] = (0.72f + nextRand() * 0.28f) * (0.75f + 0.25f * strength)
@@ -202,6 +204,14 @@ void main() {
         // Сбрасываем однокадровый импульс после обработки
         physics.collisionImpulse = 0f
         physics.collisionScrape = 0f
+    }
+
+    private fun sparkVertex(offset: Int, x: Float, y: Float, z: Float, u: Float, v: Float, heat: Float, alpha: Float): Int {
+        var o = offset
+        vertData[o++] = x; vertData[o++] = y; vertData[o++] = z
+        vertData[o++] = u; vertData[o++] = v
+        vertData[o++] = heat; vertData[o++] = alpha
+        return o
     }
 
     fun draw(vp: FloatArray, camX: Float, camY: Float, camZ: Float, hdrOutput: Boolean) {
@@ -246,18 +256,12 @@ void main() {
 
             val wx = sideX * halfW; val wy = sideY * halfW; val wz = sideZ * halfW
 
-            fun v(x: Float, y: Float, z: Float, u: Float, vv: Float) {
-                vertData[o++] = x; vertData[o++] = y; vertData[o++] = z
-                vertData[o++] = u; vertData[o++] = vv
-                vertData[o++] = heat; vertData[o++] = alpha
-            }
-
-            v(tx0 - wx, ty0 - wy, tz0 - wz, 0f, 0f)
-            v(tx0 + wx, ty0 + wy, tz0 + wz, 1f, 0f)
-            v(hx1 + wx, hy1 + wy, hz1 + wz, 1f, 1f)
-            v(tx0 - wx, ty0 - wy, tz0 - wz, 0f, 0f)
-            v(hx1 + wx, hy1 + wy, hz1 + wz, 1f, 1f)
-            v(hx1 - wx, hy1 - wy, hz1 - wz, 0f, 1f)
+            o = sparkVertex(o, tx0 - wx, ty0 - wy, tz0 - wz, 0f, 0f, heat, alpha)
+            o = sparkVertex(o, tx0 + wx, ty0 + wy, tz0 + wz, 1f, 0f, heat, alpha)
+            o = sparkVertex(o, hx1 + wx, hy1 + wy, hz1 + wz, 1f, 1f, heat, alpha)
+            o = sparkVertex(o, tx0 - wx, ty0 - wy, tz0 - wz, 0f, 0f, heat, alpha)
+            o = sparkVertex(o, hx1 + wx, hy1 + wy, hz1 + wz, 1f, 1f, heat, alpha)
+            o = sparkVertex(o, hx1 - wx, hy1 - wy, hz1 - wz, 0f, 1f, heat, alpha)
             count++
         }
 

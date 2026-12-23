@@ -37,7 +37,8 @@ class ShadowMapper {
     private val lightView = FloatArray(16)
     private val lightProj = FloatArray(16)
     private val identityMat = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
-    private val tmpVec = FloatArray(4)
+    val texelUv: Float get() = if (ready && mapSize > 0) 1f / mapSize else 0f
+    val texelMeters: Float get() = 2f * currentExtent * texelUv
     private val invDepthOnly = intArrayOf(GLES30.GL_DEPTH_ATTACHMENT)
 
     // Единое направление ночного света (синхронизировано с skyFS, worldFS и modelFS)
@@ -165,12 +166,17 @@ void main() {
     fun updateLightMatrix(centerX: Float, centerZ: Float, orthoHalfExtent: Float, centerY: Float = 0f) {
         if (!ready || mapSize <= 0 || orthoHalfExtent <= 0f) return
         currentExtent = orthoHalfExtent
+        // Постоянный базис света. При больших мировых координатах вычитание
+        // двух близких позиций камеры в setLookAtM вызывало дрожание направления.
         val dist = 48f
-        val eyeX = centerX + lightDirX * dist
-        val eyeY = centerY + lightDirY * dist
-        val eyeZ = centerZ + lightDirZ * dist
-
-        Matrix.setLookAtM(lightView, 0, eyeX, eyeY, eyeZ, centerX, centerY, centerZ, 0f, 1f, 0f)
+        Matrix.setLookAtM(lightView, 0, 0f, 0f, 0f, -lightDirX, -lightDirY, -lightDirZ, 0f, 1f, 0f)
+        val step = texelMeters
+        val sx = lightView[0] * centerX + lightView[4] * centerY + lightView[8] * centerZ
+        val sy = lightView[1] * centerX + lightView[5] * centerY + lightView[9] * centerZ
+        val sz = lightView[2] * centerX + lightView[6] * centerY + lightView[10] * centerZ
+        lightView[12] = -floor(sx / step + 0.5f) * step
+        lightView[13] = -floor(sy / step + 0.5f) * step
+        lightView[14] = -dist - sz
         Matrix.orthoM(
             lightProj, 0,
             -orthoHalfExtent, orthoHalfExtent,
@@ -178,17 +184,6 @@ void main() {
             4f, 96f
         )
         Matrix.multiplyMM(lightVP, 0, lightProj, 0, lightView, 0)
-
-        // Texel snapping в NDC-пространстве (0% дрожания краёв тени при движении авто)
-        tmpVec[0] = 0f; tmpVec[1] = 0f; tmpVec[2] = 0f; tmpVec[3] = 1f
-        Matrix.multiplyMV(tmpVec, 0, lightVP, 0, tmpVec, 0)
-        val halfTex = mapSize * 0.5f
-        val sx = tmpVec[0] * halfTex
-        val sy = tmpVec[1] * halfTex
-        val offX = (floor(sx + 0.5f) - sx) / halfTex
-        val offY = (floor(sy + 0.5f) - sy) / halfTex
-        lightVP[12] += offX
-        lightVP[13] += offY
     }
 
     fun beginShadowPass() {

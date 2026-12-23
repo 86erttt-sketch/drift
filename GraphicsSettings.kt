@@ -14,7 +14,7 @@ enum class QualityLevel(
     val detailDrawDist: Float,      // дистанция отрисовки верхнего активного LOD (0 / 135 / 110 / 340м)
     val postProcessEnabled: Boolean,// единый HDR-конвейер цветокоррекции (отдельно от Bloom!)
     val bloomEnabled: Boolean,      // многоступенчатый анти-фликер Bloom (только HIGH и ULTRA)
-    val bloomHalfRes: Boolean,      // false = старт с 1/4 экрана (HIGH), true = старт с 1/2 экрана (ULTRA)
+    val bloomHalfRes: Boolean,      // false = старт с 1/4 экрана (HIGH/ULTRA), true = старт с 1/2 экрана (резерв)
     val bloomPasses: Int,           // глубина пирамиды Bloom: 0 (LOW/MED), 3 (HIGH), 4 (ULTRA)
     val bloomStrength: Float,       // аккуратная интенсивность ореолов источников света
     val bloomThreshold: Float,      // калиброванный порог по реальной яркости фар/стопов/неона
@@ -48,7 +48,7 @@ enum class QualityLevel(
         bloomPasses = 0,
         bloomStrength = 0f,
         bloomThreshold = 0f,
-        exposure = 0.96f,
+        exposure = 0.98f,
         contrast = 1.05f,
         vignetteStrength = 0f,
         sharpenStrength = 0f,
@@ -78,9 +78,9 @@ enum class QualityLevel(
         bloomPasses = 0,
         bloomStrength = 0f,
         bloomThreshold = 0f,
-        exposure = 0.96f,
+        exposure = 0.98f,
         contrast = 1.05f,
-        vignetteStrength = 0.14f,
+        vignetteStrength = 0.095f,
         sharpenStrength = 0f,
         wetReflections = true,
         microSurfaceDetail = true,
@@ -106,12 +106,12 @@ enum class QualityLevel(
         bloomEnabled = true,
         bloomHalfRes = false,
         bloomPasses = 3,
-        bloomStrength = 0.17f,
-        bloomThreshold = 1.32f,
-        exposure = 0.96f,
-        contrast = 1.06f,
-        vignetteStrength = 0.17f,
-        sharpenStrength = 0.14f,
+        bloomStrength = 0.138f,
+        bloomThreshold = 1.38f,
+        exposure = 0.98f,
+        contrast = 1.05f,
+        vignetteStrength = 0.115f,
+        sharpenStrength = 0.20f,
         wetReflections = true,
         microSurfaceDetail = true,
         activeLamps = 6,
@@ -136,12 +136,12 @@ enum class QualityLevel(
         bloomEnabled = true,
         bloomHalfRes = false,
         bloomPasses = 4,
-        bloomStrength = 0.21f,
-        bloomThreshold = 1.26f,
-        exposure = 0.97f,
-        contrast = 1.07f,
-        vignetteStrength = 0.19f,
-        sharpenStrength = 0.22f,
+        bloomStrength = 0.155f,
+        bloomThreshold = 1.34f,
+        exposure = 0.98f,
+        contrast = 1.05f,
+        vignetteStrength = 0.125f,
+        sharpenStrength = 0.23f,
         wetReflections = true,
         microSurfaceDetail = true,
         activeLamps = 8,
@@ -152,6 +152,114 @@ enum class QualityLevel(
         maxParticles = 360,
         maxSkids = 1200
     )
+}
+
+// Один источник GLSL для HDR-композитинга и прямого вывода в LDR.
+// Строки встраиваются при создании программ, без генерации кода в кадре.
+internal object NightShader {
+    const val BEAM = """
+// Проекция в ортонормированном базисе кузова. +X машины смотрит влево.
+// Одна и та же граница пучка на асфальте, ограждении, пропсах и деревьях.
+float lowBeam(vec3 point, vec3 normal, vec3 origin, bool pavement, bool foliage) {
+    vec3 d = point - origin;
+    float depth = dot(d, uHeadDir);
+    float d2 = dot(d, d);
+    if (depth <= 0.22 || d2 >= 7056.0) return 0.0;
+    vec2 slope = vec2(dot(d, uHeadLeft), dot(d, cross(uHeadDir, uHeadLeft))) / depth;
+    float lateral = abs(slope.x);
+    float cutoff = -0.014 + 0.029 * smoothstep(0.015, 0.16, slope.x);
+    float elevation = slope.y - cutoff;
+    if (lateral >= 0.82 || elevation >= 0.034) return 0.0;
+    float top = 1.0 - smoothstep(-0.028, 0.034, elevation);
+    float low = smoothstep(-0.93, -0.18, elevation);
+    float meters = sqrt(d2);
+    float core = 1.0 - smoothstep(0.045, 0.34, lateral);
+    float spill = 1.0 - smoothstep(0.15, 0.82, lateral);
+    float hotspot = smoothstep(-0.24, -0.025, elevation);
+    float pattern = core * (0.72 + hotspot * 0.81) + spill * 0.48;
+    float range = (1.0 - smoothstep(28.0, 84.0, meters)) / (1.12 + meters * 0.040 + d2 * 0.0011);
+    float incidence = dot(normal, -d) / meters;
+    float response = foliage ? 0.38 + 0.62 * abs(incidence) : max(incidence, 0.0);
+    if (pavement) response = 0.31 + 0.69 * sqrt(response);
+    return pattern * top * low * range * response;
+}
+"""
+
+    const val DISPLAY = """
+// Мягкое плечо ACES для ярких источников. В верхнем диапазоне
+// сохраняем часть исходного соотношения каналов у цветных огней.
+vec3 nightDisplay(vec3 linearRgb, vec3 exposureRgb, float contrast) {
+    vec3 x = clamp(linearRgb * exposureRgb, vec3(0.0), vec3(64.0));
+    float peak = max(x.r, max(x.g, x.b));
+    vec3 mapped = min((x * (2.51 * x + 0.032)) / (x * (2.43 * x + 0.59) + 0.14), vec3(1.0));
+    float top = max(mapped.r, max(mapped.g, mapped.b));
+    vec3 tint = x * (top / max(peak, 0.0001));
+    mapped = mix(mapped, tint, 0.28 * smoothstep(0.65, 3.3, peak));
+    return pow(mapped, vec3(contrast / 2.2));
+}
+
+float nightDither(vec2 pixel) {
+    return (fract(52.982 * fract(dot(pixel, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+}
+"""
+
+    const val HORIZON = """
+// Азимут в мировых координатах, без зависимости от поворота машины.
+vec3 nightHorizon(vec3 ray, float touge) {
+    vec2 az = ray.xz * inversesqrt(max(dot(ray.xz, ray.xz), 0.0001));
+    if (touge > 0.5) {
+        float sun = clamp(dot(az, vec2(-0.582, 0.813)), 0.0, 1.0);
+        float gold = sun * sun;
+        return vec3(0.049, 0.082, 0.117) + vec3(0.365, 0.147, 0.036) *
+            (0.10 + 0.90 * gold * gold);
+    }
+    float port = max(dot(az, vec2(0.80, 0.60)), 0.0);
+    float core = max(dot(az, vec2(-0.94, -0.34)), 0.0);
+    return vec3(0.009, 0.012, 0.020)
+        + vec3(0.027, 0.014, 0.005) * port * port * port
+        + vec3(0.009, 0.015, 0.021) * core * core;
+}
+"""
+
+    const val AIR = """
+// Два высотных слоя: холодный воздух на склонах и влажная низина.
+// Три оценки по лучу учитывают пересечение слоя при взгляде с моста.
+float valleyLayer(float heightM) {
+    return 1.0 - smoothstep(-6.0, 16.0, heightM);
+}
+
+vec3 nightAir(vec3 rgb, vec3 world, vec3 eye, vec3 ray, float meters,
+              float touge, float tunnel, float seconds, int tier) {
+    float path = max(meters - 16.0, 0.0);
+    if (path <= 0.0) return rgb;
+    vec3 horizon = nightHorizon(ray, touge);
+    float density;
+    vec3 haze;
+    if (touge > 0.5) {
+        float midY = (eye.y + world.y) * 0.5;
+        float pool = valleyLayer(midY);
+        if (tier >= 1) {
+            pool = (valleyLayer(eye.y) + 4.0 * pool + valleyLayer(world.y)) / 6.0;
+        }
+        if (tier >= 2 && pool > 0.01) {
+            float drift = dot(world.xz, vec2(0.023, -0.016)) + seconds * 0.078;
+            pool *= 1.0 + 0.13 * sin(drift);
+        }
+        float slope = 1.0 - smoothstep(5.0, 53.0, midY);
+        density = 0.0021 + 0.00225 * slope + 0.0058 * pool;
+        float scatter = smoothstep(-0.22, 0.09, ray.y) * (0.62 + 0.38 * smoothstep(60.0, 480.0, meters));
+        haze = mix(vec3(0.029, 0.055, 0.089), horizon, scatter);
+    } else {
+        float low = 1.0 - smoothstep(0.0, 105.0, (world.y + eye.y) * 0.5);
+        density = 0.00145 + 0.00165 * low;
+        haze = mix(vec3(0.005, 0.008, 0.015), horizon, low * (0.42 + 0.58 * smoothstep(40.0, 430.0, meters)));
+    }
+    // За порталом сохраняем дымку дальних планов, даже если камера ещё в тоннеле.
+    float inside = tunnel * (1.0 - smoothstep(65.0, 195.0, meters));
+    float amount = (1.0 - exp(-path * density)) * (1.0 - 0.78 * inside);
+    return mix(rgb, haze, min(amount, 0.97));
+}
+"""
 }
 
 object GraphicsSettings {

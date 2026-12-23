@@ -27,7 +27,7 @@ class TougeForestRenderer {
     companion object {
         private const val PINE_GLB_ASSET = "pine_trees_pack_lowpoly_game_ready_lods.glb"
         private const val MAX_BATCH_INSTANCES = 2048
-        private const val FLOATS_PER_INST = 8 // vec4(x,y,z,scale) + vec4(cosYaw,sinYaw,tint,0)
+        private const val FLOATS_PER_INST = 8 // vec4(x,y,z,scale) + vec4(cosYaw,sinYaw,tint,1/height)
 
         private const val CLASS_LARGE = 0
         private const val CLASS_BIG = 1
@@ -76,7 +76,11 @@ class TougeForestRenderer {
         val tint: Float,
         val cullCenterY: Float,
         val cullRadius: Float
-    )
+    ) {
+        // Для конкретной сосны граница перехода постоянна и не зависит от движения камеры.
+        val lodScaleSq = 0.955f + 0.045f * sinYaw
+        var lastLod = -1
+    }
 
     private var forestProg = 0
     private var uVP = 0
@@ -102,7 +106,6 @@ class TougeForestRenderer {
     private var uLightVP = 0
     private var uShadowMap = 0
     private var uShadowEnabled = 0
-    private var uShadowTexel = 0
     private var uShadowPcfMode = 0
     private var uHdr = 0
     private var uExposure = 0
@@ -145,7 +148,7 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNrm;
 layout(location = 2) in vec2 aUv;
 layout(location = 3) in vec4 aInstPosScale; // xyz = world pos, w = uniform scale
-layout(location = 4) in vec4 aInstRotTint;  // x = cosYaw, y = sinYaw, z = color tint
+layout(location = 4) in vec4 aInstRotTint;  // x = cosYaw, y = sinYaw, z = color tint, w = inverse model height
 out vec3 vWorld;
 out vec3 vNrm;
 out vec2 vUv;
@@ -169,7 +172,7 @@ void main() {
     );
     vUv = aUv;
     vTint = aInstRotTint.z;
-    vHeightFrac = clamp(aPos.y / 14.0, 0.0, 1.0);
+    vHeightFrac = clamp(aPos.y * aInstRotTint.w, 0.0, 1.0);
     gl_Position = uVP * vec4(w, 1.0);
 }
 """
@@ -206,14 +209,17 @@ uniform vec3 uHeadLeft;
 uniform mat4 uLightVP;
 uniform highp sampler2DShadow uShadowMap;
 uniform float uShadowEnabled;
-uniform float uShadowTexel;
 uniform int uShadowPcfMode;
 
 uniform float uHdr;
-uniform float uExposure;
+uniform vec3 uExposure;
 uniform float uContrast;
 
 out vec4 outColor;
+${NightShader.DISPLAY}
+${NightShader.HORIZON}
+${NightShader.AIR}
+
 
 const vec3 SUN_DIR = vec3(-0.360704, 0.721408, 0.591154);
 const vec3 SUNSET_DIR = vec3(-0.562250, 0.200804, 0.803215);
@@ -238,34 +244,17 @@ vec3 applyPineNormal(vec3 geomN, vec3 worldPos, vec2 uv) {
     return normalize(tbn * (mapN * inversesqrt(lenSq)));
 }
 
-float pineHeadlight(vec3 worldPos, vec3 n, vec3 headPos, vec3 headFwd, vec3 headLeft, bool foliage) {
-    vec3 toP = worldPos - headPos;
-    float fwd = dot(toP, headFwd);
-    if (fwd <= 0.35) return 0.0;
-    float d2 = dot(toP, toP);
-    if (d2 > 5476.0) return 0.0;
-    float dist = sqrt(d2);
-    float latTan = dot(toP, headLeft) / fwd;
-    float vertTan = toP.y / fwd;
-    float cutoffY = 0.04 + 0.05 * smoothstep(-0.06, 0.18, latTan);
-    float topCutoff = 1.0 - smoothstep(cutoffY - 0.04, cutoffY + 0.14, vertTan);
-    if (topCutoff <= 0.001) return 0.0;
-    float coreH = 1.0 - smoothstep(0.08, 0.42, abs(latTan));
-    float wideH = 1.0 - smoothstep(0.20, 0.85, abs(latTan));
-    float rangeFade = smoothstep(74.0, 16.0, dist);
-    float att = rangeFade / (1.45 + dist * 0.050 + dist * dist * 0.0016);
-    vec3 dir = toP / max(dist, 0.001);
-    float ndl = foliage ? (0.45 + 0.55 * abs(dot(n, -dir))) : max(dot(n, -dir), 0.0);
-    return (coreH * 0.90 + wideH * 0.45) * topCutoff * att * ndl;
-}
+${NightShader.BEAM}
 
 float calcPineShadow(vec3 worldPos, vec3 n) {
     if (uShadowEnabled < 0.5 || uShadowPcfMode <= 0 || uIsBillboard > 0.5) return 1.0;
     vec4 ls = uLightVP * vec4(worldPos + n * 0.06, 1.0);
     vec3 proj = ls.xyz / max(ls.w, 0.0001) * 0.5 + 0.5;
     if (proj.z > 0.998 || proj.x < 0.02 || proj.x > 0.98 || proj.y < 0.02 || proj.y > 0.98) return 1.0;
+    float edge = max(abs(proj.x - 0.5), abs(proj.y - 0.5));
     float refZ = proj.z - 0.0014;
-    return texture(uShadowMap, vec3(proj.xy, refZ));
+    float pcf = texture(uShadowMap, vec3(proj.xy, refZ));
+    return mix(pcf, 1.0, smoothstep(0.39, 0.48, edge));
 }
 
 void main() {
@@ -280,7 +269,8 @@ void main() {
     if (!gl_FrontFacing) n = -n;
     // Нормаль-маппинг (с dFdx/dFdy) только на ближних 3D-деревьях (< 48м) — экономит огромный объём ALU и памяти!
     if (uHasNormal > 0.5 && uIsBillboard < 0.5 && uQualityTier >= 2 && camDist < 48.0) {
-        n = applyPineNormal(n, vWorld, vUv);
+        vec3 mapped = applyPineNormal(n, vWorld, vUv);
+        n = normalize(mix(mapped, n, smoothstep(32.0, 48.0, camDist)));
     }
 
     vec3 albLin = pow(max(tex.rgb, vec3(0.0)), vec3(2.2));
@@ -294,11 +284,13 @@ void main() {
     float rough = (uIsFoliage > 0.5) ? 0.82 : 0.88;
     if (uHasMr > 0.5 && uIsBillboard < 0.5 && camDist < 50.0) {
         vec3 mr = texture(uMrTex, vUv).rgb;
-        ao = mix(0.62, 1.0, mr.r);
-        rough = clamp(mr.g * 0.95, 0.48, 0.96);
+        float fade = smoothstep(35.0, 50.0, camDist);
+        ao = mix(0.62 + 0.38 * mr.r, 1.0, fade);
+        rough = mix(clamp(mr.g * 0.95, 0.48, 0.96), rough, fade);
     }
     // Естественное затемнение нижней части кроны внутри густого леса
-    ao *= (0.64 + 0.36 * vHeightFrac);
+    float crown = smoothstep(0.06, 0.85, vHeightFrac);
+    ao *= 0.52 + 0.48 * crown;
 
     float shadowFac = calcPineShadow(vWorld, n);
     float openSky = 1.0 - uTunnelFactor * 0.75;
@@ -315,8 +307,16 @@ void main() {
         + vec3(0.95, 0.52, 0.22) * (sunWrap * (0.10 + 0.12 * vHeightFrac) * openSky * shadowFac)
         + vec3(0.56, 0.76, 0.94) * (skyWrap * 0.14 * openSky * shadowFac);
 
+    // Янтарный свет проходит через тонкие края кроны со стороны заката.
+    if (foliage) {
+        float back = max(dot(-viewDir, SUNSET_DIR), 0.0);
+        float scatter = back * back * (0.26 + 0.74 * crown) * shadowFac * openSky;
+        light += vec3(0.44, 0.24, 0.075) * scatter;
+    }
+
     // Дорожные фонари (до 4 ближайших и только до 95м — экономит цикл на сотнях дальних билбордов!)
     if (camDist < 95.0) {
+        float lampFade = 1.0 - smoothstep(76.0, 95.0, camDist);
         int maxLamps = min(uLampCount, 4);
         for (int i = 0; i < 4; i++) {
             if (i >= maxLamps) break;
@@ -324,49 +324,34 @@ void main() {
             float d2 = dot(toL, toL);
             if (d2 >= 2304.0) continue;
             float dist = sqrt(max(d2, 0.01));
-            float fade = smoothstep(48.0, 8.0, dist);
+            float fade = (1.0 - smoothstep(8.0, 48.0, dist));
             vec3 lDir = toL / dist;
             float att = fade / (1.0 + d2 * 0.015);
             float ndl = foliage ? (0.35 + 0.65 * abs(dot(n, lDir))) : max(dot(n, lDir), 0.0);
-            light += uLampCols[i] * ndl * att * 1.55;
+            light += uLampCols[i] * ndl * att * (1.55 * lampFade);
         }
     }
 
     // Свет фар автомобиля только до 68м (ранний выход спасает GPU на дальнем лесе!)
     if (camDist < 68.0) {
-        float hRaw = pineHeadlight(vWorld, n, uHeadL, uHeadDir, uHeadLeft, foliage)
-                   + pineHeadlight(vWorld, n, uHeadR, uHeadDir, uHeadLeft, foliage);
+        float hRaw = lowBeam(vWorld, n, uHeadL, false, foliage)
+                   + lowBeam(vWorld, n, uHeadR, false, foliage);
         float hSum = hRaw / (1.0 + hRaw * 0.22);
-        light += vec3(0.95, 0.98, 1.0) * (hSum * 2.35);
+        light += vec3(0.95, 0.98, 1.0) * (hSum * 1.48 * (1.0 - smoothstep(54.0, 68.0, camDist)));
     }
 
     // Лёгкий влажный блеск хвои и мокрой коры после дождя (без пластикового пересвета)
-    vec3 hSky = normalize(SUN_DIR + viewDir);
-    float spec = pow(max(dot(n, hSky), 0.0), mix(18.0, 6.0, rough)) * (foliage ? 0.06 : 0.04) * openSky;
+    float spec = 0.0;
+    if (uIsBillboard < 0.5 && camDist < 70.0) {
+        vec3 hSky = normalize(SUN_DIR + viewDir);
+        float lobe = pow(max(dot(n, hSky), 0.0), mix(21.0, 7.0, rough));
+        spec = lobe * (foliage ? 0.048 : 0.032) * openSky * shadowFac * ao
+             * (1.0 - smoothstep(40.0, 70.0, camDist));
+    }
     vec3 col = albLin * light + vec3(0.32, 0.48, 0.62) * spec;
 
-    // Точно тот же объёмный сине-серый горный туман, что и в worldFS (чистый ближний лес, мягкое растворение вдали)
-    vec3 rayDir = -viewDir;
-    vec2 sunAz = normalize(vec2(-0.58, 0.81));
-    float sunScatter = clamp(dot(normalize(rayDir.xz + vec2(0.0001)), sunAz) * 0.5 + 0.5, 0.0, 1.0);
-    vec3 mistBase = vec3(0.030, 0.064, 0.094);
-    vec3 mistWarm = vec3(0.26, 0.12, 0.038) * (sunScatter * sunScatter) * smoothstep(-0.12, 0.14, rayDir.y);
-    vec3 tougeFogCol = mistBase + mistWarm * 0.52;
-
-    float relY = vWorld.y - uCam.y;
-    float valleyPool = exp(-max(relY + 6.0, 0.0) * 0.052);
-    float mistWisp = 0.89 + 0.22 * sin(vWorld.x * 0.022 + vWorld.z * 0.018 + uTime * 0.12);
-    float fogDist = max(0.0, camDist - 18.0);
-    float dens = mix(0.0028, 0.0074, valleyPool) * mistWisp;
-    float f = 1.0 - exp(-fogDist * dens);
-    col = mix(col, tougeFogCol, clamp(f, 0.0, 0.93));
-
-    if (uHdr < 0.5) {
-        col *= uExposure;
-        col = clamp((col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14), 0.0, 1.0);
-        col = clamp(pow(max(col, vec3(0.0)), vec3(uContrast)), 0.0, 1.0);
-        col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
-    }
+    col = nightAir(col, vWorld, uCam, -viewDir, camDist, 1.0, uTunnelFactor, uTime, uQualityTier);
+    if (uHdr < 0.5) col = nightDisplay(col, uExposure, uContrast) + nightDither(gl_FragCoord.xy);
     outColor = vec4(col, 1.0);
 }
 """
@@ -438,7 +423,6 @@ void main() {
         uLightVP = GLES30.glGetUniformLocation(forestProg, "uLightVP")
         uShadowMap = GLES30.glGetUniformLocation(forestProg, "uShadowMap")
         uShadowEnabled = GLES30.glGetUniformLocation(forestProg, "uShadowEnabled")
-        uShadowTexel = GLES30.glGetUniformLocation(forestProg, "uShadowTexel")
         uShadowPcfMode = GLES30.glGetUniformLocation(forestProg, "uShadowPcfMode")
         uHdr = GLES30.glGetUniformLocation(forestProg, "uHdr")
         uExposure = GLES30.glGetUniformLocation(forestProg, "uExposure")
@@ -1006,24 +990,21 @@ void main() {
             if (distSq > limitSq) continue
             if (!frustum.isSphereVisible(tr.x, tr.cullCenterY, tr.z, tr.cullRadius)) continue
 
-            // Строго один уровень LOD; гигантские Pine_large (>16м от дороги) стартуют с LOD1 (вдвое меньше полигонов!)
+            // Возврат на более детальную модель только на ~4% ближе границы.
+            // Один экземпляр на дерево, дистанции отсечения всех пресетов сохранены.
+            val prev = tr.lastLod
+            val scaleSq = tr.lodScaleSq
+            val sapling = tr.sizeClass == CLASS_SAPLING
+            val edge0 = d0Sq * scaleSq * (if (sapling) 0.40f else 1f) * (if (prev > 0) 0.92f else 1f)
+            val edge1 = d1Sq * scaleSq * (if (sapling) 0.45f else 1f) * (if (prev > 1) 0.92f else 1f)
+            val edge2 = d2Sq * scaleSq * (if (sapling) 0.50f else 1f) * (if (prev > 2) 0.92f else 1f)
             val lod = when {
-                tr.sizeClass == CLASS_SAPLING -> when {
-                    distSq < d0Sq * 0.40f -> 0
-                    distSq < d1Sq * 0.45f -> 1
-                    distSq < d2Sq * 0.50f -> 2
-                    else -> 3
-                }
-                tr.sizeClass == CLASS_LARGE -> when {
-                    distSq < d1Sq -> 1
-                    distSq < d2Sq -> 2
-                    else -> 3
-                }
-                distSq < d0Sq -> 0
-                distSq < d1Sq -> 1
-                distSq < d2Sq -> 2
+                tr.sizeClass != CLASS_LARGE && distSq < edge0 -> 0
+                distSq < edge1 -> 1
+                distSq < edge2 -> 2
                 else -> 3
             }
+            tr.lastLod = lod
 
             val bIdx = tr.variantIdx * 4 + lod
             val cnt = bucketCounts[bIdx]
@@ -1037,7 +1018,7 @@ void main() {
             arr[o + 4] = tr.cosYaw
             arr[o + 5] = tr.sinYaw
             arr[o + 6] = tr.tint
-            arr[o + 7] = 0f
+            arr[o + 7] = 1f / variants[tr.variantIdx].heightM
             bucketCounts[bIdx] = cnt + 1
             visCount++
         }
@@ -1112,13 +1093,15 @@ void main() {
         camX: Float, camY: Float, camZ: Float,
         elapsed: Float,
         quality: QualityLevel,
+        exposure: FloatArray,
+        lampCount: Int,
         tunnelFac: Float,
         lampPosBuf: FloatArray,
         lampColBuf: FloatArray,
         headLX: Float, headLY: Float, headLZ: Float,
         headRX: Float, headRY: Float, headRZ: Float,
         headDirX: Float, headDirY: Float, headDirZ: Float,
-        headLeftX: Float, headLeftZ: Float,
+        headLeftX: Float, headLeftY: Float, headLeftZ: Float,
         shadowMapper: ShadowMapper,
         sceneHdr: Boolean
     ) {
@@ -1134,16 +1117,15 @@ void main() {
         GLES30.glUniform1f(uTime, elapsed)
         GLES30.glUniform1i(uQualityTier, quality.tierIndex)
         GLES30.glUniform1f(uTunnelFactor, tunnelFac)
-        GLES30.glUniform1i(uLampCount, quality.activeLamps)
+        GLES30.glUniform1i(uLampCount, lampCount)
         GLES30.glUniform3fv(uLamps, 8, lampPosBuf, 0)
         GLES30.glUniform3fv(uLampCols, 8, lampColBuf, 0)
         GLES30.glUniform3f(uHeadL, headLX, headLY, headLZ)
         GLES30.glUniform3f(uHeadR, headRX, headRY, headRZ)
         GLES30.glUniform3f(uHeadDir, headDirX, headDirY, headDirZ)
-        GLES30.glUniform3f(uHeadLeft, headLeftX, 0f, headLeftZ)
+        GLES30.glUniform3f(uHeadLeft, headLeftX, headLeftY, headLeftZ)
         GLES30.glUniformMatrix4fv(uLightVP, 1, false, shadowMapper.lightVP, 0)
         GLES30.glUniform1f(uShadowEnabled, if (shadowMapper.ready) 1f else 0f)
-        GLES30.glUniform1f(uShadowTexel, if (shadowMapper.mapSize > 0) 1f / shadowMapper.mapSize else 0f)
         GLES30.glUniform1i(uShadowPcfMode, quality.shadowPcfMode)
         val shTex = shadowMapper.bindTexId
         if (shTex != 0) {
@@ -1151,7 +1133,7 @@ void main() {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shTex)
         }
         GLES30.glUniform1f(uHdr, if (sceneHdr) 1f else 0f)
-        GLES30.glUniform1f(uExposure, quality.exposure)
+        GLES30.glUniform3fv(uExposure, 1, exposure, 0)
         GLES30.glUniform1f(uContrast, quality.contrast)
 
         var lastTex0 = -1

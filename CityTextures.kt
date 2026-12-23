@@ -1721,12 +1721,15 @@ class CityTextures(
                 val rockMid = tileableNoise(wu, wv, 10, 10, 977)
                 val rockFine = tileableNoise(u, v, 24, 24, 983)
                 val rockMicro = tileableNoise(u, v, 56, 56, 991)
-                val pebble = (rnd.nextFloat() - 0.5f) * 0.08f
+                // Мелкая осыпь не должна подавлять длинные уступы на карте нормалей.
+                val pebble = (rnd.nextFloat() - 0.5f) * 0.029f
+                val ledge = ((strata1 * 0.65f + strata2 * 0.35f - 0.43f) * 7.0f).coerceIn(0f, 1f)
 
                 // Мягкие слоистые уступы породы (естественная фактура осыпающегося сланца и вулканического камня)
                 val h = (
-                    strata1 * 0.30f +
-                    strata2 * 0.22f +
+                    strata1 * 0.23f +
+                    strata2 * 0.17f +
+                    ledge * ledge * (3f - 2f * ledge) * 0.12f +
                     rockMid * 0.22f +
                     rockFine * 0.15f +
                     rockMicro * 0.11f +
@@ -1771,7 +1774,8 @@ class CityTextures(
         albBmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
 
         // 2. Tangent-Space Normal Map (циклический 3x3 Sobel — мягкий естественный рельеф слоистого склона)
-        val nStr = 2.6f
+        // B хранит маску влажных впадин. Для возмущения нормали нужны только RG.
+        val nStr = 2.4f + 1.8f * (sz / 1024f)
         for (y in 0 until sz) {
             val ym = (y + sz - 1) % sz
             val yp = (y + 1) % sz
@@ -1785,13 +1789,13 @@ class CityTextures(
                     (height[rM + xm] + 2f * height[rM + x] + height[rM + xp])) * (0.25f * nStr)
                 var nx = -gx
                 var ny = -gy
-                var nz = 1.0f
-                val invL = 1f / sqrt(nx * nx + ny * ny + nz * nz)
-                nx *= invL; ny *= invL; nz *= invL
+                val invL = 1f / sqrt(nx * nx + ny * ny + 1f)
+                nx *= invL; ny *= invL
                 val cr = ((nx * 0.5f + 0.5f) * 255f).toInt().coerceIn(0, 255)
                 val cg = ((ny * 0.5f + 0.5f) * 255f).toInt().coerceIn(0, 255)
-                val cb = ((nz * 0.5f + 0.5f) * 255f).toInt().coerceIn(128, 255)
-                pixels[r0 + x] = Color.argb(255, cr, cg, cb)
+                val idx = r0 + x
+                val damp = (0.50f + (0.5f - height[idx]) * 2.5f - mossArr[idx] * 0.54f).coerceIn(0f, 1f)
+                pixels[idx] = Color.argb(255, cr, cg, (damp * 255f).toInt())
             }
         }
         nrmBmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
@@ -2191,15 +2195,18 @@ class CityTextures(
                             }
                         }
 
-                        // Две плавные продольные линии освещения эстакады Shutoku (ориентированы вдоль дороги ±Z):
-                        // формируют широкие, текучие блики вдоль капота, стоек крыши, крыльев и плеч дверей!
-                        val sideBand = exp(-((abs(nx) - 0.44f) / 0.18f).let { it * it })
-                        val elevBand = exp(-((ny - 0.46f) / 0.20f).let { it * it })
-                        val zWave = 0.58f + 0.42f * cos(nz * 4.2f)
-                        val highwayRibbon = sideBand * elevBand * zWave
-                        r += 1.65f * highwayRibbon
-                        g += 1.38f * highwayRibbon
-                        b += 1.12f * highwayRibbon
+                        // Световые полосы эстакады. Узкая яркая кромка остаётся
+                        // на лаке, широкий ореол читается на шероховатой основе.
+                        val slope = abs(nx) - 0.97f * ny
+                        val band = exp(-slope * slope * 39f)
+                        val core = band * band * band * band
+                        val heightMask = ((ny - 0.12f) * 4.6f).coerceIn(0f, 1f)
+                        val spans = 0.67f + 0.33f * cos(nz * 9.8f + nx * 2.2f)
+                        val ribbon = (0.39f * band + 1.32f * core) * heightMask * spans
+                        val amber = (nx * 1.8f + 0.5f).coerceIn(0f, 1f)
+                        r += (0.76f + 0.35f * amber) * ribbon
+                        g += (0.90f - 0.04f * amber) * ribbon
+                        b += (1.05f - 0.44f * amber) * ribbon
 
                         // Широкий мягкий свод городского ночного света над крышей (без жёстких полос)
                         val overheadSoft = exp(-((ny - 0.72f) / 0.24f).let { it * it }) *
@@ -2245,8 +2252,8 @@ class CityTextures(
         val hdrRange = 4.0f
         val baseFaces = Array(6) { FloatArray(baseSz * baseSz * 3) }
         val dirBuf = FloatArray(3)
-        val sunDirX = -0.58f
-        val sunDirZ = 0.81f
+        val sunDirX = -0.582f
+        val sunDirZ = 0.813f
 
         for (face in 0 until 6) {
             val dst = baseFaces[face]
@@ -2269,11 +2276,13 @@ class CityTextures(
                         g = 0.115f + (0.020f - 0.115f) * skyT
                         b = 0.175f + (0.042f - 0.175f) * skyT
 
-                        val sunAlign = ((nx * sunDirX + nz * sunDirZ) * 0.5f + 0.5f).coerceIn(0f, 1f)
-                        val warmBand = exp(-ny * 7.2f) * (0.28f + 0.72f * sunAlign * sunAlign)
-                        r += 0.56f * warmBand
-                        g += 0.25f * warmBand
-                        b += 0.07f * warmBand
+                        // Видимый в skyFS закат остаётся в том же мировом азимуте.
+                        val sunAlign = (nx * sunDirX + nz * sunDirZ).coerceIn(0f, 1f)
+                        val align2 = sunAlign * sunAlign
+                        val warmBand = exp(-ny * 7.5f) * (0.10f + 0.90f * align2 * align2)
+                        r += 0.49f * warmBand
+                        g += 0.21f * warmBand
+                        b += 0.052f * warmBand
 
                         // Силуэты горных хребтов и верхушек кедров по бокам от дороги
                         val az = atan2(nx.toDouble(), nz.toDouble()).toFloat()
@@ -2285,14 +2294,14 @@ class CityTextures(
                             b = 0.042f + 0.068f * mistT
                         }
 
-                        // Тёплые янтарные блики горных дорожных фонарей вдоль полотна (формируют живые блики на лаке!)
-                        val sideBand = exp(-((abs(nx) - 0.42f) / 0.20f).let { it * it })
-                        val elevBand = exp(-((ny - 0.36f) / 0.20f).let { it * it })
-                        val zWave = 0.35f + 0.65f * max(0f, cos(nz * 5.0f))
-                        val lampRibbon = sideBand * elevBand * zWave
-                        r += 1.45f * lampRibbon
-                        g += 0.82f * lampRibbon
-                        b += 0.30f * lampRibbon
+                        // Просвет в облаках над хребтом. Локальные янтарные
+                        // фонари берутся из сцены и не дублируются в небе.
+                        val skyLine = ny - ridgeH - 0.165f
+                        val skyBand = exp(-skyLine * skyLine * 37f)
+                        val skyBreak = skyBand * (0.25f + 0.75f * align2)
+                        r += 0.17f * skyBreak
+                        g += 0.19f * skyBreak
+                        b += 0.235f * skyBreak
                     } else {
                         // Тёмный мокрый горный асфальт и сине-серый туман у обочины
                         val downT = (-ny).coerceIn(0f, 1f)
@@ -2303,7 +2312,7 @@ class CityTextures(
 
                         val wetSide = exp(-((abs(nx) - 0.42f) / 0.24f).let { it * it })
                         val wetElev = exp(-((downT - 0.22f) / 0.22f).let { it * it })
-                        val roadAmber = wetSide * wetElev * (0.45f + 0.55f * cos(nz * 4.5f)) * 0.22f
+                        val roadAmber = wetSide * wetElev * (0.55f + 0.45f * cos(nz * 4.5f)) * 0.085f
                         r += 1.05f * roadAmber
                         g += 0.58f * roadAmber
                         b += 0.22f * roadAmber
